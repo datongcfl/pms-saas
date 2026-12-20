@@ -3,14 +3,32 @@ import { readConfig, startupMessage } from '../packages/runtime/src/config.js';
 import { openDatabase, type Database } from '../packages/storage/src/postgres.js';
 
 const sqlDir = new URL('../../../db/migrations/', import.meta.url);
+const upgrades = ['0001-bootstrap', '0002-scoped-catalog'] as const;
 
-export async function migrate(database: Database, direction: 'up' | 'down'): Promise<void> {
-  const source = await readFile(new URL(`0001-bootstrap.${direction}.sql`, sqlDir), 'utf8');
+export async function migrate(database: Database, direction: 'up' | 'down', target: '0001' | '0002'): Promise<void> {
+  const source = (name: string) => readFile(new URL(`${name}.sql`, sqlDir), 'utf8');
   const connection = await database.connect();
   try {
     await connection.query('BEGIN');
     await connection.query('SELECT pg_advisory_xact_lock(166417233, 1)');
-    await connection.query(source);
+    if (direction === 'down') {
+      await connection.query(await source('0001-bootstrap.down'));
+    } else {
+      const ledger = await connection.query<{ exists: boolean }>(
+        "SELECT to_regclass('pms_meta.schema_migrations') IS NOT NULL AS exists",
+      );
+      const applied = ledger.rows[0]?.exists
+        ? (await connection.query<{ version: string }>(
+          'SELECT version FROM pms_meta.schema_migrations ORDER BY version',
+        )).rows.map(row => row.version)
+        : [];
+      const targetCount = target === '0001' ? 1 : 2;
+      if (applied.length > targetCount
+        || applied.some((version, i) => version !== upgrades[i]?.slice(0, 4))) throw new Error();
+      for (const name of upgrades.slice(applied.length, targetCount)) {
+        await connection.query(await source(`${name}.up`));
+      }
+    }
     await connection.query('COMMIT');
   } catch (error) {
     await connection.query('ROLLBACK').catch(() => undefined);
@@ -23,21 +41,19 @@ export async function migrate(database: Database, direction: 'up' | 'down'): Pro
 async function main(): Promise<void> {
   const direction = process.argv[2];
   if (direction !== 'up' && direction !== 'down') throw new Error();
-  // C01 rollback is a local verification step only; it is not an upgrade plan
-  // for a database that has hosted later C02+ schemas.
+  const target = process.argv[3] ?? (direction === 'up' ? '0002' : '0001');
+  if (target !== '0001' && target !== '0002') throw new Error();
   const { databaseUrl } = readConfig(process.env);
   if (direction === 'down') {
-    const target = new URL(databaseUrl);
-    if (process.env.PMS_C01_LOCAL_ROLLBACK !== '1'
-      || !['localhost', '127.0.0.1'].includes(target.hostname)
-      || !/^\/pms_c01_[a-z0-9_]+$/.test(target.pathname)
-      || target.search) {
-      throw new Error();
-    }
+    const local = new URL(databaseUrl);
+    if (target !== '0001' || process.env.PMS_C01_LOCAL_ROLLBACK !== '1'
+      || !['localhost', '127.0.0.1'].includes(local.hostname)
+      || !/^\/pms_c01_[a-z0-9_]+$/.test(local.pathname)
+      || local.search) throw new Error();
   }
   const database = openDatabase(databaseUrl);
   try {
-    await migrate(database, direction);
+    await migrate(database, direction, target);
     console.log(`PMS_DB_MIGRATION_${direction.toUpperCase()}_OK`);
   } finally {
     await database.end();

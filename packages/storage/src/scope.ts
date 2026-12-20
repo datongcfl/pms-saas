@@ -1,0 +1,115 @@
+import type { PoolClient } from 'pg';
+import type { Database } from './postgres.js';
+import { runtimeRoleEligible, type RuntimeGroup } from './scope-role.js';
+
+type PropertyScope = { tenantId: string; propertyId: string };
+type EmployeeScope = PropertyScope & { actorId: string; authorizationVersion: number };
+type PropertyRole = 'admin' | 'manager' | 'frontdesk' | 'housekeeping';
+
+export class PropertyScopeError extends Error {
+  constructor(readonly code: 'INVALID_SCOPE' | 'RUNTIME_ROLE_REQUIRED' | 'SCOPE_DENIED' | 'UNCLEAN_CONNECTION' | 'TRANSACTION_NOT_COMMITTED') {
+    super(code);
+  }
+}
+
+function uuid(value: string): string {
+  if (typeof value !== 'string'
+    || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) {
+    throw new PropertyScopeError('INVALID_SCOPE');
+  }
+  return value.toLowerCase();
+}
+
+async function clean(connection: PoolClient): Promise<void> {
+  const result = await connection.query<{ clean: boolean }>(
+    `SELECT coalesce(current_setting('pms.tenant_id', true), '') = ''
+        AND coalesce(current_setting('pms.property_id', true), '') = ''
+        AND coalesce(current_setting('pms.actor_id', true), '') = ''
+        AND coalesce(current_setting('pms.authorization_version', true), '') = '' AS clean`,
+  );
+  if (result.rows[0]?.clean !== true) throw new PropertyScopeError('UNCLEAN_CONNECTION');
+}
+
+async function inTransaction<T>(
+  database: Database, group: RuntimeGroup, scope: PropertyScope,
+  actor: string, version: string, work: (connection: PoolClient) => Promise<T>,
+): Promise<T> {
+  const tenant = uuid(scope.tenantId);
+  const property = uuid(scope.propertyId);
+  const connection = await database.connect();
+  let active = false;
+  let discard = true;
+  try {
+    if (!await runtimeRoleEligible(connection, group)) {
+      throw new PropertyScopeError('RUNTIME_ROLE_REQUIRED');
+    }
+    await clean(connection);
+    await connection.query('BEGIN');
+    active = true;
+    await connection.query(
+      `SELECT set_config('pms.tenant_id', $1, true), set_config('pms.property_id', $2, true),
+        set_config('pms.actor_id', $3, true), set_config('pms.authorization_version', $4, true)`,
+      [tenant, property, actor, version],
+    );
+    const result = await work(connection);
+    const completion = await connection.query('COMMIT');
+    active = false;
+    try {
+      await clean(connection);
+      discard = false;
+    } catch {
+      // Do not reuse the connection. Cleanup is not part of the known outcome
+      // after PostgreSQL has acknowledged the end of this transaction.
+    }
+    if (completion.command !== 'COMMIT') {
+      throw new PropertyScopeError('TRANSACTION_NOT_COMMITTED');
+    }
+    return result;
+  } catch (error) {
+    if (active) {
+      try {
+        await connection.query('ROLLBACK');
+        await clean(connection);
+        discard = false;
+      } catch {
+        // Broken or dirty connections are destroyed, not pooled for another request.
+      }
+    }
+    throw error;
+  } finally {
+    connection.release(discard);
+  }
+}
+
+// Only pass server-authenticated actor and authorization version here. Login,
+// store chooser and revocation flows are intentionally not implemented in C02.
+export function withEmployeeScope<T>(
+  database: Database, scope: EmployeeScope,
+  work: (connection: PoolClient, roles: readonly PropertyRole[]) => Promise<T>,
+): Promise<T> {
+  const actor = uuid(scope.actorId);
+  if (!Number.isSafeInteger(scope.authorizationVersion)
+    || scope.authorizationVersion < 1 || scope.authorizationVersion > 2147483647) {
+    throw new PropertyScopeError('INVALID_SCOPE');
+  }
+  return inTransaction(database, 'pms_web_runtime', scope, actor, String(scope.authorizationVersion), async connection => {
+    const result = await connection.query<{ role: PropertyRole }>(
+      `SELECT role FROM pms_app.property_roles
+        WHERE pms_app.employee_can_access(tenant_id, property_id, false) ORDER BY role`,
+    );
+    if (result.rows.length === 0) throw new PropertyScopeError('SCOPE_DENIED');
+    return work(connection, result.rows.map(row => row.role));
+  });
+}
+
+// Only dispatch an explicitly property-bound, internally trusted job here.
+// C02 provides read-only scoping; job delivery and write authority are not implemented.
+export function withWorkerScope<T>(
+  database: Database, scope: PropertyScope, work: (connection: PoolClient) => Promise<T>,
+): Promise<T> {
+  return inTransaction(database, 'pms_worker_runtime', scope, '', '', async connection => {
+    const result = await connection.query('SELECT 1 FROM pms_app.properties');
+    if (result.rowCount !== 1) throw new PropertyScopeError('SCOPE_DENIED');
+    return work(connection);
+  });
+}
