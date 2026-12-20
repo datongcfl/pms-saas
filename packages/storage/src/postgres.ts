@@ -18,16 +18,22 @@ export function openDatabase(databaseUrl: string): Database {
   return pool;
 }
 
-export async function databaseReady(database: Database, group: RuntimeGroup = 'pms_web_runtime', allowC01 = false): Promise<boolean> {
+export async function databaseVersion(database: Database, group: RuntimeGroup = 'pms_web_runtime'): Promise<'0001' | '0002' | '0003' | null> {
   try {
     const result = await database.query<{ version: string }>(
       'SELECT version FROM pms_meta.schema_migrations ORDER BY version',
     );
-    if (result.rows[0]?.version !== '0001') return false;
-    if (result.rowCount === 1) return allowC01; // Synthetic C01 regression only.
-    return result.rowCount === 2 && result.rows[1]?.version === '0002'
-      && await runtimeRoleEligible(database, group);
+    if (result.rows[0]?.version !== '0001') return null;
+    if (result.rowCount === 1) return '0001'; // Archive verification only.
+    if (result.rows[1]?.version !== '0002' || !await runtimeRoleEligible(database, group)) return null;
+    if (result.rowCount === 2) return '0002';
+    return result.rowCount === 3 && result.rows[2]?.version === '0003' ? '0003' : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export async function databaseReady(database: Database, group: RuntimeGroup = 'pms_web_runtime', allowC01 = false): Promise<boolean> {
+  const version = await databaseVersion(database, group);
+  return version === '0002' || version === '0003' || (allowC01 && version === '0001');
 }

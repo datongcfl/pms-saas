@@ -20,14 +20,16 @@
 
 ## 用临时合成库运行
 
+以下是 C02 档案模式，只用本机 `pms_c02_*`，设 `PMS_C02_VERIFY_BOOTSTRAP=1`。当前身份阶段用 [C03 说明](C03-identity.md)，不要在默认启动时停留于 0002。
+
 准备独立的 PostgreSQL 17 测试实例，管理员按 [授权组示例](../ops/c02-roles.example.sql) 创建组，**一次性按实例创建**。建立一个测试库、单独的非超级迁移所有者、Web 登录账号及 Worker 登录账号，按上表加入授权组。连接串仅作为当前进程环境输入，不写入 Git；三者分别用自己的测试身份。
 
 ```bash
 npm ci && npm run build
-DATABASE_URL="$C02_MIGRATION_DSN" npm run db:migrate
-DATABASE_URL="$C02_WEB_DSN" npm start
+DATABASE_URL="$C02_MIGRATION_DSN" npm run db:migrate -- 0002
+PMS_C02_VERIFY_BOOTSTRAP=1 DATABASE_URL="$C02_WEB_DSN" npm start
 # 第二个终端
-DATABASE_URL="$C02_WORKER_DSN" npm run start:worker
+PMS_C02_VERIFY_BOOTSTRAP=1 DATABASE_URL="$C02_WORKER_DSN" npm run start:worker
 ```
 
 `0002` 升级通过与 C01 相同的事务迁移入口，默认迁到当前版本。允许从干净库执行或从只有 `0001` 的库增量执行，重复执行不重复写标记；不生成客户、门店、账号或房间。迁移账号与运行账号应完成同一独立测试库配置后才启动。应用仍不创建本地 `pms.db`。

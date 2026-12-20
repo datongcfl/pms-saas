@@ -106,14 +106,14 @@ const unscoped = async (pool, previous) => {
 test('C02 migration, roles, same-connection isolation and real startup', { timeout: 45000 }, async t => {
   const cwd = await sandbox(t);
   const { ownerUrl, webUrl, workerUrl, webPool, workerPool, seed } = await fixture(t);
-  const run = (url, path, args = [], env = {}) => nodeProcess(path, { cwd, args, env: { DATABASE_URL: url, ...env } });
+  const run = (url, path, args = [], env = {}) => nodeProcess(path, { cwd, args, env: { DATABASE_URL: url, PMS_C02_VERIFY_BOOTSTRAP: '1', ...env } });
 
   await t.test('upgrade C01 without business seeds; runtime cannot migrate or own the scoped catalogue', async () => {
     assert.equal((await run(ownerUrl, migrations, ['up', '0001']).exited).code, 0);
     assert.equal((await run(ownerUrl, api).exited).code, 1, '0001-only database not ready for C02');
-    assert.equal((await run(webUrl, migrations, ['up']).exited).code, 1, 'runtime cannot apply migrations');
-    assert.equal((await run(ownerUrl, migrations, ['up']).exited).code, 0);
-    assert.equal((await run(ownerUrl, migrations, ['up']).exited).code, 0, 'upgrade is idempotent');
+    assert.equal((await run(webUrl, migrations, ['up', '0002']).exited).code, 1, 'runtime cannot apply migrations');
+    assert.equal((await run(ownerUrl, migrations, ['up', '0002']).exited).code, 0);
+    assert.equal((await run(ownerUrl, migrations, ['up', '0002']).exited).code, 0, 'upgrade is idempotent');
     const versions = await seed.query('SELECT version FROM pms_meta.schema_migrations ORDER BY version');
     assert.deepEqual(versions.rows.map(row => row.version), ['0001', '0002']);
     assert.equal((await seed.query('SELECT count(*)::int AS n FROM pms_app.tenants')).rows[0].n, 0);

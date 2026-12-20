@@ -1,11 +1,12 @@
-import { allowLocalC01Verification, readConfig, startupMessage } from '../../../packages/runtime/src/config.js';
-import { openDatabase, databaseReady } from '../../../packages/storage/src/postgres.js';
+import { allowLocalC01Verification, allowLocalC02Verification, readConfig, startupMessage } from '../../../packages/runtime/src/config.js';
+import { openDatabase, databaseVersion } from '../../../packages/storage/src/postgres.js';
 
 async function main(): Promise<void> {
   const { databaseUrl } = readConfig(process.env);
   const database = openDatabase(databaseUrl);
-  const allowC01 = allowLocalC01Verification(databaseUrl, process.env);
-  if (!await databaseReady(database, 'pms_worker_runtime', allowC01)) {
+  const version = await databaseVersion(database, 'pms_worker_runtime');
+  if (!(version === '0003' || (version === '0002' && allowLocalC02Verification(databaseUrl, process.env))
+    || (version === '0001' && allowLocalC01Verification(databaseUrl, process.env)))) {
     await database.end();
     console.error('PMS_WORKER_DATABASE_NOT_READY');
     process.exitCode = 1;

@@ -1,0 +1,148 @@
+import React, { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { ClientIdentityError, identityMessage, identityRequest, roleLabel, type IdentityView } from './identity-client.js';
+import { StaffPanel } from './staff-panel.js';
+
+const marker = 'pms.c03.logout-pending';
+const value = (form: FormData, name: string) => String(form.get(name) ?? '');
+
+function readLock() {
+  try { return localStorage.getItem(marker) === '1'; } catch { return true; }
+}
+function writeLock(locked: boolean) {
+  try { if (locked) localStorage.setItem(marker, '1'); else localStorage.removeItem(marker); } catch { /* fail closed on reload */ }
+}
+
+export function IdentityPanel() {
+  const [enabled, setEnabled] = useState(false);
+  const [locked, setLocked] = useState(readLock);
+  const [reauth, setReauth] = useState(false);
+  const [view, setView] = useState<IdentityView | null>(null);
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const epoch = useRef(0);
+
+  const refresh = useCallback(async (generation: number) => {
+    try {
+      const current = await identityRequest<IdentityView>('/me/properties');
+      if (generation === epoch.current) { setEnabled(true); setView(current); }
+    } catch (error) {
+      if (generation !== epoch.current) return;
+      if (error instanceof ClientIdentityError && error.status === 401) { setEnabled(true); setView(null); }
+      else if (!(error instanceof ClientIdentityError && error.status === 404)) setNotice(identityMessage(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    const generation = ++epoch.current;
+    if (readLock()) setEnabled(true);
+    else void refresh(generation);
+    const storage = (event: StorageEvent) => {
+      if (event.key !== marker) return;
+      ++epoch.current; setView(null); setReauth(false); setLocked(readLock());
+    };
+    addEventListener('storage', storage);
+    return () => { ++epoch.current; removeEventListener('storage', storage); };
+  }, [refresh]);
+
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const generation = ++epoch.current;
+    setBusy(true); setNotice('');
+    try {
+      await identityRequest('/auth/login', { account: value(fields, 'account'), password: value(fields, 'password') });
+      if (generation !== epoch.current) return;
+      writeLock(false); setLocked(false); setReauth(false);
+      await refresh(generation);
+    } catch (error) { if (generation === epoch.current) setNotice(identityMessage(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function signOut() {
+    const generation = ++epoch.current;
+    setView(null); writeLock(true); setLocked(true); setReauth(false); setBusy(true);
+    setNotice('');
+    try {
+      await identityRequest('/auth/logout', {});
+      if (generation !== epoch.current) return;
+      writeLock(false); setLocked(false);
+    } catch { if (generation === epoch.current) setNotice('退出尚未确认。已锁屏，请重试退出或重新认证。'); }
+    finally { setBusy(false); }
+  }
+
+  async function select(tenantId: string, propertyId: string) {
+    const generation = ++epoch.current;
+    setView(current => current ? { ...current, selected: null } : null);
+    setBusy(true); setNotice('');
+    try {
+      await identityRequest('/me/properties/select', { tenantId, propertyId });
+      await refresh(generation);
+    } catch (error) { if (generation === epoch.current) setNotice(identityMessage(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function claim(event: FormEvent<HTMLFormElement>, recovery: boolean) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const generation = ++epoch.current;
+    setBusy(true); setNotice('');
+    try {
+      await identityRequest(recovery ? '/auth/recovery/claim' : '/auth/invitations/claim', {
+        code: value(fields, 'code'), password: value(fields, 'password'),
+      });
+      if (generation !== epoch.current) return;
+      form.reset();
+      if (recovery) { setView(null); writeLock(false); setLocked(false); setReauth(false); }
+      await refresh(generation);
+      if (generation === epoch.current) setNotice(recovery ? '密码已重设，请重新登录。' : '邀请已领取，可登录或重新选店。');
+    } catch (error) { if (generation === epoch.current) setNotice(identityMessage(error)); }
+    finally { setBusy(false); }
+  }
+
+  if (!enabled) return null;
+  return (
+    <section className="pms-identity" aria-label="员工身份">
+      <p role="alert">{notice}</p>
+      {locked && <section aria-label="退出未确认">
+        <h2>退出未确认，已锁屏</h2>
+        <button disabled={busy} type="button" onClick={() => void signOut()}>重试退出</button>
+        <button disabled={busy} type="button" onClick={() => setReauth(true)}>重新认证</button>
+      </section>}
+      {(!locked || reauth) && !view && <form onSubmit={signIn} aria-label="员工登录">
+        <label>账号 <input name="account" autoComplete="username" required /></label>
+        <label>密码 <input type="password" name="password" autoComplete="current-password" required /></label>
+        <button disabled={busy} type="submit">登录</button>
+      </form>}
+      {!locked && view && <>
+        <p>当前账号：{view.account}</p>
+        <button disabled={busy} type="button" onClick={() => void signOut()}>退出登录</button>
+        <h2>选择门店</h2>
+        <ul>{view.properties.map(p => <li key={p.tenant_id + ':' + p.property_id}>
+          <button type="button" disabled={busy} onClick={() => void select(p.tenant_id, p.property_id)}>{p.display_name}</button>
+        </li>)}</ul>
+        {view.selected && <>
+          <p aria-label="当前门店和岗位">{view.selected.display_name} · {view.selected.roles.map(r => roleLabel[r]).join('、')}</p>
+          {view.selected.roles.includes('admin') && <StaffPanel key={view.id + ':' + view.selectionVersion} selectionVersion={view.selectionVersion} />}
+        </>}
+      </>}
+      {!locked && <details>
+        <summary>领取员工邀请</summary>
+        <form aria-label="领取员工邀请" onSubmit={event => void claim(event, false)}>
+          <label>邀请码 <input name="code" autoComplete="off" required /></label>
+          <label>新账号密码 <input type="password" name="password" autoComplete="new-password" /></label>
+          <p>已有账号须以对应账号登录后领取，不替换密码。</p>
+          <button disabled={busy} type="submit">领取邀请</button>
+        </form>
+      </details>}
+      {!locked && !view && <details>
+        <summary>使用找回码重设密码</summary>
+        <form aria-label="找回密码" onSubmit={event => void claim(event, true)}>
+          <label>找回码 <input name="code" autoComplete="off" required /></label>
+          <label>新密码 <input type="password" name="password" autoComplete="new-password" required /></label>
+          <button disabled={busy} type="submit">重设密码</button>
+        </form>
+      </details>}
+    </section>
+  );
+}

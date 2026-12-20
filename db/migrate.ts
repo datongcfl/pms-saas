@@ -3,9 +3,9 @@ import { readConfig, startupMessage } from '../packages/runtime/src/config.js';
 import { openDatabase, type Database } from '../packages/storage/src/postgres.js';
 
 const sqlDir = new URL('../../../db/migrations/', import.meta.url);
-const upgrades = ['0001-bootstrap', '0002-scoped-catalog'] as const;
+const upgrades = ['0001-bootstrap', '0002-scoped-catalog', '0003-identity'] as const;
 
-export async function migrate(database: Database, direction: 'up' | 'down', target: '0001' | '0002'): Promise<void> {
+export async function migrate(database: Database, direction: 'up' | 'down', target: '0001' | '0002' | '0003'): Promise<void> {
   const source = (name: string) => readFile(new URL(`${name}.sql`, sqlDir), 'utf8');
   const connection = await database.connect();
   try {
@@ -22,7 +22,7 @@ export async function migrate(database: Database, direction: 'up' | 'down', targ
           'SELECT version FROM pms_meta.schema_migrations ORDER BY version',
         )).rows.map(row => row.version)
         : [];
-      const targetCount = target === '0001' ? 1 : 2;
+      const targetCount = Number(target);
       if (applied.length > targetCount
         || applied.some((version, i) => version !== upgrades[i]?.slice(0, 4))) throw new Error();
       for (const name of upgrades.slice(applied.length, targetCount)) {
@@ -41,8 +41,8 @@ export async function migrate(database: Database, direction: 'up' | 'down', targ
 async function main(): Promise<void> {
   const direction = process.argv[2];
   if (direction !== 'up' && direction !== 'down') throw new Error();
-  const target = process.argv[3] ?? (direction === 'up' ? '0002' : '0001');
-  if (target !== '0001' && target !== '0002') throw new Error();
+  const target = process.argv[3] ?? (direction === 'up' ? '0003' : '0001');
+  if (target !== '0001' && target !== '0002' && target !== '0003') throw new Error();
   const { databaseUrl } = readConfig(process.env);
   if (direction === 'down') {
     const local = new URL(databaseUrl);
