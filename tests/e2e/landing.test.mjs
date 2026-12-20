@@ -23,7 +23,7 @@ test('real Chromium opens both desktop and mobile cloud landing', { timeout: 350
     })
     : run(api, []);
   try {
-    await web.waitFor(previewOnly ? 'Local:' : 'PMS_API_LISTENING');
+    await web.waitForPage(base, '栖云智宿 PMS · 工程底座');
     const browser = await chromium.launch({ executablePath: process.env.PMS_C01_CHROMIUM_BINARY || undefined });
     try {
       for (const width of [1440, 390]) {

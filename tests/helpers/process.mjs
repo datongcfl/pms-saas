@@ -61,6 +61,33 @@ export function nodeProcess(script, { args = [], cwd, env = {} }) {
       }
       assert.ok(stdout.includes(token), `expected process marker ${token}; exit=${child.exitCode}; stderr=${stderr}`);
     },
+    async waitForPage(url, title) {
+      const deadline = Date.now() + 10000;
+      let last = 'no HTTP response';
+      while (Date.now() < deadline) {
+        if (child.exitCode !== null || child.signalCode !== null) {
+          const result = await exited;
+          throw new Error(`Preview exited before HTTP readiness (code=${result.code}, signal=${result.signal}): ${result.stderr.slice(-1200)}`);
+        }
+        try {
+          const response = await fetch(url, {
+            redirect: 'error',
+            signal: AbortSignal.timeout(Math.min(700, Math.max(1, deadline - Date.now()))),
+          });
+          if (response.status === 200 && response.headers.get('content-type')?.includes('text/html')) {
+            if ((await response.text()).includes(`<title>${title}</title>`)) return;
+            last = 'HTTP 200, but not the expected app document';
+          } else {
+            last = `HTTP ${response.status}, unexpected document`;
+            await response.body?.cancel();
+          }
+        } catch (error) {
+          last = error?.cause?.code ?? error?.name ?? 'HTTP request failed';
+        }
+        await new Promise(resolve => setTimeout(resolve, 75));
+      }
+      throw new Error(`Preview HTTP readiness timed out: ${last}; recent output=${stdout.slice(-400)}; errors=${stderr.slice(-400)}`);
+    },
     async stop() {
       if (child.exitCode === null && child.signalCode === null) child.kill();
       return exited;
