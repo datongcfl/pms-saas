@@ -1,0 +1,35 @@
+{
+  "name": "pms-saas",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24 <25" },
+  "scripts": {
+    "lint": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.web.json",
+    "build": "tsc -p tsconfig.server.json && vite build",
+    "start": "node dist/server/apps/api/src/main.js",
+    "start:worker": "node dist/server/apps/worker/src/main.js",
+    "db:migrate": "node dist/server/db/migrate.js up",
+    "db:rollback": "node dist/server/db/migrate.js down",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --test tests/contract/*.test.mjs",
+    "test:integration": "node --test tests/integration/*.test.mjs",
+    "test:e2e": "node --test tests/e2e/*.test.mjs"
+  },
+  "dependencies": {
+    "express": "5.2.1",
+    "pg": "8.16.3",
+    "react": "19.2.9",
+    "react-dom": "19.2.9"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "24.10.0",
+    "@types/pg": "8.15.6",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "playwright": "1.58.2",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}

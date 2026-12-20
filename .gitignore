@@ -1,0 +1,13 @@
+node_modules/
+dist/
+playwright-report/
+test-results/
+.env
+.env.*
+!.env.example
+*.log
+*.db
+*.db-*
+.cache-npm/
+.local-pg/
+.tmp/

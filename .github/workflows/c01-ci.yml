@@ -1,0 +1,61 @@
+name: Cloud C01
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: pms_c01_ci
+          POSTGRES_PASSWORD: c01_synthetic_only
+          POSTGRES_DB: pms_c01_ci
+        ports: ['5432/tcp']
+        options: >-
+          --health-cmd "pg_isready -U pms_c01_ci -d pms_c01_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npm test
+      - run: npm run test:integration
+        env:
+          PMS_C01_TEST_DATABASE_URL: postgresql://pms_c01_ci:c01_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_ci
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npm run test:e2e
+        env:
+          PMS_C01_TEST_DATABASE_URL: postgresql://pms_c01_ci:c01_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_ci
+  windows-client:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      PMS_C01_BROWSER_MODE: web-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npm test
+      - run: npx --no-install playwright install chromium
+      - run: npm run test:e2e
