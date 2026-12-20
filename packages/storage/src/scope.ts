@@ -3,7 +3,7 @@ import type { Database } from './postgres.js';
 import { runtimeRoleEligible, type RuntimeGroup } from './scope-role.js';
 
 type PropertyScope = { tenantId: string; propertyId: string };
-type EmployeeScope = PropertyScope & { actorId: string; authorizationVersion: number };
+type EmployeeScope = PropertyScope & { actorId: string; authorizationVersion: number; propertyVersion?: number };
 type PropertyRole = 'admin' | 'manager' | 'frontdesk' | 'housekeeping';
 
 export class PropertyScopeError extends Error {
@@ -25,14 +25,15 @@ async function clean(connection: PoolClient): Promise<void> {
     `SELECT coalesce(current_setting('pms.tenant_id', true), '') = ''
         AND coalesce(current_setting('pms.property_id', true), '') = ''
         AND coalesce(current_setting('pms.actor_id', true), '') = ''
-        AND coalesce(current_setting('pms.authorization_version', true), '') = '' AS clean`,
+        AND coalesce(current_setting('pms.authorization_version', true), '') = ''
+        AND coalesce(current_setting('pms.property_version', true), '') = '' AS clean`,
   );
   if (result.rows[0]?.clean !== true) throw new PropertyScopeError('UNCLEAN_CONNECTION');
 }
 
 async function inTransaction<T>(
   database: Database, group: RuntimeGroup, scope: PropertyScope,
-  actor: string, version: string, work: (connection: PoolClient) => Promise<T>,
+  actor: string, version: string, storeVersion: string, work: (connection: PoolClient) => Promise<T>,
 ): Promise<T> {
   const tenant = uuid(scope.tenantId);
   const property = uuid(scope.propertyId);
@@ -48,8 +49,8 @@ async function inTransaction<T>(
     active = true;
     await connection.query(
       `SELECT set_config('pms.tenant_id', $1, true), set_config('pms.property_id', $2, true),
-        set_config('pms.actor_id', $3, true), set_config('pms.authorization_version', $4, true)`,
-      [tenant, property, actor, version],
+        set_config('pms.actor_id', $3, true), set_config('pms.authorization_version', $4, true), set_config('pms.property_version', $5, true)`,
+      [tenant, property, actor, version, storeVersion],
     );
     const result = await work(connection);
     const completion = await connection.query('COMMIT');
@@ -92,7 +93,12 @@ export function withEmployeeScope<T>(
     || scope.authorizationVersion < 1 || scope.authorizationVersion > 2147483647) {
     throw new PropertyScopeError('INVALID_SCOPE');
   }
-  return inTransaction(database, 'pms_web_runtime', scope, actor, String(scope.authorizationVersion), async connection => {
+  const storeVersion = scope.propertyVersion;
+  if (storeVersion !== undefined && (!Number.isInteger(storeVersion) || storeVersion < 1 || storeVersion > 2147483647)) {
+    throw new PropertyScopeError('INVALID_SCOPE');
+  }
+  return inTransaction(database, 'pms_web_runtime', scope, actor, String(scope.authorizationVersion),
+    storeVersion === undefined ? '' : String(storeVersion), async connection => {
     const result = await connection.query<{ role: PropertyRole }>(
       `SELECT role FROM pms_app.property_roles
         WHERE pms_app.employee_can_access(tenant_id, property_id, false) ORDER BY role`,
@@ -107,7 +113,7 @@ export function withEmployeeScope<T>(
 export function withWorkerScope<T>(
   database: Database, scope: PropertyScope, work: (connection: PoolClient) => Promise<T>,
 ): Promise<T> {
-  return inTransaction(database, 'pms_worker_runtime', scope, '', '', async connection => {
+  return inTransaction(database, 'pms_worker_runtime', scope, '', '', '', async connection => {
     const result = await connection.query('SELECT 1 FROM pms_app.properties');
     if (result.rowCount !== 1) throw new PropertyScopeError('SCOPE_DENIED');
     return work(connection);

@@ -2,6 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { READY_PATH } from '../../../packages/contracts/src/platform-health.js';
 
+import { IdentityPanel } from './identity-panel.js';
+import './identity.css';
+
 function App() {
   const [status, setStatus] = useState('正在检查服务状态');
   useEffect(() => {
@@ -22,6 +25,7 @@ function App() {
       <h1>栖云智宿 PMS</h1>
       <p>云版工程底座，暂未开放营业功能。</p>
       <p role="status">{status}</p>
+      <IdentityPanel />
     </main>
   );
 }

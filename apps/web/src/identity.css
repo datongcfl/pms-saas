@@ -1,0 +1,7 @@
+
+.pms-identity { min-width: 0; overflow-wrap: anywhere; }
+.pms-identity form { display: grid; gap: .6rem; justify-items: start; margin-block: .75rem; }
+.pms-identity label { display: grid; gap: .2rem; min-width: 0; max-width: 100%; }
+.pms-identity input, .pms-identity select, .pms-identity button { box-sizing: border-box; max-width: 100%; }
+.pms-identity output { display: block; max-width: 100%; overflow-wrap: anywhere; }
+.pms-identity button { min-height: 32px; }
