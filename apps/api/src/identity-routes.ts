@@ -11,7 +11,7 @@ type Endpoint = (req: Request, res: Response) => Promise<void>;
 export function identityRoutes(db: Database, origin: string) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
-  const cookieName = local ? 'pms_c03_local_session' : '__Host-pms_session';
+  const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
   const options = { httpOnly: true, secure: !local, sameSite: 'strict' as const, path: '/' };
   const cookie = (req: Request) => req.headers.cookie?.split(';')
     .map(item => item.trim()).find(item => item.startsWith(cookieName + '='))?.slice(cookieName.length + 1);

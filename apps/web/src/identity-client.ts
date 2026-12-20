@@ -1,3 +1,4 @@
+import { boundary } from './session-boundary.js';
 import { API_ROOT } from '../../../packages/contracts/src/platform-health.js';
 
 export type PropertyItem = {
@@ -11,17 +12,21 @@ export class ClientIdentityError extends Error {
 }
 
 export async function identityRequest<T>(path: string, data?: object, signal?: AbortSignal): Promise<T> {
+  const stamp = boundary().stamp;
   const response = await fetch(API_ROOT + path, {
     credentials: 'same-origin', signal,
     ...(data === undefined ? {} : {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
     }),
   });
+  if (stamp !== boundary().stamp) throw new ClientIdentityError(409, 'STORE_SELECTION_CHANGED');
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { code?: string } | null;
     throw new ClientIdentityError(response.status, body?.code ?? 'REQUEST_FAILED');
   }
-  return response.status === 204 ? undefined as T : await response.json() as T;
+  const result = response.status === 204 ? undefined as T : await response.json() as T;
+  if (stamp !== boundary().stamp) throw new ClientIdentityError(409, 'STORE_SELECTION_CHANGED');
+  return result;
 }
 
 export const roleLabel: Record<string, string> = { admin: '店长', manager: '值班经理', frontdesk: '前台', housekeeping: '客房' };

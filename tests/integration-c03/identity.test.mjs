@@ -73,17 +73,23 @@ async function syntheticFixture(t) {
   return { ...urls, root: seeded, webPool, authPool, beforeCleanup };
 }
 
-async function operatorCommand(cwd, operatorUrl, command, input) {
+async function runOperator(cwd, operatorUrl, command, input) {
   const p = spawn(process.execPath, [operator, command], {
     cwd, env: { ...process.env, PMS_IDENTITY_OPERATOR_URL: operatorUrl }, stdio: ['pipe', 'pipe', 'pipe'],
   });
   let data = '';
   p.stdout.setEncoding('utf8').on('data', d => { data += d; });
-  p.stderr.resume();
+  let error = '';
+  p.stderr.setEncoding('utf8').on('data', chunk => { error += chunk; });
   p.stdin.end(JSON.stringify(input));
   const [code] = await once(p, 'close');
-  assert.equal(code, 0, 'authorized synthetic operator command failed');
-  return JSON.parse(data);
+  return { code, data, error };
+}
+
+async function operatorCommand(cwd, operatorUrl, command, input) {
+  const result = await runOperator(cwd, operatorUrl, command, input);
+  assert.equal(result.code, 0, 'authorized synthetic operator command failed');
+  return JSON.parse(result.data);
 }
 
 async function signIn(page, base, account, secret = password) {
@@ -116,15 +122,41 @@ async function claim(page, code, secret, expected) {
 }
 
 test('C03 real PostgreSQL and Chromium: controlled setup, scoped accounts, invitation states, locked logout and recovery', {
-  timeout: 110000,
+  timeout: 130000,
 }, async t => {
   const cwd = await sandbox(t);
   const db = await syntheticFixture(t);
+  const archive = await nodeProcess(migrations, { cwd, args: ['up', '0002'], env: { DATABASE_URL: db.owner } }).exited;
+  assert.equal(archive.code, 0);
+  // C02 had identities but had not assigned credentials. Keep the synthetic
+  // account and role byte-for-byte through 0003, without opening another store.
+  const retainedActor = '00000000-0000-0000-0000-000000000100';
+  const retainedTenant = '00000000-0000-0000-0000-000000000101';
+  const retainedStore = '00000000-0000-0000-0000-000000000102';
+  await db.root.query("INSERT INTO pms_app.users(id,account_name) VALUES($1,'legacy-fixture')", [retainedActor]);
+  await db.root.query("INSERT INTO pms_app.tenants VALUES($1,'合成旧客户')", [retainedTenant]);
+  await db.root.query("INSERT INTO pms_app.properties VALUES($1,$2,'合成旧门店')", [retainedTenant,retainedStore]);
+  await db.root.query("INSERT INTO pms_app.tenant_memberships(tenant_id,user_id) VALUES($1,$2)", [retainedTenant,retainedActor]);
+  await db.root.query("INSERT INTO pms_app.property_roles VALUES($1,$2,$3,'admin')", [retainedTenant,retainedStore,retainedActor]);
   const migration = await nodeProcess(migrations, { cwd, args: ['up'], env: { DATABASE_URL: db.owner } }).exited;
   assert.equal(migration.code, 0, 'real C03 migration');
   assert.deepEqual((await db.root.query('SELECT version FROM pms_meta.schema_migrations ORDER BY version')).rows.map(r=>r.version),
     ['0001','0002','0003']);
-  assert.equal((await db.root.query('SELECT count(*)::int AS n FROM pms_app.tenants')).rows[0].n, 0);
+  const catalog = () => db.root.query(
+    'SELECT (SELECT count(*)::int FROM pms_app.tenants) AS tenants, (SELECT count(*)::int FROM pms_app.properties) AS properties,'
+    + ' (SELECT count(*)::int FROM pms_app.property_roles) AS roles, (SELECT count(*)::int FROM pms_identity.property_access) AS grants,'
+    + ' (SELECT count(*)::int FROM pms_identity.credentials) AS credentials',
+  ).then(q => q.rows[0]);
+  const retained = { tenants: 1, properties: 1, roles: 1, grants: 1, credentials: 0 };
+  assert.deepEqual(await catalog(), retained);
+  const blockedOperator = await runOperator(cwd, db.operator, 'provision', {
+    tenantId: retainedTenant, propertyName: '不可开通', account: 'legacy-fixture',
+  });
+  assert.equal(blockedOperator.code, 1);
+  assert.match(blockedOperator.error, /PMS_C03_EXISTING_ACCOUNT_WITHOUT_CREDENTIALS/);
+  assert.equal(blockedOperator.data, '');
+  assert.deepEqual(await catalog(), retained);
+  assert.equal((await db.root.query("SELECT user_id FROM pms_app.property_roles WHERE role='admin'")).rows[0].user_id, retainedActor);
   assert.equal((await db.authPool.query("SELECT has_table_privilege(current_user,'pms_app.rooms','SELECT') AS allowed")).rows[0].allowed, false);
 
   const a = await operatorCommand(cwd, db.operator, 'provision', { tenantName: '甲客户', propertyName: '甲一店', account: 'alice', password });
@@ -150,6 +182,9 @@ test('C03 real PostgreSQL and Chromium: controlled setup, scoped accounts, invit
   db.beforeCleanup.push(() => browser.close());
   const page = async width => (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
   const alice = await page(1440);
+  const aliceMirror = await alice.context().newPage();
+  await aliceMirror.goto(base);
+  await aliceMirror.getByRole('form', { name: '员工登录' }).waitFor();
   const bob = await page(390);
   const dana = await page(1000);
   const pending = await page(390);
@@ -157,7 +192,9 @@ test('C03 real PostgreSQL and Chromium: controlled setup, scoped accounts, invit
   const reset = await page(390);
 
   await signIn(alice, base, 'alice');
+  await aliceMirror.getByText('当前账号：alice', { exact: true }).waitFor();
   await select(alice, '甲一店', '店长');
+  await aliceMirror.getByText('甲一店 · 店长', { exact: true }).waitFor();
   const danaCode = await invite(alice, 'dana', 'admin');
   const staleCode = await invite(alice, 'expiry-fixture', 'housekeeping');
   await db.root.query("UPDATE pms_identity.invitations SET expires_at=now()-interval '1 second' WHERE account_name='expiry-fixture'");
@@ -174,6 +211,8 @@ test('C03 real PostgreSQL and Chromium: controlled setup, scoped accounts, invit
   await claim(alice, secondCode, undefined, '邀请已领取，可登录或重新选店。');
   await claim(alice, secondCode, undefined, '邀请码已过期、已使用或已撤销。');
   await select(alice, '甲二店', '前台');
+  await aliceMirror.getByText('甲二店 · 前台', { exact: true }).waitFor();
+  assert.equal(await aliceMirror.getByRole('region', { name: '本店员工' }).count(), 0);
   assert.equal(await alice.getByRole('region', { name: '本店员工' }).count(), 0);
   assert.equal(await alice.getByRole('button', { name: '乙一店' }).count(), 0);
   assert.equal(await bob.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -212,10 +251,62 @@ test('C03 real PostgreSQL and Chromium: controlled setup, scoped accounts, invit
   await lockedLogin.getByLabel('密码', { exact: true }).fill(password);
   await lockedLogin.getByRole('button', { name: '登录' }).click();
   await alice.getByText('当前账号：alice', { exact: true }).waitFor();
-  await otherTab.getByRole('form', { name: '员工登录' }).waitFor();
+  await otherTab.getByText('当前账号：alice', { exact: true }).waitFor();
+  assert.equal(await otherTab.getByLabel('当前门店和岗位').count(), 0, 'confirmed sign-in replaces the old selected scope across tabs');
   await alice.unroute('**/api/saas/v1/auth/logout');
   await alice.getByRole('button', { name: '退出登录' }).click();
   await alice.getByRole('form', { name: '员工登录' }).waitFor();
+  await otherTab.getByRole('form', { name: '员工登录' }).waitFor();
+  await signIn(otherTab, base, 'bob');
+  await alice.getByText('当前账号：bob', { exact: true }).waitFor();
+  assert.equal(await alice.getByRole('button', { name: '甲一店', exact: true }).count(), 0);
+  assert.equal(await alice.getByLabel('当前门店和岗位').count(), 0);
+
+  const blockedStorage = await browser.newContext({ viewport: { width: 390, height: 850 } });
+  await blockedStorage.addInitScript(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, v) {
+      if (this === localStorage && key.startsWith('pms.c03.boundary.v2')) throw new DOMException('fixture rejects writes', 'QuotaExceededError');
+      return set.call(this, key, v);
+    };
+  });
+  const locked = await blockedStorage.newPage();
+  await signIn(locked, base, 'bob');
+  const peer = await blockedStorage.newPage();
+  await peer.goto(base);
+  await peer.getByText('当前账号：bob', { exact: true }).waitFor();
+  let releaseOld;
+  const heldOld = new Promise(resolve => { releaseOld = resolve; });
+  db.beforeCleanup.push(async () => { releaseOld(); });
+  await locked.route('**/api/saas/v1/auth/logout', async route => {
+    await heldOld;
+    await route.fulfill({ status: 204 }).catch(() => undefined);
+  });
+  await locked.getByRole('button', { name: '退出登录' }).click();
+  await locked.getByRole('heading', { name: '退出未确认，已锁屏' }).waitFor();
+  await peer.getByRole('heading', { name: '退出未确认，已锁屏' }).waitFor();
+  const lateTab = await blockedStorage.newPage();
+  await lateTab.goto(base);
+  await lateTab.getByRole('heading', { name: '退出未确认，已锁屏' }).waitFor();
+  await lateTab.reload();
+  await lateTab.getByRole('heading', { name: '退出未确认，已锁屏' }).waitFor();
+  await peer.getByRole('button', { name: '重新认证' }).click();
+  const peerForm = peer.getByRole('form', { name: '员工登录' });
+  await peerForm.getByLabel('账号', { exact: true }).fill('bob');
+  await peerForm.getByLabel('密码', { exact: true }).fill(password);
+  await peerForm.getByRole('button', { name: '登录' }).click();
+  await peer.getByText('当前账号：bob', { exact: true }).waitFor();
+  await peer.route('**/api/saas/v1/auth/logout', route => route.abort());
+  await peer.getByRole('button', { name: '退出登录' }).click();
+  await lateTab.getByRole('heading', { name: '退出未确认，已锁屏' }).waitFor();
+  releaseOld(); // Late success for the first lock is not proof for this second lock.
+  await locked.getByRole('heading', { name: '退出未确认，已锁屏' }).waitFor();
+  await lateTab.reload();
+  await lateTab.getByRole('heading', { name: '退出未确认，已锁屏' }).waitFor();
+  assert.equal(await lateTab.getByText('当前账号：bob', { exact: true }).count(), 0);
+  await peer.unroute('**/api/saas/v1/auth/logout');
+  await peer.getByRole('button', { name: '重试退出' }).click();
+  await lateTab.getByRole('form', { name: '员工登录' }).waitFor();
 
   const recovery = await operatorCommand(cwd, db.operator, 'recover', { account: 'alice' });
   await reset.goto(base);

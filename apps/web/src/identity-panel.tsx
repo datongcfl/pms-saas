@@ -1,25 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ClientIdentityError, identityMessage, identityRequest, roleLabel, type IdentityView } from './identity-client.js';
 import { StaffPanel } from './staff-panel.js';
+import { beginLogout, boundary, hasSharedBoundaryStorage, publishIdentity, watchBoundary } from './session-boundary.js';
 
-const marker = 'pms.c03.logout-pending';
 const value = (form: FormData, name: string) => String(form.get(name) ?? '');
-
-function readLock() {
-  try { return localStorage.getItem(marker) === '1'; } catch { return true; }
-}
-function writeLock(locked: boolean) {
-  try { if (locked) localStorage.setItem(marker, '1'); else localStorage.removeItem(marker); } catch { /* fail closed on reload */ }
-}
 
 export function IdentityPanel() {
   const [enabled, setEnabled] = useState(false);
-  const [locked, setLocked] = useState(readLock);
+  const [locked, setLocked] = useState(false);
   const [reauth, setReauth] = useState(false);
   const [view, setView] = useState<IdentityView | null>(null);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const epoch = useRef(0);
+  const seen = useRef<string | null>(null);
 
   const refresh = useCallback(async (generation: number) => {
     try {
@@ -32,51 +26,62 @@ export function IdentityPanel() {
     }
   }, []);
 
-  useEffect(() => {
+  const sync = useCallback((force = false) => {
+    const current = boundary();
+    if (!force && seen.current === current.stamp) return;
+    seen.current = current.stamp;
     const generation = ++epoch.current;
-    if (readLock()) setEnabled(true);
-    else void refresh(generation);
-    const storage = (event: StorageEvent) => {
-      if (event.key !== marker) return;
-      ++epoch.current; setView(null); setReauth(false); setLocked(readLock());
-    };
-    addEventListener('storage', storage);
-    return () => { ++epoch.current; removeEventListener('storage', storage); };
+    setView(null); setReauth(false);
+    if (current.pending) { setEnabled(true); setLocked(true); return; }
+    setLocked(false);
+    if (current.phase === 'signed-out') { setEnabled(true); return; }
+    void refresh(generation);
   }, [refresh]);
+
+  useEffect(() => {
+    if (!hasSharedBoundaryStorage() && !boundary().pending) {
+      // Without a shared persistence carrier, don't silently resume a session.
+      seen.current = boundary().stamp;
+      setEnabled(true); setLocked(true);
+      setNotice('浏览器无法保存会话边界。请明确重新认证。');
+    } else sync(true);
+    const unsubscribe = watchBoundary(() => sync());
+    return () => { ++epoch.current; unsubscribe(); };
+  }, [sync]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const generation = ++epoch.current;
+    const lock = boundary().pending;
     setBusy(true); setNotice('');
     try {
       await identityRequest('/auth/login', { account: value(fields, 'account'), password: value(fields, 'password') });
-      if (generation !== epoch.current) return;
-      writeLock(false); setLocked(false); setReauth(false);
-      await refresh(generation);
+      if (generation === epoch.current && publishIdentity('refresh', lock)) sync();
     } catch (error) { if (generation === epoch.current) setNotice(identityMessage(error)); }
     finally { setBusy(false); }
   }
 
   async function signOut() {
-    const generation = ++epoch.current;
-    setView(null); writeLock(true); setLocked(true); setReauth(false); setBusy(true);
-    setNotice('');
+    const lock = beginLogout();
+    sync();
+    const generation = epoch.current;
+    setView(null); setLocked(true); setReauth(false); setBusy(true); setNotice('');
     try {
       await identityRequest('/auth/logout', {});
-      if (generation !== epoch.current) return;
-      writeLock(false); setLocked(false);
+      if (generation === epoch.current && publishIdentity('signed-out', lock)) sync();
     } catch { if (generation === epoch.current) setNotice('退出尚未确认。已锁屏，请重试退出或重新认证。'); }
     finally { setBusy(false); }
   }
 
   async function select(tenantId: string, propertyId: string) {
+    if (boundary().pending) { sync(); return; }
     const generation = ++epoch.current;
     setView(current => current ? { ...current, selected: null } : null);
     setBusy(true); setNotice('');
     try {
       await identityRequest('/me/properties/select', { tenantId, propertyId });
-      await refresh(generation);
+      if (generation === epoch.current && publishIdentity('refresh', null)) sync();
     } catch (error) { if (generation === epoch.current) setNotice(identityMessage(error)); }
     finally { setBusy(false); }
   }
@@ -91,11 +96,9 @@ export function IdentityPanel() {
       await identityRequest(recovery ? '/auth/recovery/claim' : '/auth/invitations/claim', {
         code: value(fields, 'code'), password: value(fields, 'password'),
       });
-      if (generation !== epoch.current) return;
-      form.reset();
-      if (recovery) { setView(null); writeLock(false); setLocked(false); setReauth(false); }
-      await refresh(generation);
-      if (generation === epoch.current) setNotice(recovery ? '密码已重设，请重新登录。' : '邀请已领取，可登录或重新选店。');
+      if (generation !== epoch.current || !publishIdentity(recovery ? 'signed-out' : 'refresh', null)) return;
+      form.reset(); sync();
+      setNotice(recovery ? '密码已重设，请重新登录。' : '邀请已领取，可登录或重新选店。');
     } catch (error) { if (generation === epoch.current) setNotice(identityMessage(error)); }
     finally { setBusy(false); }
   }

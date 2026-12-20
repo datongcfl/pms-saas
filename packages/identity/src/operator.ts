@@ -7,6 +7,8 @@ import { hashPassword, issueToken, tokenDigest, validPassword } from './secrets.
 import { accountName, uid } from './types.js';
 import { identityTransaction } from './transaction.js';
 
+class OperatorError extends Error {}
+
 function name(value: unknown): string {
   if (typeof value !== 'string' || value.trim().length === 0 || value.length > 100) throw new Error();
   return value.trim();
@@ -19,9 +21,11 @@ async function provision(db: Database, input: Record<string, unknown>) {
   const tenant = existingTenant ?? randomUUID();
   const newTenant = existingTenant ? null : name(input.tenantName);
   const property = randomUUID();
-  const existing = (await db.query<{ id: string; enabled: boolean }>(
-    'SELECT id,enabled FROM pms_app.users WHERE account_name=$1', [account],
+  const existing = (await db.query<{ id: string; enabled: boolean; has_credentials: boolean }>(
+    'SELECT u.id,u.enabled,c.user_id IS NOT NULL AS has_credentials FROM pms_app.users u'
+      + ' LEFT JOIN pms_identity.credentials c ON c.user_id=u.id WHERE u.account_name=$1', [account],
   )).rows[0];
+  if (existing && !existing.has_credentials) throw new OperatorError('PMS_C03_EXISTING_ACCOUNT_WITHOUT_CREDENTIALS');
   if ((existing && (!existing.enabled || input.password !== undefined))
     || (!existing && !validPassword(input.password))) throw new Error();
   const password = existing ? null : await hashPassword(input.password as string);
@@ -78,7 +82,7 @@ async function main() {
   }
 }
 
-main().catch(() => {
-  console.error('PMS_C03_OPERATOR_COMMAND_FAILED');
+main().catch((error: unknown) => {
+  console.error(error instanceof OperatorError ? error.message : 'PMS_C03_OPERATOR_COMMAND_FAILED');
   process.exitCode = 1;
 });
