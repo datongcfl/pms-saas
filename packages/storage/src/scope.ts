@@ -7,7 +7,7 @@ type EmployeeScope = PropertyScope & { actorId: string; authorizationVersion: nu
 type PropertyRole = 'admin' | 'manager' | 'frontdesk' | 'housekeeping';
 
 export class PropertyScopeError extends Error {
-  constructor(readonly code: 'INVALID_SCOPE' | 'RUNTIME_ROLE_REQUIRED' | 'SCOPE_DENIED' | 'UNCLEAN_CONNECTION') {
+  constructor(readonly code: 'INVALID_SCOPE' | 'RUNTIME_ROLE_REQUIRED' | 'SCOPE_DENIED' | 'UNCLEAN_CONNECTION' | 'TRANSACTION_NOT_COMMITTED') {
     super(code);
   }
 }
@@ -52,10 +52,18 @@ async function inTransaction<T>(
       [tenant, property, actor, version],
     );
     const result = await work(connection);
-    await connection.query('COMMIT');
+    const completion = await connection.query('COMMIT');
     active = false;
-    await clean(connection);
-    discard = false;
+    try {
+      await clean(connection);
+      discard = false;
+    } catch {
+      // Do not reuse the connection. Cleanup is not part of the known outcome
+      // after PostgreSQL has acknowledged the end of this transaction.
+    }
+    if (completion.command !== 'COMMIT') {
+      throw new PropertyScopeError('TRANSACTION_NOT_COMMITTED');
+    }
     return result;
   } catch (error) {
     if (active) {

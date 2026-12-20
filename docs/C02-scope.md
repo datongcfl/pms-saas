@@ -15,7 +15,7 @@
 - `pms_web_runtime`、`pms_worker_runtime` 是两个**不可登录的授权组**。Web 登录账号只加入前者，任务登录账号只加入后者；都不拥有表或模式，无超级权限、BYPASSRLS、创建角色、建库或复制权。不要另加广泛权限。迁移账号另建，只负责数据库结构，不被 API/worker 接受；测试管理员只给临时 PostgreSQL 配置角色、种合成数据。
 - [PostgreSQL RLS](https://www.postgresql.org/docs/17/ddl-rowsecurity.html) 和最少表权限同时生效。Web 只读自己的成员、岗位与已授权门店；店长是本卡目录写入的正例，前台只能读取，不提供删除、截断或身份写权限。Worker 只读受信任任务要求的一个门店和房间目录，不读取账号或执行任何任务流程。
 - 范围由已认证的服务端调用方传入；不把前端选择、自由文本、用户可提交 SQL 或数据库连接串交给该入口。员工范围校验账号启用、成员启用、授权版本和本店岗位；后台只接受受信任且显式绑定一个门店的任务。`withEmployeeScope` / `withWorkerScope` 的工作回调只允许内部参数化查询，不可自行结束事务或重设范围。
-- 范围以 [事务级会话设置](https://www.postgresql.org/docs/17/functions-admin.html#FUNCTIONS-ADMIN-SET) 生效。事务外缺范围默认拒绝；事务开始前与结束后核对清洁，对无法核实为清洁的连接丢弃而不归还连接池。应用客户端没有可直接使用这些数据库角色的入口。
+- 范围以 [事务级会话设置](https://www.postgresql.org/docs/17/functions-admin.html#FUNCTIONS-ADMIN-SET) 生效。事务外缺范围默认拒绝；事务开始前与结束后核对清洁，对无法核实为清洁的连接丢弃而不归还连接池。收到 PostgreSQL 明确的 COMMIT 成功后不让清洁探针失败覆盖已知结果；若服务器报告回滚或提交确认未收到，不报告成功。应用客户端没有可直接使用这些数据库角色的入口。
 - `0001` 档案验证模式只允许本机合成库名 `pms_c01_*` 且显式设置 `PMS_C01_VERIFY_BOOTSTRAP=1`，不等于当前 C02 就绪。默认当前 API/worker 要求 `0001` 和 `0002`、并核对各自运行身份。
 
 ## 用临时合成库运行

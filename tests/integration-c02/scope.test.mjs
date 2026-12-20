@@ -186,7 +186,18 @@ test('C02 migration, roles, same-connection isolation and real startup', { timeo
     await assert.rejects(withEmployeeScope(webPool, A, db => db.query(
       "INSERT INTO pms_app.rooms VALUES ($1,$2,$3,'101',$4,$5)",
       [A.tenantId, A.propertyId, uid(85), uid(31), uid(41)])), { code: '23505' });
+    await assert.rejects(withEmployeeScope(webPool, A, async db => {
+      assert.equal((await db.query(insert, [A.tenantId, A.propertyId, uid(86), uid(31), uid(41)])).rowCount, 1);
+      await assert.rejects(db.query(
+        "INSERT INTO pms_app.rooms VALUES ($1,$2,$3,'101',$4,$5)",
+        [A.tenantId, A.propertyId, uid(87), uid(31), uid(41)]), { code: '23505' });
+      // A caller handling the statement exception cannot turn the server's
+      // transaction-level rollback into a successful write result.
+      return 'not actually committed';
+    }), { code: 'TRANSACTION_NOT_COMMITTED' });
+    await unscoped(webPool, conn);
     await withEmployeeScope(webPool, A, async db => {
+      assert.deepEqual(await roomRows(db), [{ id: uid(51), room_no: '101' }]);
       assert.equal((await db.query(insert, [A.tenantId, A.propertyId, uid(84), uid(31), uid(41)])).rowCount, 1);
     });
     await unscoped(webPool, conn);
