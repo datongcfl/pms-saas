@@ -4,14 +4,17 @@
 
 ## 启动：一个隔离库，一条流程
 
+这是 C01 的单独基线。若要启动当前 C02 版，请走 [C02 角色与迁移](C02-scope.md)；以下命令刻意固定旧 C01 模式。
+
 前置：Node.js 24、npm、独立的 PostgreSQL 17 测试实例。创建一个**空的合成数据库**，例如 `pms_c01_dev`，给临时开发用户读写该库权限；不要指向任何门店或共享业务库。下面只演示本机凭据；替换成自己的临时测试账号，不写入 Git。
 
 ```bash
+export PMS_C01_VERIFY_BOOTSTRAP=1
 export DATABASE_URL=postgresql://pms_c01_test:synthetic_only@127.0.0.1:5432/pms_c01_dev
-npm ci && npm run build && npm run db:migrate && npm start
+npm ci && npm run build && npm run db:migrate -- 0001 && npm start
 ```
 
-打开 `http://127.0.0.1:3000/`，应看到工程状态而非房态或营业页面。PowerShell 先用 `$env:DATABASE_URL = '同一测试连接串'`，再运行相同四个 npm 命令（PowerShell 7 可使用相同连接符）。默认只监听回环；`PMS_PORT` 默认 3000，`PMS_HOST` 默认 127.0.0.1。不自动读取 `.env`，不要在共享终端输出连接串。
+打开 `http://127.0.0.1:3000/`，应看到工程状态而非房态或营业页面。PowerShell 先用 `$env:DATABASE_URL = '同一测试连接串'`，同时设 `$env:PMS_C01_VERIFY_BOOTSTRAP = '1'`，再运行相同四个 npm 命令（PowerShell 7 可使用相同连接符）。默认只监听回环；`PMS_PORT` 默认 3000，`PMS_HOST` 默认 127.0.0.1。不自动读取 `.env`，不要在共享终端输出连接串。
 
 - `GET /api/saas/v1/health`：进程存活，返回 `alive`。`GET /api/saas/v1/ready`：真实 PostgreSQL 及 C01 迁移标记就绪才返回 200。进程运行后数据库变不可用时返回 503，不能被当作成功；响应无连接串、SQL 或文件路径。
 - 缺配置、缺构建、数据库不可用或没有 C01 迁移标记时，启动明确退出，不建店、不回退 SQLite、不创建 `pms.db`。

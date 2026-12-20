@@ -37,3 +37,12 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
 export function startupMessage(error: unknown, fallback: string): string {
   return error instanceof ConfigurationError ? error.message : fallback;
 }
+
+// Keep the archived C01 suite reproducible without treating a C01-only
+// database as ready for the current cloud version.
+export function allowLocalC01Verification(databaseUrl: string, env: NodeJS.ProcessEnv): boolean {
+  if (env.PMS_C01_VERIFY_BOOTSTRAP !== '1') return false;
+  const url = new URL(databaseUrl);
+  return ['127.0.0.1', 'localhost'].includes(url.hostname)
+    && /^\/pms_c01_[a-z0-9_]+$/.test(url.pathname) && !url.search && !url.hash;
+}

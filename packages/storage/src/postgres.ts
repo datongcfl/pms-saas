@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { runtimeRoleEligible, type RuntimeGroup } from './scope-role.js';
 
 const { Pool } = pg;
 export type Database = InstanceType<typeof Pool>;
@@ -17,12 +18,15 @@ export function openDatabase(databaseUrl: string): Database {
   return pool;
 }
 
-export async function databaseReady(database: Database): Promise<boolean> {
+export async function databaseReady(database: Database, group: RuntimeGroup = 'pms_web_runtime', allowC01 = false): Promise<boolean> {
   try {
     const result = await database.query<{ version: string }>(
       'SELECT version FROM pms_meta.schema_migrations ORDER BY version',
     );
-    return result.rowCount === 1 && result.rows[0]?.version === '0001';
+    if (result.rows[0]?.version !== '0001') return false;
+    if (result.rowCount === 1) return allowC01; // Synthetic C01 regression only.
+    return result.rowCount === 2 && result.rows[1]?.version === '0002'
+      && await runtimeRoleEligible(database, group);
   } catch {
     return false;
   }

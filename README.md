@@ -7,6 +7,7 @@
 - [基线来源及复跑清单](docs/P00-source-inventory.md)
 - [P01 固定基线复验](docs/P01-baseline.md)
 - [C01 合成环境启动、迁移与测试](docs/C01-cloud-bootstrap.md)
+- [C02 数据范围、角色与迁移](docs/C02-scope.md)
 - [任务与验收索引](docs/acceptance-index.md)
 
 当前只用合成资料。单机代码参考固定提交，现有单机仓政策不变。坚持 P00 → P01 → L01/L05/C01；P01 未通过不跑功能。C10 是模拟营业里程碑，D03 只交试点判断，不自动上线。

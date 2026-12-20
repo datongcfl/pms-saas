@@ -13,6 +13,7 @@
     "db:rollback": "node dist/server/db/migrate.js down",
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --test tests/contract/*.test.mjs",
+    "test:integration:c02": "node --test tests/integration-c02/*.test.mjs",
     "test:integration": "node --test tests/integration/*.test.mjs",
     "test:e2e": "node --test tests/e2e/*.test.mjs"
   },

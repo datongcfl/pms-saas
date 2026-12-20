@@ -9,7 +9,7 @@ test('clean PostgreSQL bootstrap, API and worker readiness, and C01-only rollbac
   const cwd = await sandbox(t);
   const port = await freePort();
   const DATABASE_URL = databaseFixture();
-  const env = { DATABASE_URL, PMS_PORT: String(port) };
+  const env = { DATABASE_URL, PMS_C01_VERIFY_BOOTSTRAP: '1', PMS_PORT: String(port) };
   const run = (script, args, settings = env) => nodeProcess(script, { cwd, args, env: settings });
   const client = new pg.Client({ connectionString: DATABASE_URL });
   await client.connect();
@@ -36,7 +36,7 @@ test('clean PostgreSQL bootstrap, API and worker readiness, and C01-only rollbac
   assert.doesNotMatch(unavailable.stderr, /postgres(?:ql)?:\/\//);
 
   for (let attempt = 0; attempt < 2; attempt++) {
-    assert.equal((await run(migrations, ['up']).exited).code, 0);
+    assert.equal((await run(migrations, ['up', '0001']).exited).code, 0);
   }
   assert.deepEqual(await snapshot(), [{ schemaname: 'pms_meta', tablename: 'schema_migrations' }]);
   assert.equal((await client.query('SELECT * FROM pms_meta.schema_migrations')).rowCount, 1);

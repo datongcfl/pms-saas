@@ -11,10 +11,10 @@ test('real Chromium opens both desktop and mobile cloud landing', { timeout: 350
   const cwd = await sandbox(t);
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const env = { PMS_PORT: String(port), ...(previewOnly ? {} : { DATABASE_URL: databaseFixture() }) };
+  const env = { PMS_PORT: String(port), ...(previewOnly ? {} : { DATABASE_URL: databaseFixture(), PMS_C01_VERIFY_BOOTSTRAP: '1' }) };
   const run = (path, args, opts = env) => nodeProcess(path, { cwd, args, env: opts });
   if (!previewOnly) {
-    const migration = await run(migrations, ['up']).exited;
+    const migration = await run(migrations, ['up', '0001']).exited;
     assert.equal(migration.code, 0, migration.stderr);
   }
   const web = previewOnly
