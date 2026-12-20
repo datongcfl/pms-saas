@@ -35,3 +35,9 @@ git show "$s:server/modules/inHouseRoomFaultSchema.ts" | grep -c -E '^[[:space:]
 ```
 
 可复查声明清单时，把前两条的 `-c` 换为 `-n` 查看每一个声明及位置；第三、四、五条定位 DDL 和创建顺序。后续最终候选需逐条登记迁移、替代或禁用及证据；本 PR 不宣称已迁移。P01 的 npm、运行时及 F01–F08 隔离诊断另验。
+
+## 单机发布与升级
+
+- 代码交付：从 `main` 开分支，通过 `npm ci`、`npm run lint`、`npm run build`、`npm test` 后提 PR；仅店主合并，不直推 `main`。见固定基线 [AGENTS.md](https://github.com/datongcfl/pms-lodging/blob/678193383ad62f3994d5ae68d790ae7b57e371f6/AGENTS.md#L42-L45)。
+- 单机生产安装或重新部署：Node.js 24，按锁文件执行 `npm ci`，再执行 `npm run build` 和 `npm start`；缺少构建产物直接报错，不回退到开发服务。见固定基线 [README.md](https://github.com/datongcfl/pms-lodging/blob/678193383ad62f3994d5ae68d790ae7b57e371f6/README.md#L5-L27)。
+- 数据库结构升级须做增量迁移、提升版本，保留升级前自动备份，不删库。见固定基线 [AGENTS.md 第 5 条](https://github.com/datongcfl/pms-lodging/blob/678193383ad62f3994d5ae68d790ae7b57e371f6/AGENTS.md#L46)。本节只核对固定版本源码和文档，不是正式实例升级或试装实测。
