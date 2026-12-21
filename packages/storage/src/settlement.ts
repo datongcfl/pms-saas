@@ -30,29 +30,30 @@ async function checkedScope<T>(db:Database,s:Scope,allowed:readonly string[],fn:
  return withEmployeeScope(db,s,async(tx,roles)=>{if(!roles.some(r=>allowed.includes(r)))throw fail('SETTLEMENT_ROLE_REQUIRED',403);return fn(tx);});
 }
 async function dueNights(tx:PoolClient,s:Scope,d:string){
- const found=await tx.query(`SELECT r.id,r.held_room_id,r.room_type_id,p.cents::text,r.revision
+ const found=await tx.query(`SELECT r.id,r.held_room_id,r.room_type_id,p.cents::text,p.rate_id,p.rate_revision,r.revision
  FROM pms_app.reservations r LEFT JOIN pms_app.reservation_nightly_prices p ON (p.tenant_id,p.property_id,p.reservation_id,p.stay_date)=(r.tenant_id,r.property_id,r.id,$3::date)
  WHERE (r.tenant_id,r.property_id)=($1,$2) AND r.status='checked_in' AND (r.begin_at AT TIME ZONE 'Asia/Shanghai')::date <= $3::date ORDER BY r.id`,[...key(s),d]);
  if(found.rows.some(r=>r.cents===null))throw fail('NIGHT_PRICE_FROZEN_MISSING');
  return found.rows;
 }
-function token(rows:unknown):string{
+function token(scope:Scope,kind:string,businessDay:string,rows:unknown):string{
  // Version fingerprint detects a changed preview; not a security credential.
- return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+ return createHash('sha256').update(JSON.stringify([kind,scope.tenantId,scope.propertyId,scope.actorId,scope.authorizationVersion,scope.propertyVersion,businessDay,rows])).digest('hex');
 }
 function nightSummary(rows:Awaited<ReturnType<typeof dueNights>>){
  return {count:rows.length,postedCents:safe(rows.reduce((a,r)=>a+BigInt(r.cents),0n).toString())};
 }
 export function auditPreview(db:Database,s:Scope){return checkedScope(db,s,managers,async tx=>{
- const d=await day(tx,s,'FOR SHARE'),rows=await dueNights(tx,s,d);
- return {businessDay:d,previewVersion:token(rows),...nightSummary(rows)};
+ const d=await day(tx,s,'FOR UPDATE'),rows=await dueNights(tx,s,d);
+ const cut=await accountingCut(tx,s,d);
+ return {businessDay:d,previewVersion:token(s,'day.audit',d,[rows,cut]),...nightSummary(rows)};
  });}
 export function auditRun(db:Database,s:Scope,op:string,input:Record<string,unknown>){
  const expected=date(input.businessDay),preview=input.previewVersion;
  if(typeof preview!=='string'||preview.length>3000)throw fail('INVALID_PREVIEW',422);
  return runPropertyCommand(db,s,{name:'day.audit',roles:managers,async execute(tx){
  const d=await day(tx,s,'FOR UPDATE');if(d!==expected)throw fail('STALE_AUDIT');
- const rows=await dueNights(tx,s,d);if(token(rows)!==preview)throw fail('STALE_AUDIT');
+ const rows=await dueNights(tx,s,d);if(token(s,'day.audit',d,[rows,await accountingCut(tx,s,d)])!==preview)throw fail('STALE_AUDIT');
  const summary=nightSummary(rows);
  for(const r of rows)await tx.query('INSERT INTO pms_app.nightly_postings(tenant_id,property_id,reservation_id,stay_date,cents,room_id,room_type_id) VALUES($1,$2,$3,$4,$5,$6,$7)',[...key(s),r.id,d,r.cents,r.held_room_id,r.room_type_id]);
  const accounting=await accountingCut(tx,s,d);
@@ -78,7 +79,7 @@ async function getQuote(tx:PoolClient,s:Scope,id:string,d:string,lock=''){
  const plannedBalanceCents=safe((BigInt(v.contract)-BigInt(v.room)-BigInt(v.deposit)).toString());
  const balanceCents=safe((BigInt(v.charged)-BigInt(v.room)-BigInt(v.deposit)).toString());
  const result={id,revision:r.revision,businessDay:d,departure:r.departure,roomId:r.held_room_id,plannedCents,chargedCents,depositCents,roomCents,externalCents,plannedBalanceCents,balanceCents,missingNights:v.missing as boolean};
- return {...result,quoteVersion:token(result),typeId:r.room_type_id as string};
+ return {...result,quoteVersion:token(s,'stay.checkout',d,result),typeId:r.room_type_id as string};
 }
 export function checkoutPreview(db:Database,s:Scope,id:string){return checkedScope(db,s,bookingRoles,async tx=>getQuote(tx,s,uid(id),await day(tx,s,'FOR SHARE'),'FOR SHARE'));}
 export function checkout(db:Database,s:Scope,op:string,id:string,input:Record<string,unknown>){

@@ -62,6 +62,19 @@ export function checkIn(db:Database,s:Scope,op:string,r:string,input:Record<stri
  await lockRoomNights(tx,s,hint.room_type_id,hint.begin_at.toISOString(),hint.blocked_until.toISOString());
  const {rows:[res]}=await tx.query(`SELECT * FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) FOR UPDATE`,key);
  if(!res||res.status!=='confirmed'||res.revision!==data.revision||res.held_room_id!==data.roomId)throw conflict();
+ if(settlementReady) {
+  const {rows:[eligible]}=await tx.query(`WITH bounds AS (
+   SELECT (begin_at AT TIME ZONE 'Asia/Shanghai')::date arrival,(end_at AT TIME ZONE 'Asia/Shanghai')::date departure
+   FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) AND kind='overnight'
+  ), frozen AS (
+   SELECT array_agg(stay_date ORDER BY stay_date) dates FROM pms_app.reservation_nightly_prices
+   WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)
+  ) SELECT arrival=$4::date AND departure>arrival AS arrival_matches,
+    dates=ARRAY(SELECT arrival+i FROM generate_series(0,departure-arrival-1) i) AS complete
+    FROM bounds CROSS JOIN frozen`,[...key,bday]);
+  if(eligible?.arrival_matches!==true)throw new InventoryError(409,'ARRIVAL_BUSINESS_DAY_MISMATCH');
+  if(eligible.complete!==true)throw new InventoryError(409,'NIGHT_PRICE_FROZEN_MISSING');
+ }
  const {rows:[room]}=await tx.query(`SELECT id FROM pms_app.rooms WHERE (tenant_id,property_id,id)=($1,$2,$3) AND enabled AND NOT maintenance_locked`,[s.tenantId,s.propertyId,data.roomId]);
  if(!room)throw conflict();
  if(settlementReady&&(await tx.query('SELECT 1 FROM pms_app.cleaning_orders WHERE (tenant_id,property_id,room_id)=($1,$2,$3) AND completed_at IS NULL',[s.tenantId,s.propertyId,data.roomId])).rowCount)throw new InventoryError(409,'ROOM_DIRTY');
