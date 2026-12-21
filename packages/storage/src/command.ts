@@ -13,6 +13,7 @@ type Receipt = Fields;
 type Definition = {
   name: string;
   roles: readonly Role[];
+  authorize?: (tx:PoolClient,roles:readonly Role[])=>Promise<void>;
   execute: (transaction: PoolClient, input: Fields) => Promise<{
     receipt: Receipt;
     event: { topic: string; subjectId: string };
@@ -39,6 +40,7 @@ export function runPropertyCommand(
   const encoded = encode(input);
   return withEmployeeScope(database, scope, async (tx, roles) => {
     if (!definition.roles.some(role => roles.includes(role))) throw new CommandError('FORBIDDEN');
+    await definition.authorize?.(tx,roles);
     const key = [scope.tenantId, scope.propertyId, scope.actorId, definition.name, operationId];
     const claim = await tx.query(`INSERT INTO pms_app.operations
       (tenant_id,property_id,actor_id,command,operation_id,input)
@@ -67,13 +69,14 @@ export function runPropertyCommand(
 
 
 export function findPropertyCommandResult(
-  database: Database, scope: Scope, definition: Pick<Definition, 'name' | 'roles'>, operationId: string,
+  database: Database, scope: Scope, definition: Pick<Definition, 'name' | 'roles' | 'authorize'>, operationId: string,
 ): Promise<Receipt | null> {
   if (!uuid.test(operationId) || !name.test(definition.name) || scope.propertyVersion === undefined) {
     throw new CommandError('INVALID_COMMAND');
   }
   return withEmployeeScope(database, scope, async (tx, roles) => {
     if (!definition.roles.some(role => roles.includes(role))) throw new CommandError('FORBIDDEN');
+    await definition.authorize?.(tx,roles);
     const response = await tx.query<{ result: Receipt }>(`SELECT result FROM pms_app.operations
       WHERE (tenant_id,property_id,actor_id,command,operation_id)=($1,$2,$3,$4,$5)`,
     [scope.tenantId,scope.propertyId,scope.actorId,definition.name,operationId]);

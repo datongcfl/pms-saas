@@ -21,15 +21,38 @@ test('C07 atomic single-room receipts and original-reference concurrent refunds'
   const created = [];
   const pools = [];
   const beforeDrop = [];
+  // Diagnostics only. Do not change the 90s test limit, assertions or API process behavior.
+  const watched = [];
+  const started=performance.now();
+  let marker='fixture';let since=started;let busy=false;
+  const phase=(next)=>{marker=next;since=performance.now();console.error('[c07-phase] '+Math.round(since-started)+'ms '+marker);};
+  const watchdog=setInterval(async()=>{
+    const held=performance.now()-since;if(held<15000||busy)return;
+    busy=true;
+    const c=new pg.Client({connectionString:url.href,connectionTimeoutMillis:1000,query_timeout:1500});
+    try {
+      await c.connect();
+      const {rows}=await c.query(`SELECT pid,state,wait_event_type,wait_event,pg_blocking_pids(pid) AS blockers
+        FROM pg_stat_activity WHERE datname=$1 ORDER BY pid`,[db]);
+      console.error('[c07-wait] '+JSON.stringify({phase:marker,phaseMs:Math.round(held),pg:rows,
+        processes:watched.map(p=>({pid:p.pid,exit:p.exitCode,signal:p.signalCode,killed:p.killed}))}));
+    } catch { console.error('[c07-wait] sample unavailable: '+marker); }
+    finally {await c.end().catch(()=>{});busy=false;}
+  },5000);
+  watchdog.unref();
+
   let root, made = false;
   t.after(async () => {
+    phase('teardown.start');
+    try {
     for(const stop of beforeDrop.reverse()) await stop();
     for(const pool of pools) await pool.end();
     if(root) await root.end();
     if(made) await admin.query('DROP DATABASE '+db);
     for(const role of created.reverse()) await admin.query('DROP ROLE '+role);
     for(const group of groups.reverse()) await admin.query('DROP ROLE '+group);
-    await admin.end();
+    await admin.end();phase('teardown.done');
+    } finally { clearInterval(watchdog); }
   });
   for(const [file,pair] of [
     ['c02',['pms_web_runtime','pms_worker_runtime']],
@@ -90,14 +113,14 @@ test('C07 atomic single-room receipts and original-reference concurrent refunds'
   const jobs=[];
   const browser=await chromium.launch({executablePath:process.env.PMS_C01_CHROMIUM_BINARY||undefined});
   const ports=[await freePort(),await freePort()];
-  beforeDrop.push(async()=>{await browser.close();for(const job of jobs) {job.child.kill();await job.exited;}});
+  beforeDrop.push(async()=>{phase('teardown.browser');await browser.close();for(const job of jobs) {phase('teardown.api.'+job.child.pid);job.child.kill();await job.exited;}});
   async function open(port, entry=api) {
     const origin='http://127.0.0.1:'+port;
     const job=nodeProcess(entry,{cwd,env:{
       DATABASE_URL:connection(names[1]),PMS_IDENTITY_DATABASE_URL:connection(names[2]),
       PMS_HOST:'127.0.0.1',PMS_PORT:String(port),PMS_ORIGIN:origin,
     }});
-    jobs.push(job);await job.waitFor('PMS_API_LISTENING');
+    jobs.push(job); watched.push(job.child); await job.waitFor('PMS_API_LISTENING');
     return origin;
   }
   // Keep an authenticated process booted on 0005 across the atomic upgrade.
@@ -119,7 +142,7 @@ test('C07 atomic single-room receipts and original-reference concurrent refunds'
     }
     let selected=await select(scope);let droppedStatus=null;
     return {
-      loseNext:()=>page.route('**/check-in',async route=>{try{const response=await route.fetch();droppedStatus=response.status();}finally{await route.abort();}},{times:1}),
+      loseNext:()=>page.route('**/check-in',async route=>{try{const response=await route.fetch();droppedStatus=response.status();phase('drop.upstream.'+droppedStatus);}finally{await route.abort();phase('drop.aborted');}},{times:1}),
       droppedStatus:()=>droppedStatus,
       version:()=>selected,
       switch:async scope=>{selected=await select(scope);},
@@ -168,18 +191,24 @@ test('C07 atomic single-room receipts and original-reference concurrent refunds'
   const initial={roomId:aa.one,revision:1,depositCents:0,roomPaymentCents:14100,quotedCents:24100,depositMethod:null,roomPaymentMethod:'alipay'};
   const op=randomUUID();
   const snap=async()=> (await root.query(`SELECT (SELECT jsonb_agg(to_jsonb(x)) FROM pms_app.folio_entries x) ledger,(SELECT jsonb_agg(to_jsonb(x)) FROM pms_app.reservations x) bookings,(SELECT count(*) FROM pms_app.operations) operations,(SELECT count(*) FROM pms_app.audit_events) audits,(SELECT count(*) FROM pms_app.outbox) events`)).rows[0];
+  phase('audit.snapshot');
   const before=await snap();await root.query(`CREATE FUNCTION pms_app.c07_fail() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'synthetic'; END$$;CREATE TRIGGER c07_fail BEFORE INSERT ON pms_app.audit_events FOR EACH ROW EXECUTE FUNCTION pms_app.c07_fail()`);
-  try{assert.equal((await clerk.inventory(endpoint+'/check-in',initial,op)).status,503);assert.deepEqual(await snap(),before);}finally{await root.query('DROP TRIGGER c07_fail ON pms_app.audit_events;DROP FUNCTION pms_app.c07_fail()');}
-  await clerk.loseNext();await assert.rejects(clerk.inventory(endpoint+'/check-in',initial,op));assert.equal(clerk.droppedStatus(),200);
+  try{phase('audit.http');assert.equal((await clerk.inventory(endpoint+'/check-in',initial,op)).status,503);phase('audit.rollback');assert.deepEqual(await snap(),before);}finally{phase('audit.cleanup');await root.query('DROP TRIGGER c07_fail ON pms_app.audit_events;DROP FUNCTION pms_app.c07_fail()');}
+  phase('drop.install');await clerk.loseNext();phase('drop.http');await assert.rejects(clerk.inventory(endpoint+'/check-in',initial,op));assert.equal(clerk.droppedStatus(),200);
+  phase('receipt.lookup');
   const recovered=await peer.getInventory('operations/'+op,{command:'folio.check_in'});assert.equal(recovered.data.status,'completed');const checked={status:200,data:recovered.data.result};assert.equal(checked.data.transferredDepositCents,10000);
   // Actual API restart must recover the committed receipt without another write.
-  await jobs.at(-1).stop();await open(Number(new URL(origin2).port));peer=await client(origin2,'synthetic-c04',scopeA);
+  // Test durable recovery after process loss, not graceful HTTP drain.
+  phase('restart.crash');const knockedOut=jobs.at(-1);
+  knockedOut.child.kill('SIGKILL');await knockedOut.exited;
+  phase('restart.listen');await open(Number(new URL(origin2).port));phase('restart.login');peer=await client(origin2,'synthetic-c04',scopeA);phase('restart.receipt');
   assert.deepEqual((await peer.getInventory('operations/'+op,{command:'folio.check_in'})).data,{status:'completed',result:checked.data});
   assert.equal((await peer.inventory(endpoint+'/check-in',{...initial,roomPaymentCents:1},op)).status,409);
   assert.deepEqual((await peer.inventory(endpoint+'/check-in',initial,op)).data,checked.data);assert.equal((await peer.inventory(endpoint+'/check-in',initial)).status,409);
   const get=()=>clerk.getInventory(endpoint+'/folio');
   let rows=(await get()).data.entries;assert.equal(rows.filter(x=>x.transfer_id).length,2);assert.equal(rows.filter(x=>x.category==='stay_deposit').reduce((n,x)=>n+Number(x.cents),0),10000);assert.equal(rows.reduce((n,x)=>n+(x.method?Number(x.cents):0),0),24100);
   assert.equal((await clerk.inventory(endpoint+'/folio',{category:'room_payment',cents:100,method:'company'})).status,422);
+  phase('refunds.concurrent');
   const extra=await clerk.inventory(endpoint+'/folio',{category:'stay_deposit',cents:1500,method:'cash'});assert.equal(extra.status,200);
   const refund={category:'stay_deposit',cents:1000,method:'cash',originalId:extra.data.id};
   const concurrent=await Promise.all([clerk.inventory(endpoint+'/folio',refund),peer.inventory(endpoint+'/folio',refund)]);assert.equal(concurrent.filter(x=>x.status===200).length,1,JSON.stringify(concurrent));assert.equal(concurrent.filter(x=>x.status===409).length,1);
@@ -193,6 +222,7 @@ test('C07 atomic single-room receipts and original-reference concurrent refunds'
   assert.equal((await clerk.inventory(endpoint+'/folio',{category:'stay_deposit',cents:500,method:'cash',originalId:transferRow.id})).status,409);
   assert.equal((await clerk.inventory(endpoint+'/folio',{category:'stay_deposit',cents:500,method:'alipay',originalId:dep.data.id})).status,409);
   assert.equal((await clerk.inventory(endpoint+'/folio',{category:'stay_deposit',cents:500,method:'cash',originalId:dep.data.id})).status,200);
+  phase('tender.and.precision');
   const directRoom=await aa.room('103');
   const direct=await clerk.inventory('reservations',booking(aa.typeId,'2027-02-01','2027-02-03',{roomId:directRoom}));assert.equal(direct.status,201);
   const directPath='reservations/'+direct.data.id;
@@ -205,6 +235,7 @@ test('C07 atomic single-room receipts and original-reference concurrent refunds'
   assert.equal((await clerk.getInventory(bigPath)).data.status,'confirmed');assert.equal((await clerk.getInventory(bigPath+'/folio')).data.entries.length,1);
 
   // Legitimate historical fixture; no fabricated C08 checkout or closure of an active stay.
+  phase('historical.attribution');
   const historicRoom=await aa.room('105'),historicId=randomUUID(),historicEntry=randomUUID();
   await root.query('BEGIN');
   try{
@@ -250,6 +281,7 @@ test('C07 atomic single-room receipts and original-reference concurrent refunds'
     const absent=(await root.query(`SELECT (SELECT count(*)::int FROM pms_app.operations WHERE operation_id=$1) AS ops,(SELECT count(*)::int FROM pms_app.audit_events WHERE operation_id=$1) AS audits,(SELECT count(*)::int FROM pms_app.outbox WHERE subject_id=$2 AND topic='inventory.changed') AS events,(SELECT count(*)::int FROM pms_app.reservations WHERE tenant_id=$3 AND property_id=$4 AND held_room_id=$5 AND status='checked_in') AS physical`,[ops[i],ids[i].id,scopeA.tenantId,scopeA.propertyId,roomId])).rows[0];
     assert.deepEqual(absent,{ops:0,audits:0,events:1,physical:1}); // one prior booking event only
   }
+  phase('worker.poll');
   const workerJob=nodeProcess(workerEntry,{cwd,env:{DATABASE_URL:connection(names[3]),PMS_WORKER_PROPERTY_SCOPES:scopeA.tenantId+'/'+scopeA.propertyId}});jobs.push(workerJob);await workerJob.waitFor('PMS_WORKER_READY');
   const deadline=Date.now()+8000;let attempted=false;
   while(Date.now()<deadline){attempted=(await root.query('SELECT EXISTS(SELECT FROM pms_app.outbox WHERE tenant_id=$1 AND property_id=$2 AND attempts>0) AS value',[scopeA.tenantId,scopeA.propertyId])).rows[0].value;if(attempted)break;await new Promise(r=>setTimeout(r,40));}

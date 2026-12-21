@@ -1,3 +1,5 @@
+import {cleaningRoles, cleaningAuthorization, confirmClean, setCleaningGrant} from '../../../packages/storage/src/cleaning-confirm.js';
+import { initializeDay,auditPreview,auditRun,reconciliation,stayAccount,checkoutPreview,checkout } from '../../../packages/storage/src/settlement.js';
 import { checkIn, postFolio, folio } from '../../../packages/storage/src/folio.js';
 import { setDailyRate, nightlyPrices } from '../../../packages/storage/src/calendar-pricing.js';
 import { PricingError } from '../../../packages/pricing/src/calendar.js';
@@ -16,7 +18,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -149,20 +151,64 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
           res.json(prices);
         }));
       }
+      if(settlementReady){
+        router.post('/properties/:p/cleaning-confirm-permissions/:u',wrap(async(req,res)=>{
+          const input=body(req),userId=uid(req.params.u),property=uid(req.params.p);
+          if(typeof input.enabled!=='boolean')throw new InventoryError(422,'INVALID_CLEAN_CONFIRM_PERMISSION');
+          const enabled=input.enabled;
+          res.json(await identityTransaction(db,async tx=>{
+            const {s,scope}=await requireStoreRoles(tx,cookie(req),choiceVersion(input.selectionVersion),['admin']);
+            if(scope.property_id!==property)throw new InventoryError(409,'STORE_SELECTION_CHANGED');
+            const {rows:[target]}=await tx.query(`SELECT a.version,a.enabled,EXISTS(
+              SELECT FROM pms_app.property_roles r WHERE (r.tenant_id,r.property_id,r.user_id)=(a.tenant_id,a.property_id,a.user_id)
+              AND r.role IN ('frontdesk','housekeeping')) eligible FROM pms_identity.property_access a
+              WHERE (a.tenant_id,a.property_id,a.user_id)=($1,$2,$3) FOR SHARE`,[scope.tenant_id,scope.property_id,userId]);
+            if(!target||(enabled&&(!target.enabled||!target.eligible)))throw new InventoryError(404,'CLEAN_CONFIRM_EMPLOYEE_NOT_FOUND');
+            return setCleaningGrant(catalogDb,{tenantId:scope.tenant_id,propertyId:scope.property_id,actorId:s.user_id,
+              authorizationVersion:scope.membership_version,propertyVersion:scope.property_version},uid(req.get('Idempotency-Key')),userId,enabled,target.version);
+          }));
+        }));
+        router.post('/properties/:p/cleaning-orders/:id/confirm',wrap(async(req,res)=>{
+          const input=body(req);
+          res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>confirmClean(catalogDb,scope,uid(req.get('Idempotency-Key')),uid(req.params.id)),cleaningRoles,uid(req.params.p)));
+        }));
+        router.get('/properties/:p/reservations/:r/account',wrap(async(req,res)=>{
+          res.json(await inCatalog(req,selectedVersion(req),scope=>stayAccount(catalogDb,scope,uid(req.params.r)),bookingRoles,uid(req.params.p)));
+        }));
+        router.get('/properties/:p/day-reconciliation',wrap(async(req,res)=>{
+          res.json(await inCatalog(req,selectedVersion(req),scope=>reconciliation(catalogDb,scope,req.query.businessDay),['admin','manager'],uid(req.params.p)));
+        }));
+        router.post('/properties/:p/business-day/initialize',wrap(async(req,res)=>{
+          const input=body(req);res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>initializeDay(catalogDb,scope,uid(req.get('Idempotency-Key')),input),['admin'],uid(req.params.p)));
+        }));
+        router.get('/properties/:p/night-audit/preview',wrap(async(req,res)=>{
+          res.json(await inCatalog(req,selectedVersion(req),scope=>auditPreview(catalogDb,scope),['admin','manager'],uid(req.params.p)));
+        }));
+        router.post('/properties/:p/night-audit/run',wrap(async(req,res)=>{
+          const input=body(req);res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>auditRun(catalogDb,scope,uid(req.get('Idempotency-Key')),input),['admin','manager'],uid(req.params.p)));
+        }));
+        router.get('/properties/:p/reservations/:r/checkout-preview',wrap(async(req,res)=>{
+          res.json(await inCatalog(req,selectedVersion(req),scope=>checkoutPreview(catalogDb,scope,uid(req.params.r)),bookingRoles,uid(req.params.p)));
+        }));
+        router.post('/properties/:p/reservations/:r/check-out',wrap(async(req,res)=>{
+          const input=body(req);res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>checkout(catalogDb,scope,uid(req.get('Idempotency-Key')),uid(req.params.r),input),bookingRoles,uid(req.params.p)));
+        }));
+      }
       if(folioReady) {
         router.get('/properties/:p/operations/:op',wrap(async(req,res)=>{
           const command=req.query.command;
-          if(command!=='folio.check_in'&&command!=='folio.post')throw new InventoryError(422,'INVALID_COMMAND');
-          const result=await inCatalog(req,selectedVersion(req),scope=>findPropertyCommandResult(catalogDb,scope,{name:command,roles:bookingRoles},uid(req.params.op)),bookingRoles,uid(req.params.p));
+          if(command!=='folio.check_in'&&command!=='folio.post'&&!(settlementReady&&(command==='stay.checkout'||command==='day.audit'||command==='day.initialize'||command==='cleaning.confirm'||command==='cleaning.permission')))throw new InventoryError(422,'INVALID_COMMAND');
+          const roles=command==='day.audit'?['admin','manager'] as const:command==='day.initialize'||command==='cleaning.permission'?['admin'] as const:command==='cleaning.confirm'?cleaningRoles:bookingRoles;
+          const result=await inCatalog(req,selectedVersion(req),scope=>findPropertyCommandResult(catalogDb,scope,{name:command,roles,...(command==='cleaning.confirm'?{authorize:cleaningAuthorization(scope)}:{})},uid(req.params.op)),roles,uid(req.params.p));
           res.json(result===null?{status:'unknown'}:{status:'completed',result});
         }));
         router.post('/properties/:p/reservations/:r/check-in',wrap(async(req,res)=>{
           const input=body(req);res.json(await inCatalog(req,choiceVersion(input.selectionVersion),
-            scope=>checkIn(catalogDb,scope,uid(req.get('Idempotency-Key')),uid(req.params.r),input),bookingRoles,uid(req.params.p)));
+            scope=>checkIn(catalogDb,scope,uid(req.get('Idempotency-Key')),uid(req.params.r),input,settlementReady),bookingRoles,uid(req.params.p)));
         }));
         router.post('/properties/:p/reservations/:r/folio',wrap(async(req,res)=>{
           const input=body(req);res.json(await inCatalog(req,choiceVersion(input.selectionVersion),
-            scope=>postFolio(catalogDb,scope,uid(req.get('Idempotency-Key')),uid(req.params.r),input),bookingRoles,uid(req.params.p)));
+            scope=>postFolio(catalogDb,scope,uid(req.get('Idempotency-Key')),uid(req.params.r),input,settlementReady),bookingRoles,uid(req.params.p)));
         }));
         router.get('/properties/:p/reservations/:r/folio',wrap(async(req,res)=>{
           res.json(await inCatalog(req,selectedVersion(req),scope=>folio(catalogDb,scope,uid(req.params.r)),bookingRoles,uid(req.params.p)));

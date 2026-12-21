@@ -1,0 +1,40 @@
+import type {PoolClient} from 'pg';
+import type {Database} from './postgres.js';
+import {runPropertyCommand} from './command.js';
+import {withEmployeeScope} from './scope.js';
+import {uid} from '../../identity/src/types.js';
+import {InventoryError} from './inventory.js';
+
+type Scope=Parameters<typeof withEmployeeScope>[1];
+export const cleaningRoles=['admin','frontdesk','housekeeping'] as const;
+const key=(s:Scope)=>[s.tenantId,s.propertyId];
+const permissionLock=(tx:PoolClient,s:Scope,user:string)=>tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[['c08-clean-permission',...key(s),user].join('/')]);
+export function cleaningAuthorization(s:Scope) {
+ return async(tx:PoolClient)=>{
+  await permissionLock(tx,s,s.actorId);
+  const {rows:[permission]}=await tx.query('SELECT pms_app.can_confirm_clean($1,$2) allowed',key(s));
+  if(permission?.allowed!==true)throw new InventoryError(403,'CLEAN_CONFIRM_PERMISSION_REQUIRED');
+ };
+}
+export function setCleaningGrant(db:Database,s:Scope,op:string,target:string,enabled:boolean,version:number){
+ const userId=uid(target);
+ return runPropertyCommand(db,s,{name:'cleaning.permission',roles:['admin'],async execute(tx){
+  await permissionLock(tx,s,userId);
+  await tx.query(`INSERT INTO pms_app.cleaning_confirm_grants(tenant_id,property_id,user_id,enabled,access_version)
+    VALUES($1,$2,$3,$4,$5) ON CONFLICT (tenant_id,property_id,user_id)
+    DO UPDATE SET enabled=EXCLUDED.enabled,access_version=EXCLUDED.access_version`,[...key(s),userId,enabled,version]);
+  return {receipt:{userId,enabled},event:{topic:'cleaning.permission_changed',subjectId:userId}};
+ }},op,{userId,enabled,version});
+}
+export function confirmClean(db:Database,s:Scope,op:string,task:string){
+ const id=uid(task);
+ return runPropertyCommand(db,s,{name:'cleaning.confirm',roles:cleaningRoles,authorize:cleaningAuthorization(s),async execute(tx){
+  // Share the date lock so an archived room-state cut cannot interleave.
+  await tx.query('SELECT 1 FROM pms_app.business_days WHERE (tenant_id,property_id)=($1,$2) FOR SHARE',key(s));
+  const {rows:[done]}=await tx.query(`UPDATE pms_app.cleaning_orders SET completed_at=clock_timestamp(),completed_by=$4
+   WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND completed_at IS NULL
+   RETURNING room_id,completed_at::text`,[...key(s),id,s.actorId]);
+  if(!done)throw new InventoryError(409,'CLEAN_TASK_NOT_PENDING');
+  return {receipt:{id,roomId:done.room_id as string,confirmedAt:done.completed_at as string},event:{topic:'cleaning.confirmed',subjectId:id}};
+ }},op,{id});
+}
