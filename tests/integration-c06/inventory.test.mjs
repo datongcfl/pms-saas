@@ -261,4 +261,53 @@ test('C06 continuous inventory, real two-instance last-room contention and autho
   assert.deepEqual(await snapshot(),afterUpgrade);
   assert.equal((await v11.list()).data.rooms.find(r=>r.id===emptyAcrossUpgrade).maintenance_locked,false);
 
+  // Corrected 0008 only: ordinary, otherwise nonconflicting 0007 writes must be refused.
+  const mutationSnapshot=async()=>({
+    ...(await snapshot()),
+    ...(await root.query(`SELECT
+      (SELECT count(*) FROM pms_app.reservations) reservations,
+      (SELECT count(*) FROM pms_app.room_maintenance_periods) timed_maintenance,
+      (SELECT jsonb_build_array(revision,assigned_room_id,held_room_id)
+       FROM pms_app.reservations WHERE id=$1) assignment`,[dnm.data.id])).rows[0],
+  });
+  const staleBefore=await mutationSnapshot();
+  for(const [endpoint,input] of [
+    ['reservations',booking(aa.typeId,'2032-10-11','2032-10-12',{roomId:emptyAcrossUpgrade})],
+    [dnmPath+'/assign',{roomId:emptyAcrossUpgrade,revision:3}],
+    ['maintenance',{roomId:emptyAcrossUpgrade,begin:'2032-10-12T00:00',end:'2032-10-13T00:00'}],
+  ]) {
+    const response=await a.inventory(endpoint,input);
+    assert.equal(response.status,503,JSON.stringify(response));
+    assert.equal(response.data.code,'DATABASE_WRITE_VERSION_MISMATCH');
+    assert.deepEqual(await mutationSnapshot(),staleBefore);
+  }
+
+  // New process still performs all four valid transitions and refuses occupied rooms.
+  for(const [action,args] of [
+    ['room.enabled',{revision:1,enabled:false}],
+    ['room.enabled',{revision:2,enabled:true}],
+    ['room.maintenance',{revision:3,locked:true}],
+    ['room.maintenance',{revision:4,locked:false}],
+  ]) {
+    const result=await v11.write(action,{roomId:emptyAcrossUpgrade,...args});
+    assert.equal(result.status,200,JSON.stringify(result));
+    assert.equal(result.data.revision,args.revision+1);
+    const row=(await v11.list()).data.rooms.find(r=>r.id===emptyAcrossUpgrade);
+    assert.equal(row.revision,args.revision+1);
+    assert.equal(row.enabled,args.enabled??true);
+    assert.equal(row.maintenance_locked,args.locked??false);
+  }
+  const occupiedRoom=(await v11.list()).data.rooms.find(r=>r.id===two);
+  const v11Other=await client(afterOrigin,'synthetic-c04',scopeB);
+  const occupiedBefore=await mutationSnapshot();
+  for(const [action,args] of [['room.enabled',{enabled:false}],['room.maintenance',{locked:true}]]) {
+    const response=await v11.write(action,{roomId:two,revision:occupiedRoom.revision,...args});
+    assert.equal(response.status,409);
+    assert.equal(response.data.code,'ROOM_HAS_OCCUPANCY');
+  }
+  const cross=await v11Other.write('room.enabled',{roomId:two,revision:occupiedRoom.revision,enabled:false});
+  assert.ok([404,409].includes(cross.status),JSON.stringify(cross));
+  assert.deepEqual(await mutationSnapshot(),occupiedBefore);
+  assert.deepEqual((await v11.list()).data.rooms.find(r=>r.id===two),occupiedRoom);
+
 });
