@@ -46,13 +46,13 @@ export function checkIn(db:Database,s:Scope,op:string,r:string,input:Record<stri
  const key=[s.tenantId,s.propertyId,data.id];
  const {rows:[hint]}=await tx.query(`SELECT room_type_id,begin_at,blocked_until FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3)`,key);
  if(!hint)throw conflict();
- await lockRoomType(tx,s,hint.room_type_id);
+ await lockRoomType(tx,s,hint.room_type_id,true);
  await lockRoomNights(tx,s,hint.room_type_id,hint.begin_at.toISOString(),hint.blocked_until.toISOString());
  const {rows:[res]}=await tx.query(`SELECT * FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) FOR UPDATE`,key);
  if(!res||res.status!=='confirmed'||res.revision!==data.revision||res.held_room_id!==data.roomId)throw conflict();
  const {rows:[room]}=await tx.query(`SELECT id FROM pms_app.rooms WHERE (tenant_id,property_id,id)=($1,$2,$3) AND enabled AND NOT maintenance_locked`,[s.tenantId,s.propertyId,data.roomId]);
  if(!room)throw conflict();
- const {rows:[blocked]}=await tx.query(`SELECT EXISTS(SELECT FROM pms_app.reservations WHERE tenant_id=$1 AND property_id=$2 AND held_room_id=$3 AND id<>$4 AND pms_app.reservation_blocks(status,begin_at,blocked_until,$5,$6)) OR EXISTS(SELECT FROM pms_app.room_maintenance_periods WHERE tenant_id=$1 AND property_id=$2 AND room_id=$3 AND begin_at<$6 AND end_at>$5) AS value`,[s.tenantId,s.propertyId,data.roomId,data.id,res.begin_at,res.blocked_until]);
+ const {rows:[blocked]}=await tx.query(`SELECT EXISTS(SELECT FROM pms_app.reservations WHERE tenant_id=$1 AND property_id=$2 AND held_room_id=$3 AND id<>$4 AND (status='checked_in' OR pms_app.reservation_blocks(status,begin_at,blocked_until,$5,$6))) OR EXISTS(SELECT FROM pms_app.room_maintenance_periods WHERE tenant_id=$1 AND property_id=$2 AND room_id=$3 AND begin_at<$6 AND end_at>$5) AS value`,[s.tenantId,s.propertyId,data.roomId,data.id,res.begin_at,res.blocked_until]);
  if(blocked.value)throw conflict();
  const {rows:[total]}=await tx.query(`SELECT COALESCE(sum(cents),0)::text value FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id,category)=($1,$2,$3,'booking_deposit')`,key);
  const held=BigInt(total.value);if(held>BigInt(Number.MAX_SAFE_INTEGER)||held<0n)throw conflict();

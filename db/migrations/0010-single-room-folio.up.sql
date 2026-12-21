@@ -18,4 +18,9 @@ CREATE POLICY folio_staff ON pms_app.folio_entries TO pms_web_runtime
  USING(pms_app.inventory_staff(tenant_id,property_id,false)) WITH CHECK(pms_app.inventory_staff(tenant_id,property_id,false));
 GRANT SELECT,INSERT ON pms_app.folio_entries TO pms_web_runtime;
 GRANT UPDATE(status) ON pms_app.reservations TO pms_web_runtime;
+-- A booked interval and a physical stay are distinct. Adjacent confirmed bookings
+-- remain legal; only one actual stay can hold this scoped room at a time.
+CREATE UNIQUE INDEX c07_one_physical_stay_per_room
+ ON pms_app.reservations(tenant_id,property_id,held_room_id)
+ WHERE status='checked_in';
 INSERT INTO pms_meta.schema_migrations(version) VALUES('0010');

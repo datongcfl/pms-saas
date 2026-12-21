@@ -220,6 +220,36 @@ test('C07 atomic single-room receipts and original-reference concurrent refunds'
   assert.deepEqual((await clerk.getInventory(historyPath)).data,historicBefore);
   assert.equal(historicBefore.entries[0].room_id,historicRoom);assert.equal(historicBefore.entries[0].room_type_id,aa.typeId);assert.equal(historicBefore.entries[0].cents,'24100');
 
+  for(const date of ['2027-03-01','2027-03-02']) assert.equal((await clerk.inventory('daily-rates',{roomTypeId:aa.typeId,date,cents:12050,revision:null})).status,200);
+  async function adjacent(n){
+    const roomId=await aa.room(n);
+    const ids=[];
+    for(const [begin,end] of [['2027-03-01','2027-03-02'],['2027-03-02','2027-03-03']]){
+      const made=await clerk.inventory('reservations',booking(aa.typeId,begin,end,{roomId}));
+      assert.equal(made.status,201,JSON.stringify(made));
+      const path='reservations/'+made.data.id;
+      assert.equal((await clerk.inventory(path+'/folio',{category:'booking_deposit',cents:10000,method:'cash'})).status,200);
+      ids.push({id:made.data.id,path});
+    }
+    const params={roomId,revision:1,depositCents:0,depositMethod:null,roomPaymentCents:2050,roomPaymentMethod:'alipay',quotedCents:12050};
+    return {roomId,ids,params};
+  }
+  for(const [n,mode] of [['106','earlier'],['107','later'],['108','race']]){
+    const {roomId,ids,params}=await adjacent(n), ops=[randomUUID(),randomUUID()];
+    const enter=(i)=>[clerk,peer][i].inventory(ids[i].path+'/check-in',params,ops[i]);
+    const order=mode==='later'?[1,0]:[0,1], result=[];
+    if(mode==='race')result.push(...await Promise.all([enter(0),enter(1)]));
+    else for(const i of order)result[i]=await enter(i);
+    assert.deepEqual(result.map(x=>x.status).sort(),[200,409],JSON.stringify(result));
+    const i=result.findIndex(x=>x.status===409);
+    if(mode!=='race')assert.equal(i,order[1]);
+    const old=(await clerk.getInventory(ids[i].path)).data;
+    assert.equal(old.status,'confirmed');assert.equal(old.revision,1);
+    const deniedRows=(await clerk.getInventory(ids[i].path+'/folio')).data.entries;
+    assert.deepEqual(deniedRows.map(e=>[e.category,e.cents,e.method]),[['booking_deposit','10000','cash']]);
+    const absent=(await root.query(`SELECT (SELECT count(*)::int FROM pms_app.operations WHERE operation_id=$1) AS ops,(SELECT count(*)::int FROM pms_app.audit_events WHERE operation_id=$1) AS audits,(SELECT count(*)::int FROM pms_app.outbox WHERE subject_id=$2 AND topic='inventory.changed') AS events,(SELECT count(*)::int FROM pms_app.reservations WHERE tenant_id=$3 AND property_id=$4 AND held_room_id=$5 AND status='checked_in') AS physical`,[ops[i],ids[i].id,scopeA.tenantId,scopeA.propertyId,roomId])).rows[0];
+    assert.deepEqual(absent,{ops:0,audits:0,events:1,physical:1}); // one prior booking event only
+  }
   const workerJob=nodeProcess(workerEntry,{cwd,env:{DATABASE_URL:connection(names[3]),PMS_WORKER_PROPERTY_SCOPES:scopeA.tenantId+'/'+scopeA.propertyId}});jobs.push(workerJob);await workerJob.waitFor('PMS_WORKER_READY');
   const deadline=Date.now()+8000;let attempted=false;
   while(Date.now()<deadline){attempted=(await root.query('SELECT EXISTS(SELECT FROM pms_app.outbox WHERE tenant_id=$1 AND property_id=$2 AND attempts>0) AS value',[scopeA.tenantId,scopeA.propertyId])).rows[0].value;if(attempted)break;await new Promise(r=>setTimeout(r,40));}
