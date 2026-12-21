@@ -15,7 +15,7 @@ function date(v:unknown):string {
  return v;
 }
 function safe(v:string):number{const n=BigInt(v);if(n>BigInt(Number.MAX_SAFE_INTEGER)||n<BigInt(Number.MIN_SAFE_INTEGER))throw fail('AMOUNT_OUT_OF_RANGE');return Number(n);}
-async function day(tx:PoolClient,s:Scope,lock=''){
+export async function day(tx:PoolClient,s:Scope,lock=''){
  const {rows:[row]}=await tx.query("SELECT to_char(business_day,'YYYY-MM-DD') value FROM pms_app.business_days WHERE (tenant_id,property_id)=($1,$2) "+lock,key(s));
  if(!row)throw fail('BUSINESS_DAY_UNSET');return row.value as string;
 }
@@ -36,7 +36,7 @@ async function dueNights(tx:PoolClient,s:Scope,d:string){
  if(found.rows.some(r=>r.cents===null))throw fail('NIGHT_PRICE_FROZEN_MISSING');
  return found.rows;
 }
-function token(scope:Scope,kind:string,businessDay:string,rows:unknown):string{
+export function token(scope:Scope,kind:string,businessDay:string,rows:unknown):string{
  // Version fingerprint detects a changed preview; not a security credential.
  return createHash('sha256').update(JSON.stringify([kind,scope.tenantId,scope.propertyId,scope.actorId,scope.authorizationVersion,scope.propertyVersion,businessDay,rows])).digest('hex');
 }
@@ -62,7 +62,7 @@ export function auditRun(db:Database,s:Scope,op:string,input:Record<string,unkno
  return {receipt:{archivedDay:d,businessDay:next.value,...summary},event:{topic:'business_day.closed',subjectId:s.propertyId}};
  }},op,{expected,preview});
 }
-async function getQuote(tx:PoolClient,s:Scope,id:string,d:string,lock=''){
+export async function getQuote(tx:PoolClient,s:Scope,id:string,d:string,lock=''){
  const k=[...key(s),id];
  const {rows:[r]}=await tx.query(`SELECT status,revision,held_room_id,room_type_id,to_char(end_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') departure
  FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) `+lock,k);
@@ -85,6 +85,13 @@ export function checkoutPreview(db:Database,s:Scope,id:string){return checkedSco
 export function checkout(db:Database,s:Scope,op:string,id:string,input:Record<string,unknown>){
  const r=uid(id),quote=input.quoteVersion;if(typeof quote!=='string'||quote.length>3000)throw fail('INVALID_QUOTE',422);
  return runPropertyCommand(db,s,{name:'stay.checkout',roles:bookingRoles,async execute(tx){
+ const result=await checkoutInTransaction(tx,s,r,quote);
+ return {receipt:{id:r,roomId:result.roomId,roomStatus:'dirty',balanceCents:0,heldCents:0,depositAppliedCents:result.depositCents,externalCents:result.externalCents},event:{topic:'stay.checked_out',subjectId:r}};
+ }},op,{r,quote});
+}
+
+
+export async function checkoutInTransaction(tx:PoolClient,s:Scope,r:string,quote:string) {
  const k=[...key(s),r],d=await day(tx,s,'FOR SHARE');
  const {rows:[hint]}=await tx.query('SELECT room_type_id FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3)',k);if(!hint)throw fail('RESERVATION_NOT_FOUND',404);
  await lockRoomType(tx,s,hint.room_type_id,true);
@@ -94,10 +101,8 @@ export function checkout(db:Database,s:Scope,op:string,id:string,input:Record<st
  await tx.query("SELECT set_config('pms.reservation_write_version','0008',true),set_config('pms.settlement_write_version','0011',true)");
  await tx.query("UPDATE pms_app.reservations SET status='checked_out',revision=revision+1 WHERE (tenant_id,property_id,id)=($1,$2,$3)",k);
  await tx.query('INSERT INTO pms_app.cleaning_orders(tenant_id,property_id,reservation_id,room_id) VALUES($1,$2,$3,$4)',[...k,q.roomId]);
- return {receipt:{id:r,roomId:q.roomId,roomStatus:'dirty',balanceCents:0,heldCents:0,depositAppliedCents:q.depositCents,externalCents:q.externalCents},event:{topic:'stay.checked_out',subjectId:r}};
- }},op,{r,quote});
+ return q;
 }
-
 async function accountingCut(tx:PoolClient,s:Scope,d:string){
  const k=[...key(s),d];
  const external=(await tx.query(`SELECT method,sum(cents)::text cents FROM pms_app.folio_entries WHERE (tenant_id,property_id,business_day)=($1,$2,$3) AND method IS NOT NULL GROUP BY method ORDER BY method`,k)).rows.map(x=>({method:x.method,cents:safe(x.cents)}));

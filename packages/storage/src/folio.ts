@@ -35,6 +35,14 @@ export function postFolio(db:Database,s:Scope,op:string,r:string,input:Record<st
  const data={id:uid(r),category:category(input.category),amount:cents(input.cents),method:method(input.method),originalId:input.originalId==null?null:uid(input.originalId)};
  return runPropertyCommand(db,s,{name:'folio.post',roles:bookingRoles,async execute(tx){
  const bday=await settlementDay(tx,s,settlementReady);
+ const id=await postFolioEntry(tx,s,data,bday,{operationId:op,command:'folio.post'});
+ return {receipt:{id,reservationId:data.id},event:{topic:'folio.changed',subjectId:data.id}};
+ }},op,data);
+}
+
+export type FolioInput={id:string;category:Category;amount:number;method:string;originalId:string|null};
+// Caller holds the shared scoped financial gate and business-day lock.
+export async function postFolioEntry(tx:PoolClient,s:Scope,data:FolioInput,bday:string|null,trace?:{operationId:string;command:string;groupTransactionId?:string}) {
  const {rows:[res]}=await tx.query(`SELECT status FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) FOR UPDATE`,[s.tenantId,s.propertyId,data.id]);
  if(!res||!['confirmed','checked_in'].includes(res.status)||data.category==='booking_deposit'&&res.status!=='confirmed'||data.category!=='booking_deposit'&&res.status!=='checked_in')throw conflict();
  if(!data.originalId){const {rows:[sum]}=await tx.query(`SELECT COALESCE(sum(cents),0)::text value FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id,category)=($1,$2,$3,$4)`,[s.tenantId,s.propertyId,data.id,data.category]);if(BigInt(sum.value)+BigInt(data.amount)>BigInt(Number.MAX_SAFE_INTEGER))throw conflict();}
@@ -45,9 +53,18 @@ export function postFolio(db:Database,s:Scope,op:string,r:string,input:Record<st
  const {rows:[sum]}=await tx.query(`SELECT COALESCE(sum(cents),0)::text value FROM pms_app.folio_entries WHERE (tenant_id,property_id,original_id)=($1,$2,$3) AND transfer_id IS NULL`,[s.tenantId,s.propertyId,data.originalId]);
  if(BigInt(old.cents)+BigInt(sum.value)<BigInt(data.amount))throw conflict();
  }
- const id=await entry(tx,s,data.id,data.category,data.originalId?-data.amount:data.amount,data.method,data.originalId,null,bday);
- return {receipt:{id,reservationId:data.id},event:{topic:'folio.changed',subjectId:data.id}};
- }},op,data);
+ const entryId=await entry(tx,s,data.id,data.category,data.originalId?-data.amount:data.amount,data.method,data.originalId,null,bday);
+ // A per-room refund of a grouped original remains a refund of that same
+ // external transaction even when entered through the single-room endpoint.
+ if(data.originalId&&trace&&!trace.groupTransactionId&&(await tx.query("SELECT to_regclass('pms_app.linked_allocations') IS NOT NULL AS present")).rows[0].present){
+  const {rows:[source]}=await tx.query('SELECT group_id,transaction_id FROM pms_app.linked_allocations WHERE (tenant_id,property_id,entry_id)=($1,$2,$3)',[s.tenantId,s.propertyId,data.originalId]);
+  if(source){
+   const transactionId=randomUUID();
+   await tx.query('INSERT INTO pms_app.linked_transactions(tenant_id,property_id,id,group_id,category,cents,method,original_transaction_id,actor_id,operation_id,command) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[s.tenantId,s.propertyId,transactionId,source.group_id,data.category,-data.amount,data.method,source.transaction_id,s.actorId,trace.operationId,trace.command]);
+   await tx.query('INSERT INTO pms_app.linked_allocations VALUES($1,$2,$3,$4,$5,$6,$7)',[s.tenantId,s.propertyId,source.group_id,transactionId,data.id,-data.amount,entryId]);
+  }
+ }
+ return entryId;
 }
 export function checkIn(db:Database,s:Scope,op:string,r:string,input:Record<string,unknown>,settlementReady=false) {
  const data={id:uid(r),roomId:uid(input.roomId),revision:input.revision as number,depositCents:input.depositCents===0?0:cents(input.depositCents),roomPaymentCents:input.roomPaymentCents===0?0:cents(input.roomPaymentCents),quotedCents:input.quotedCents as number,depositMethod:input.depositCents===0?null:method(input.depositMethod),roomPaymentMethod:input.roomPaymentCents===0?null:method(input.roomPaymentMethod)};

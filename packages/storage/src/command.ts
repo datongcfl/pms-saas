@@ -41,6 +41,13 @@ export function runPropertyCommand(
   return withEmployeeScope(database, scope, async (tx, roles) => {
     if (!definition.roles.some(role => roles.includes(role))) throw new CommandError('FORBIDDEN');
     await definition.authorize?.(tx,roles);
+    // One scoped financial coordination gate precedes operation, day, room and
+    // ledger locks for both single-room and group commands. No guest-level data
+    // or configurable lock identifiers are accepted from callers.
+    if (definition.name.startsWith('folio.') || definition.name.startsWith('linked.') || definition.name==='stay.checkout' || definition.name==='day.audit') {
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['2a-money/'+scope.tenantId+'/'+scope.propertyId]);
+      await tx.query("SELECT set_config('pms.linked_write_version','0012',true)");
+    }
     const key = [scope.tenantId, scope.propertyId, scope.actorId, definition.name, operationId];
     const claim = await tx.query(`INSERT INTO pms_app.operations
       (tenant_id,property_id,actor_id,command,operation_id,input)

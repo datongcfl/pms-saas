@@ -23,7 +23,7 @@ async function main(): Promise<void> {
   let identity: Database | undefined;
   try {
     const version = await databaseVersion(database, 'pms_web_runtime');
-    if (!((version === '0003' || version === '0004' || version === '0005' || version === '0006' || version === '0007' || (version === '0008' || (version === '0009' || (version === '0010' || version === '0011')))) || (version === '0002' && allowC02) || (version === '0001' && allowC01))) {
+    if (!((version === '0003' || version === '0004' || version === '0005' || version === '0006' || version === '0007' || (version === '0008' || (version === '0009' || (version === '0010' || version === '0011' || version === '0012')))) || (version === '0002' && allowC02) || (version === '0001' && allowC01))) {
       await database.end();
       console.error('PMS_DATABASE_NOT_READY: check PostgreSQL and run npm run db:migrate');
       process.exitCode = 1;
@@ -32,7 +32,7 @@ async function main(): Promise<void> {
 
     const app = express().disable('x-powered-by');
     let binding: string | undefined;
-    if ((version === '0003' || version === '0004' || version === '0005' || version === '0006' || version === '0007' || (version === '0008' || (version === '0009' || (version === '0010' || version === '0011'))))) {
+    if ((version === '0003' || version === '0004' || version === '0005' || version === '0006' || version === '0007' || (version === '0008' || (version === '0009' || (version === '0010' || version === '0011' || version === '0012'))))) {
       const auth = identityConfig(process.env, config.host, config.port);
       identity = openDatabase(auth.databaseUrl);
       if (await databaseVersion(identity, 'pms_identity_runtime') !== version) {
@@ -40,7 +40,7 @@ async function main(): Promise<void> {
       }
       binding = await databaseBinding(database);
       if (!binding || binding !== await databaseBinding(identity)) throw new Error('IDENTITY_DB_MISMATCH');
-      app.use(API_ROOT, identityRoutes(identity, auth.origin, (version === '0005' || version === '0006' || version === '0007' || (version === '0008' || (version === '0009' || (version === '0010' || version === '0011')))) ? database : undefined, version === '0006' || version === '0007' || (version === '0008' || (version === '0009' || (version === '0010' || version === '0011'))), version === '0007' || (version === '0008' || (version === '0009' || (version === '0010' || version === '0011'))), (version === '0008' || (version === '0009' || (version === '0010' || version === '0011'))), (version === '0009' || (version === '0010' || version === '0011')), (version === '0010' || version === '0011'), version === '0011'));
+      app.use(API_ROOT, identityRoutes(identity, auth.origin, (version === '0005' || version === '0006' || version === '0007' || (version === '0008' || (version === '0009' || (version === '0010' || version === '0011' || version === '0012')))) ? database : undefined, version === '0006' || version === '0007' || (version === '0008' || (version === '0009' || (version === '0010' || version === '0011' || version === '0012'))), version === '0007' || (version === '0008' || (version === '0009' || (version === '0010' || version === '0011' || version === '0012'))), (version === '0008' || (version === '0009' || (version === '0010' || version === '0011' || version === '0012'))), (version === '0009' || (version === '0010' || version === '0011' || version === '0012')), (version === '0010' || version === '0011' || version === '0012'), (version === '0011'||version === '0012'),version === '0012'));
     }
     app.get(HEALTH_PATH, (_req, res) => res.set('Cache-Control', 'no-store').json({ status: 'alive' }));
     app.get(READY_PATH, async (_req, res) => {
