@@ -1,3 +1,4 @@
+import { insertNightlyPrices, quoteStoredRates } from '../../pricing/src/persistence.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { uid } from '../../identity/src/types.js';
@@ -67,8 +68,9 @@ async function candidates(tx:PoolClient, scope:Store, typeId:string, begin:strin
      ORDER BY r.room_no,r.id`,[scope.tenantId,scope.propertyId,typeId,begin,until,roomId,currentReservation])).rows;
 }
 
-export function book(db:Database,scope:Scope,operationId:string,input:Record<string,unknown>,stateReady=false) {
+export function book(db:Database,scope:Scope,operationId:string,input:Record<string,unknown>,stateReady=false,pricingReady=false) {
   const range=period(input);
+  const businessDates={begin:input.begin as string,end:input.end as string};
   const data={...range,typeId:uid(input.roomTypeId),roomId:input.roomId==null?null:uid(input.roomId),
     channel:channel(input.channel),channelOrderNo:external(input.channelOrderNo),
     ...(stateReady && input.roomLocked !== undefined ? {roomLocked: lockInput(input.roomLocked,input.roomId != null)} : {})};
@@ -79,13 +81,18 @@ export function book(db:Database,scope:Scope,operationId:string,input:Record<str
     const [free]=await candidates(tx,scope,data.typeId,data.begin,data.until,data.roomId,null,stateReady);
     if(!free)throw conflict();
     const id=randomUUID();
+    const priced=pricingReady && data.kind==='overnight'
+      ? await quoteStoredRates(tx,{tenantId:scope.tenantId,propertyId:scope.propertyId,
+          roomTypeId:data.typeId,...businessDates}) : null;
+    if(priced) await tx.query("SELECT set_config('pms.pricing_write_version','0009',true)");
     await enableReservationWrites(tx,stateReady);
     await tx.query(`INSERT INTO pms_app.reservations
       (tenant_id,property_id,id,room_type_id,held_room_id,assigned_room_id,begin_at,end_at,blocked_until,kind,channel,channel_order_no${stateReady ? ",room_locked" : ""})
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${stateReady ? ",$13" : ""})`,
     [scope.tenantId,scope.propertyId,id,data.typeId,free.id,data.roomId,data.begin,data.end,data.until,
       data.kind,data.channel,data.channelOrderNo,...(stateReady?[data.roomLocked??false]:[])]);
-    return {receipt:{id,revision:1,assignedRoomId:data.roomId},event:{topic:'inventory.changed',subjectId:id}};
+    if(priced) await insertNightlyPrices(tx,id,priced);
+    return {receipt:{id,revision:1,assignedRoomId:data.roomId,...(priced?{priceTotalCents:priced.totalCents}:{})},event:{topic:'inventory.changed',subjectId:id}};
   }},operationId,data);
 }
 type ReservationKey={room_type_id:string;begin_at:Date;blocked_until:Date};
