@@ -18,7 +18,7 @@ export function openDatabase(databaseUrl: string): Database {
   return pool;
 }
 
-export async function databaseVersion(database: Database, group: RuntimeGroup = 'pms_web_runtime'): Promise<'0001' | '0002' | '0003' | '0004' | '0005' | '0006' | '0007' | '0008' | '0009' | '0010' | '0011' | '0012' | null> {
+export async function databaseVersion(database: Database, group: RuntimeGroup = 'pms_web_runtime'): Promise<'0001' | '0002' | '0003' | '0004' | '0005' | '0006' | '0007' | '0008' | '0009' | '0010' | '0011' | '0012' | '0013' | null> {
   try {
     const result = await database.query<{ version: string }>(
       'SELECT version FROM pms_meta.schema_migrations ORDER BY version',
@@ -45,7 +45,9 @@ export async function databaseVersion(database: Database, group: RuntimeGroup = 
     if(result.rowCount===10)return '0010';
     if(result.rows[10]?.version!=='0011')return null;
     if(result.rowCount===11)return '0011';
-    return result.rowCount===12 && result.rows[11]?.version==='0012' ? '0012' : null;
+    if(result.rows[11]?.version!=='0012')return null;
+    if(result.rowCount===12)return '0012';
+    return result.rowCount===13&&result.rows[12]?.version==='0013'?'0013':null;
   } catch {
     return null;
   }
@@ -53,5 +55,5 @@ export async function databaseVersion(database: Database, group: RuntimeGroup = 
 
 export async function databaseReady(database: Database, group: RuntimeGroup = 'pms_web_runtime', allowC01 = false): Promise<boolean> {
   const version = await databaseVersion(database, group);
-  return version === '0002' || version === '0003' || version === '0004' || version === '0005' || version === '0006' || version === '0007' || version === '0008' || version === '0009' || (version === '0010' || version === '0011' || version === '0012') || (allowC01 && version === '0001');
+  return version === '0002' || version === '0003' || version === '0004' || version === '0005' || version === '0006' || version === '0007' || version === '0008' || version === '0009' || (version === '0010' || version === '0011' || (version === '0012' || version === '0013')) || (allowC01 && version === '0001');
 }

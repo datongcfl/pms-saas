@@ -6,7 +6,7 @@ import {runPropertyCommand} from './command.js';
 import {bookingRoles,InventoryError} from './inventory.js';
 import {uid} from '../../identity/src/types.js';
 import {cents,postFolioEntry,type FolioInput} from './folio.js';
-import {day,getQuote,token,checkoutInTransaction} from './settlement.js';
+import {day,getQuote,token,checkoutInTransaction,checkoutOptions} from './settlement.js';
 import {lockRoomType} from './inventory-locks.js';
 type Scope=Parameters<typeof withEmployeeScope>[1];
 const fail=(code='LINKED_CONFLICT',status=409)=>new InventoryError(status,code);
@@ -70,12 +70,14 @@ export function postLinkedFolio(db:Database,s:Scope,op:string,g:string,input:Rec
 export function linkedGroup(db:Database,s:Scope,g:string){return withEmployeeScope(db,s,async(tx,roles)=>{
  if(!roles.some(r=>bookingRoles.includes(r as typeof bookingRoles[number])))throw fail('FOLIO_ROLE_REQUIRED',403);
  const id=uid(g),group=await assertGroup(tx,s,id),ms=await members(tx,s,id);
- const ts=(await tx.query('SELECT id,category,cents::text,method,original_transaction_id AS "originalTransactionId",actor_id AS "actorId",command,operation_id AS "operationId" FROM pms_app.linked_transactions WHERE (tenant_id,property_id,group_id)=($1,$2,$3) ORDER BY id',[...key(s),id])).rows;
+ const ts=(await tx.query(`SELECT id,category,cents::text,method,original_transaction_id AS "originalTransactionId",actor_id AS "actorId",command,operation_id AS "operationId",to_jsonb(linked_transactions)->>'created_at' AS "createdAt",to_jsonb(linked_transactions)->>'business_day' AS "businessDay" FROM pms_app.linked_transactions WHERE (tenant_id,property_id,group_id)=($1,$2,$3) ORDER BY id`,[...key(s),id])).rows;
  const allocations=(await tx.query('SELECT transaction_id,reservation_id AS "reservationId",cents::text,entry_id AS "entryId" FROM pms_app.linked_allocations WHERE (tenant_id,property_id,group_id)=($1,$2,$3) ORDER BY transaction_id,reservation_id',[...key(s),id])).rows;
  const byTransaction=new Map<string,unknown[]>();
  for(const {transaction_id,...row} of allocations){const items=byTransaction.get(transaction_id)??[];items.push(row);byTransaction.set(transaction_id,items);}
  for(const t of ts)t.allocations=byTransaction.get(t.id)??[];
- return {group,members:ms,transactions:ts};
+ const order=(a:typeof ts[number],b:typeof ts[number])=>String(a.createdAt??'9999').localeCompare(String(b.createdAt??'9999'))||a.id.localeCompare(b.id);
+ const roots=ts.filter(t=>!t.originalTransactionId).sort(order);const ordered=[];for(const t of roots){ordered.push(t,...ts.filter(x=>x.originalTransactionId===t.id).sort(order));}
+ return {group,members:ms,transactions:ordered};
  });}
 async function groupQuote(tx:PoolClient,s:Scope,g:string,selected?:string[],rowLock='FOR SHARE'){
  await assertGroup(tx,s,g);const ms=await members(tx,s,g),active=ms.filter(r=>r.status==='checked_in').map(r=>r.reservationId as string);
@@ -93,8 +95,9 @@ export function linkedCheckout(db:Database,s:Scope,op:string,g:string,input:Reco
  const id=uid(g),ids=memberIds(input.reservationIds),quote=input.quoteVersion;
  if(typeof quote!=='string'||quote.length!==64)throw fail('INVALID_QUOTE',422);
  const raw=input.refunds??[];if(!Array.isArray(raw)||raw.length>60)throw fail('INVALID_REFUNDS',422);
- const refunds=raw.map(v=>{if(!v||typeof v!=='object'||Array.isArray(v))throw fail('INVALID_REFUNDS',422);const r=v as Record<string,unknown>;return {reservationId:uid(r.reservationId),originalId:uid(r.originalId),cents:cents(r.cents),method:payMethod(r.method)};}).sort((a,b)=>a.reservationId.localeCompare(b.reservationId)||a.originalId.localeCompare(b.originalId));
+ const refunds=raw.map(v=>{if(!v||typeof v!=='object'||Array.isArray(v))throw fail('INVALID_REFUNDS',422);const r=v as Record<string,unknown>;if(r.category!==undefined&&!['room_payment','stay_deposit'].includes(r.category as string))throw fail('INVALID_REFUNDS',422);return {...(r.category===undefined?{}:{category:r.category as 'room_payment'|'stay_deposit'}),reservationId:uid(r.reservationId),originalId:uid(r.originalId),cents:cents(r.cents),method:payMethod(r.method)};}).sort((a,b)=>a.reservationId.localeCompare(b.reservationId)||a.originalId.localeCompare(b.originalId));
  if(new Set(refunds.map(r=>r.originalId)).size!==refunds.length||refunds.some(r=>!ids.includes(r.reservationId)))throw fail('INVALID_REFUNDS',422);
+ const rawFees=input.earlyCheckoutFees??[];if(!Array.isArray(rawFees)||rawFees.length>30)throw fail('INVALID_EARLY_FEE',422);const fees=rawFees.map(v=>{if(!v||typeof v!=='object'||Array.isArray(v))throw fail('INVALID_EARLY_FEE',422);const f=v as Record<string,unknown>;if(typeof f.cents!=='number'||!Number.isSafeInteger(f.cents)||f.cents<0)throw fail('INVALID_EARLY_FEE',422);return {reservationId:uid(f.reservationId),cents:checkoutOptions({earlyCheckoutFeeCents:f.cents}).fee!};}).sort((a,b)=>a.reservationId.localeCompare(b.reservationId));if(new Set(fees.map(f=>f.reservationId)).size!==fees.length||fees.some(f=>!ids.includes(f.reservationId)))throw fail('INVALID_EARLY_FEE',422);
  return runPropertyCommand(db,s,{name:'linked.checkout',roles:bookingRoles,async execute(tx){
   await assertGroup(tx,s,id);
   await day(tx,s,'FOR SHARE');
@@ -103,10 +106,9 @@ export function linkedCheckout(db:Database,s:Scope,op:string,g:string,input:Reco
   // row locks. Do not take quote row locks before these gates.
   for(const t of [...new Set(ms.filter(m=>ids.includes(m.reservationId)).map(m=>m.typeId as string))].sort())await lockRoomType(tx,s,t,true);
   const before=await groupQuote(tx,s,id,ids,'FOR UPDATE');if(before.quoteVersion!==quote)throw fail('STALE_CHECKOUT_QUOTE');
-  for(const q of before.quotes)if(q.missingNights||before.businessDay<q.departure)throw fail('CHECKOUT_RECONCILIATION_REQUIRED');
+  for(const q of before.quotes)if(q.missingNights)throw fail('CHECKOUT_RECONCILIATION_REQUIRED');
   await tx.query("SELECT set_config('pms.settlement_write_version','0011',true)");
-  for(const r of refunds)await postFolioEntry(tx,s,{id:r.reservationId,category:'stay_deposit',amount:r.cents,method:r.method,originalId:r.originalId},before.businessDay,{operationId:op,command:'linked.checkout'});
-  for(const r of ids){const q=await getQuote(tx,s,r,before.businessDay);await checkoutInTransaction(tx,s,r,q.quoteVersion);}
+  for(const r of ids){const q=await getQuote(tx,s,r,before.businessDay);await checkoutInTransaction(tx,s,r,q.quoteVersion,{fee:fees.find(f=>f.reservationId===r)?.cents,refunds:refunds.filter(f=>f.reservationId===r).map(f=>({category:f.category??'stay_deposit',originalId:f.originalId,cents:f.cents,method:f.method})),operationId:op,command:'linked.checkout'});}
   return {receipt:{id,checkedOutCount:ids.length,balanceCents:0,heldCents:0},event:{topic:'linked.checked_out',subjectId:id}};
- }},op,{id,members:JSON.stringify(ids),quote,refunds:JSON.stringify(refunds)});
+ }},op,{id,members:JSON.stringify(ids),quote,refunds:JSON.stringify(refunds),...(fees.length?{earlyFees:JSON.stringify(fees)}:{})});
 }

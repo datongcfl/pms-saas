@@ -1,6 +1,6 @@
 import {createLinkedGroup,linkedGroup,postLinkedFolio,linkedCheckoutPreview,linkedCheckout} from '../../../packages/storage/src/linked-folio.js';
 import {cleaningRoles, cleaningAuthorization, confirmClean, setCleaningGrant} from '../../../packages/storage/src/cleaning-confirm.js';
-import { initializeDay,auditPreview,auditRun,reconciliation,stayAccount,checkoutPreview,checkout } from '../../../packages/storage/src/settlement.js';
+import { initializeDay,auditPreview,auditRun,reconciliation,stayAccount,checkoutPreview,checkout,lockNightPrice } from '../../../packages/storage/src/settlement.js';
 import { checkIn, postFolio, folio } from '../../../packages/storage/src/folio.js';
 import { setDailyRate, nightlyPrices } from '../../../packages/storage/src/calendar-pricing.js';
 import { PricingError } from '../../../packages/pricing/src/calendar.js';
@@ -19,7 +19,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -126,12 +126,12 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
       router.get('/properties/:p/reservations',wrap(async(req,res)=>{
         const cursor=req.query.cursor;
         if(cursor!==undefined&&typeof cursor!=='string')throw new InventoryError(422,'INVALID_INVENTORY_INPUT');
-        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,undefined,cursor,stateReady),
+        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,undefined,cursor,stateReady,businessReady),
           bookingRoles,uid(req.params.p)));
       }));
       router.get('/properties/:p/reservations/:r',wrap(async(req,res)=>{
         const id=uid(req.params.r);
-        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,id,undefined,stateReady),
+        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,id,undefined,stateReady,businessReady),
           bookingRoles,uid(req.params.p)));
       }));
       router.get('/properties/:p/availability',wrap(async(req,res)=>{
@@ -200,6 +200,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         router.post('/properties/:p/business-day/initialize',wrap(async(req,res)=>{
           const input=body(req);res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>initializeDay(catalogDb,scope,uid(req.get('Idempotency-Key')),input),['admin'],uid(req.params.p)));
         }));
+        if(businessReady)router.post('/properties/:p/reservations/:r/night-price',wrap(async(req,res)=>{const input=body(req);res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>lockNightPrice(catalogDb,scope,uid(req.get('Idempotency-Key')),uid(req.params.r),input),['manager','admin'],uid(req.params.p)));}));
         router.get('/properties/:p/night-audit/preview',wrap(async(req,res)=>{
           res.json(await inCatalog(req,selectedVersion(req),scope=>auditPreview(catalogDb,scope),['admin','manager'],uid(req.params.p)));
         }));
@@ -216,8 +217,8 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
       if(folioReady) {
         router.get('/properties/:p/operations/:op',wrap(async(req,res)=>{
           const command=req.query.command;
-          if(command!=='folio.check_in'&&command!=='folio.post'&&!(linkedReady&&(command==='linked.create'||command==='linked.post'||command==='linked.checkout'))&&!(settlementReady&&(command==='stay.checkout'||command==='day.audit'||command==='day.initialize'||command==='cleaning.confirm'||command==='cleaning.permission')))throw new InventoryError(422,'INVALID_COMMAND');
-          const roles=command==='day.audit'?['admin','manager'] as const:command==='day.initialize'||command==='cleaning.permission'?['admin'] as const:command==='cleaning.confirm'?cleaningRoles:bookingRoles;
+          if(command!=='folio.check_in'&&command!=='folio.post'&&!(linkedReady&&(command==='linked.create'||command==='linked.post'||command==='linked.checkout'))&&!(settlementReady&&(command==='stay.checkout'||command==='day.audit'||command==='day.initialize'||command==='night.price_lock'||command==='cleaning.confirm'||command==='cleaning.permission')))throw new InventoryError(422,'INVALID_COMMAND');
+          const roles=command==='day.audit'||command==='night.price_lock'?['admin','manager'] as const:command==='day.initialize'||command==='cleaning.permission'?['admin'] as const:command==='cleaning.confirm'?cleaningRoles:bookingRoles;
           const result=await inCatalog(req,selectedVersion(req),scope=>findPropertyCommandResult(catalogDb,scope,{name:command,roles,...(command==='cleaning.confirm'?{authorize:cleaningAuthorization(scope)}:{})},uid(req.params.op)),roles,uid(req.params.p));
           res.json(result===null?{status:'unknown'}:{status:'completed',result});
         }));

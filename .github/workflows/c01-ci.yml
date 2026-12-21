@@ -76,6 +76,19 @@ jobs:
         env:
           PMS_2A_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/2a-old/dist/server/apps/api/src/main.js
           PMS_C02_TEST_ADMIN_URL: postgresql://pms_c01_ci:c01_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_ci
+      - name: Checkout fixed 0012 API baseline for 2B-1 migration
+        uses: actions/checkout@v4
+        with:
+          ref: 2ffcdda77b28f5a5689d5462ee0c8a5987e84617
+          path: .tmp/2b1-old
+          persist-credentials: false
+      - name: Build fixed 0012 API baseline
+        run: npm ci && npm run build
+        working-directory: .tmp/2b1-old
+      - run: npm run test:integration:2b1
+        env:
+          PMS_2B1_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/2b1-old/dist/server/apps/api/src/main.js
+          PMS_C02_TEST_ADMIN_URL: postgresql://pms_c01_ci:c01_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_ci
   windows-client:
     runs-on: windows-latest
     timeout-minutes: 10

@@ -28,17 +28,30 @@ async function syntheticFixture(t) {
   const createdRoles = [];
   const createdGroups = [];
   const pools = [];
-  const beforeCleanup = [];
+  const cleanup = {release:()=>{}, close:null, stop:null};
   let seeded;
   let created = false;
   t.after(async () => {
-    for (const stop of beforeCleanup.reverse()) await stop();
-    for (const pool of pools) await pool.end();
-    if (seeded) await seeded.end();
-    if (created) await admin.query('DROP DATABASE ' + database);
-    for (const role of createdRoles.reverse()) await admin.query('DROP ROLE ' + role);
-    for (const group of createdGroups.reverse()) await admin.query('DROP ROLE ' + group);
-    await admin.end();
+    // Release the intercepted request before Playwright waits for its routes.
+    // If one resource stalls, still close the API, database and synthetic roles.
+    const errors=[];
+    async function bounded(label,run,ms=10000) {
+      if(!run)return;
+      let timer;
+      try {await Promise.race([Promise.resolve().then(run),new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(new Error('C03 teardown timed out: '+label)),ms);
+      })]);} catch(error){errors.push(error);} finally{clearTimeout(timer);}
+    }
+    cleanup.release();
+    await bounded('browser',cleanup.close);
+    await bounded('server',cleanup.stop);
+    for (const pool of pools) await bounded('pool',()=>pool.end());
+    if (seeded) await bounded('fixture connection',()=>seeded.end());
+    if (created) await bounded('drop database',()=>admin.query('DROP DATABASE ' + database));
+    for (const role of createdRoles.reverse()) await bounded(role,()=>admin.query('DROP ROLE ' + role));
+    for (const group of createdGroups.reverse()) await bounded(group,()=>admin.query('DROP ROLE ' + group));
+    await bounded('admin',()=>admin.end());
+    if(errors.length)throw new AggregateError(errors,'C03 resource teardown failed: '+errors.map(x=>x.message).join('; '));
   });
 
   for (const [file, pair] of [
@@ -70,7 +83,7 @@ async function syntheticFixture(t) {
   const webPool = new pg.Pool({ connectionString: urls.web, max: 1 });
   const authPool = new pg.Pool({ connectionString: urls.auth, max: 1 });
   pools.push(webPool, authPool);
-  return { ...urls, root: seeded, webPool, authPool, beforeCleanup };
+  return { ...urls, root: seeded, webPool, authPool, cleanup };
 }
 
 async function runOperator(cwd, operatorUrl, command, input) {
@@ -179,7 +192,10 @@ test('C03 real PostgreSQL and Chromium: controlled setup, scoped accounts, invit
   const server = nodeProcess(api, {
     cwd, env: { DATABASE_URL: db.web, PMS_IDENTITY_DATABASE_URL: db.auth, PMS_ORIGIN: base, PMS_PORT: String(port) },
   });
-  db.beforeCleanup.push(() => server.stop());
+  db.cleanup.stop = async () => {
+    const timer=setTimeout(()=>{if(server.child.exitCode===null&&server.child.signalCode===null)server.child.kill('SIGKILL');},4000);
+    try {await server.stop();} finally {clearTimeout(timer);}
+  };
   await server.waitForPage(base, '栖云智宿 PMS · 工程底座');
 
   const missingPublicSetup = await fetch(base + namespace + '/auth/register', {
@@ -188,7 +204,7 @@ test('C03 real PostgreSQL and Chromium: controlled setup, scoped accounts, invit
   assert.equal(missingPublicSetup.status, 404);
 
   const browser = await chromium.launch({ executablePath: process.env.PMS_C01_CHROMIUM_BINARY || undefined });
-  db.beforeCleanup.push(() => browser.close());
+  db.cleanup.close = () => browser.close();
   const page = async width => (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
   const alice = await page(1440);
   const aliceMirror = await alice.context().newPage();
@@ -286,7 +302,7 @@ test('C03 real PostgreSQL and Chromium: controlled setup, scoped accounts, invit
   await peer.getByText('当前账号：bob', { exact: true }).waitFor();
   let releaseOld;
   const heldOld = new Promise(resolve => { releaseOld = resolve; });
-  db.beforeCleanup.push(async () => { releaseOld(); });
+  db.cleanup.release = releaseOld;
   await locked.route('**/api/saas/v1/auth/logout', async route => {
     await heldOld;
     await route.fulfill({ status: 204 }).catch(() => undefined);

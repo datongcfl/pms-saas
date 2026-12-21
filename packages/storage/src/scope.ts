@@ -28,7 +28,7 @@ async function clean(connection: PoolClient): Promise<void> {
         AND coalesce(current_setting('pms.authorization_version', true), '') = ''
         AND coalesce(current_setting('pms.property_version', true), '') = ''
         AND coalesce(current_setting('pms.inventory_write_version', true), '') = ''
-        AND coalesce(current_setting('pms.linked_write_version', true), '') = '' AS clean`,
+        AND coalesce(current_setting('pms.linked_write_version', true), '') = '' AND coalesce(current_setting('pms.business_write_version', true), '') = '' AS clean`,
   );
   if (result.rows[0]?.clean !== true) throw new PropertyScopeError('UNCLEAN_CONNECTION');
 }
