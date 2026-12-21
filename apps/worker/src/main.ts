@@ -19,7 +19,7 @@ async function main(): Promise<void> {
   const assignments = scopes(process.env.PMS_WORKER_PROPERTY_SCOPES);
   const database = openDatabase(databaseUrl);
   const version = await databaseVersion(database, 'pms_worker_runtime');
-  if (!(version === '0005' || version === '0006' || version === '0007' || version === '0008' || version === '0009' || (version === '0010' || version === '0011' || version === '0012') || version === '0004' || version === '0003' || (version === '0002' && allowLocalC02Verification(databaseUrl, process.env))
+  if (!(version === '0005' || version === '0006' || version === '0007' || version === '0008' || version === '0009' || (version === '0010' || version === '0011' || (version === '0012' || version === '0013')) || version === '0004' || version === '0003' || (version === '0002' && allowLocalC02Verification(databaseUrl, process.env))
     || (version === '0001' && allowLocalC01Verification(databaseUrl, process.env)))) {
     await database.end();
     console.error('PMS_WORKER_DATABASE_NOT_READY');
@@ -38,7 +38,7 @@ async function main(): Promise<void> {
   const schedule = () => {
     if (!stopped) timer = setTimeout(() => {
       active = (async () => {
-        if (version === '0004' || version === '0005' || version === '0006' || version === '0007' || version === '0008' || version === '0009' || (version === '0010' || version === '0011' || version === '0012')) for (const scope of assignments) {
+        if (version === '0004' || version === '0005' || version === '0006' || version === '0007' || version === '0008' || version === '0009' || (version === '0010' || version === '0011' || (version === '0012' || version === '0013'))) for (const scope of assignments) {
           if (stopped) break;
           try { await consumeNext(database, scope, handlers); }
           catch { console.error('PMS_WORKER_QUEUE_UNAVAILABLE'); }

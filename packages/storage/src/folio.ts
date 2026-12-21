@@ -67,7 +67,8 @@ export async function postFolioEntry(tx:PoolClient,s:Scope,data:FolioInput,bday:
  return entryId;
 }
 export function checkIn(db:Database,s:Scope,op:string,r:string,input:Record<string,unknown>,settlementReady=false) {
- const data={id:uid(r),roomId:uid(input.roomId),revision:input.revision as number,depositCents:input.depositCents===0?0:cents(input.depositCents),roomPaymentCents:input.roomPaymentCents===0?0:cents(input.roomPaymentCents),quotedCents:input.quotedCents as number,depositMethod:input.depositCents===0?null:method(input.depositMethod),roomPaymentMethod:input.roomPaymentCents===0?null:method(input.roomPaymentMethod)};
+ if(input.depositWaived!==undefined&&typeof input.depositWaived!=='boolean')throw new InventoryError(422,'INVALID_DEPOSIT_WAIVER');
+ const data={...(input.depositWaived===true?{depositWaived:true}:{}),id:uid(r),roomId:uid(input.roomId),revision:input.revision as number,depositCents:input.depositCents===0?0:cents(input.depositCents),roomPaymentCents:input.roomPaymentCents===0?0:cents(input.roomPaymentCents),quotedCents:input.quotedCents as number,depositMethod:input.depositCents===0?null:method(input.depositMethod),roomPaymentMethod:input.roomPaymentCents===0?null:method(input.roomPaymentMethod)};
  if(!Number.isSafeInteger(data.quotedCents)||data.quotedCents<0)throw conflict();
  if(!Number.isSafeInteger(data.revision)||data.revision<1)throw conflict();
  return runPropertyCommand(db,s,{name:'folio.check_in',roles:bookingRoles,async execute(tx){
@@ -103,14 +104,16 @@ export function checkIn(db:Database,s:Scope,op:string,r:string,input:Record<stri
  await tx.query(`UPDATE pms_app.reservations SET status='checked_in',assigned_room_id=held_room_id,revision=revision+1 WHERE (tenant_id,property_id,id)=($1,$2,$3)`,key);
  const {rows:[price]}=await tx.query(`SELECT COALESCE(sum(cents),0)::text value,count(*)::int nights FROM pms_app.reservation_nightly_prices WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)`,key);
  if(!price.nights||BigInt(price.value)!==BigInt(data.quotedCents))throw new InventoryError(409,'QUOTE_CHANGED');
- if(held+BigInt(data.depositCents)<=0n||held+BigInt(data.depositCents)>BigInt(Number.MAX_SAFE_INTEGER))throw conflict();
+ if(input.depositWaived===true&&(held>0n||data.depositCents>0))throw new InventoryError(422,'DEPOSIT_WAIVER_CONFLICT');
+ if(held+BigInt(data.depositCents)<=0n&&input.depositWaived!==true||held+BigInt(data.depositCents)>BigInt(Number.MAX_SAFE_INTEGER))throw conflict();
+ if(input.depositWaived===true)await tx.query('UPDATE pms_app.reservations SET deposit_waived=true,deposit_waived_by=$4 WHERE (tenant_id,property_id,id)=($1,$2,$3)',[...key,s.actorId]);
  if(data.depositCents)await entry(tx,s,data.id,'stay_deposit',data.depositCents,data.depositMethod,null,null,bday);
  if(data.roomPaymentCents)await entry(tx,s,data.id,'room_payment',data.roomPaymentCents,data.roomPaymentMethod,null,null,bday);
  if(held){
  const originals=await tx.query(`SELECT f.id,(f.cents+COALESCE((SELECT sum(x.cents) FROM pms_app.folio_entries x WHERE (x.tenant_id,x.property_id,x.original_id)=(f.tenant_id,f.property_id,f.id) AND x.transfer_id IS NULL),0))::text remaining FROM pms_app.folio_entries f WHERE (f.tenant_id,f.property_id,f.reservation_id,f.category)=($1,$2,$3,'booking_deposit') AND f.cents>0 AND f.method IS NOT NULL ORDER BY f.id`,key);
  for(const row of originals.rows){const amount=BigInt(row.remaining);if(amount<0n||amount>BigInt(Number.MAX_SAFE_INTEGER))throw conflict();if(amount){const transfer=randomUUID();await entry(tx,s,data.id,'booking_deposit',-Number(amount),null,row.id,transfer,bday);await entry(tx,s,data.id,'stay_deposit',Number(amount),null,row.id,transfer,bday);}}
  }
- return {receipt:{id:data.id,revision:data.revision+1,transferredDepositCents:Number(held)},event:{topic:'inventory.changed',subjectId:data.id}};
+ return {receipt:{id:data.id,revision:data.revision+1,transferredDepositCents:Number(held),...(input.depositWaived===true?{depositWaived:true,waivedBy:s.actorId}:{})},event:{topic:'inventory.changed',subjectId:data.id}};
  }},op,data);
 }
 export function folio(db:Database,s:Scope,r:string){return withEmployeeScope(db,s,async(tx,roles)=>{

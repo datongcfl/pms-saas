@@ -41,10 +41,11 @@ export function runPropertyCommand(
   return withEmployeeScope(database, scope, async (tx, roles) => {
     if (!definition.roles.some(role => roles.includes(role))) throw new CommandError('FORBIDDEN');
     await definition.authorize?.(tx,roles);
+    await tx.query("SELECT set_config('pms.business_write_version','0013',true)");
     // One scoped financial coordination gate precedes operation, day, room and
     // ledger locks for both single-room and group commands. No guest-level data
     // or configurable lock identifiers are accepted from callers.
-    if (definition.name.startsWith('folio.') || definition.name.startsWith('linked.') || definition.name==='stay.checkout' || definition.name==='day.audit') {
+    if (definition.name.startsWith('folio.') || definition.name.startsWith('linked.') || definition.name==='stay.checkout' || definition.name==='day.audit' || definition.name==='night.price_lock') {
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['2a-money/'+scope.tenantId+'/'+scope.propertyId]);
       await tx.query("SELECT set_config('pms.linked_write_version','0012',true)");
     }
@@ -62,8 +63,8 @@ export function runPropertyCommand(
     const { receipt, event } = await definition.execute(tx, JSON.parse(encoded) as Fields);
     if (!name.test(event.topic) || !uuid.test(event.subjectId)) throw new CommandError('INVALID_COMMAND');
     const auditId = randomUUID();
-    await tx.query(`INSERT INTO pms_app.audit_events
-      (tenant_id,property_id,id,actor_id,command,operation_id) VALUES($1,$2,$6,$3,$4,$5)`, [...key, auditId]);
+    if(receipt.depositWaived===true) await tx.query(`INSERT INTO pms_app.audit_events(tenant_id,property_id,id,actor_id,command,operation_id,deposit_waived) VALUES($1,$2,$6,$3,$4,$5,true)`,[...key,auditId]);
+    else await tx.query(`INSERT INTO pms_app.audit_events(tenant_id,property_id,id,actor_id,command,operation_id) VALUES($1,$2,$6,$3,$4,$5)`,[...key,auditId]);
     await tx.query(`INSERT INTO pms_app.outbox
       (tenant_id,property_id,id,topic,subject_id,audit_id) VALUES($1,$2,$3,$4,$5,$6)`,
     [scope.tenantId, scope.propertyId, randomUUID(), event.topic, event.subjectId, auditId]);
