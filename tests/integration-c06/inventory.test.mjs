@@ -310,4 +310,62 @@ test('C06 continuous inventory, real two-instance last-room contention and autho
   assert.deepEqual(await mutationSnapshot(),occupiedBefore);
   assert.deepEqual((await v11.list()).data.rooms.find(r=>r.id===two),occupiedRoom);
 
+  // 0009 is additive; exercise it only after preserving all 0008 regressions.
+  await upgrade('0009');
+  const pricingOrigin=await open(await freePort());
+  const pricing=await client(pricingOrigin,'synthetic-c04',scopeA);
+  const pricingDesk=await client(pricingOrigin,'synthetic-c05-reception',scopeA);
+  const pricingOther=await client(pricingOrigin,'synthetic-c04',scopeB);
+  const legacyPrice=await pricing.getInventory(dnmPath+'/nightly-prices');
+  assert.deepEqual(legacyPrice.data,{status:'not_captured'});
+  const addRate=(date,cents,revision=null)=>({roomTypeId:aa.typeId,date,cents,revision});
+  assert.equal((await pricingDesk.inventory('daily-rates',addRate('2027-01-08',12050))).status,403);
+  assert.equal((await pricing.inventory('daily-rates',addRate('2027-01-08',12050))).status,200);
+  assert.equal((await pricing.inventory('daily-rates',addRate('2027-01-09',16050))).status,200);
+  assert.equal((await pricing.inventory('daily-rates',addRate('2027-01-10',0))).status,200);
+
+  const pricedState=async()=>[await mutationSnapshot(),(await root.query('SELECT count(*) FROM pms_app.reservation_nightly_prices')).rows[0]];
+  const missingBefore=await pricedState();
+  const missing=booking(aa.typeId,'2027-01-11','2027-01-12',{roomId:aa.one});
+  const refused=await pricingDesk.inventory('reservations',missing);
+  assert.equal(refused.status,409);assert.equal(refused.data.code,'RATE_NOT_CONFIGURED');
+  assert.equal((await v11.inventory('reservations',missing)).status,503);
+  assert.deepEqual(await pricedState(),missingBefore);
+  const zero=await pricingDesk.inventory('reservations',booking(aa.typeId,'2027-01-10','2027-01-11',{roomId:aa.one}));
+  assert.equal(zero.status,201,JSON.stringify(zero));assert.equal(zero.data.priceTotalCents,0);
+
+  const weekend=booking(aa.typeId,'2027-01-08','2027-01-10',{roomId:aa.one});
+  const idempotency=randomUUID();
+  const first=await pricingDesk.inventory('reservations',weekend,idempotency);
+  assert.equal(first.status,201,JSON.stringify(first));assert.equal(first.data.priceTotalCents,28100);
+  const path='reservations/'+first.data.id+'/nightly-prices';
+  const snapshotPrice=(await pricingDesk.getInventory(path)).data;
+  assert.deepEqual(snapshotPrice.nights.map(n=>[n.date,n.cents,n.revision]),
+    [['2027-01-08',12050,1],['2027-01-09',16050,1]]);
+  assert.equal((await pricingOther.getInventory(path)).status,404);
+  assert.equal((await pricing.inventory('daily-rates',addRate('2027-01-08',50000,1))).data.revision,2);
+  const stale=await pricing.inventory('daily-rates',addRate('2027-01-08',1,1));
+  assert.equal(stale.status,409);assert.equal(stale.data.code,'RATE_VERSION_CONFLICT');
+  const replayBefore=await pricedState();
+  assert.deepEqual((await pricingDesk.inventory('reservations',weekend,idempotency)).data,first.data);
+  assert.deepEqual(await pricedState(),replayBefore);
+  assert.deepEqual((await pricingDesk.getInventory(path)).data,snapshotPrice);
+  const next=await pricingDesk.inventory('reservations',{...weekend,roomId:two});
+  assert.equal(next.status,201,JSON.stringify(next));assert.equal(next.data.priceTotalCents,66050);
+
+  assert.equal((await pricing.inventory('daily-rates',addRate('2027-01-12',9000))).status,200);
+  const faultBooking=booking(aa.typeId,'2027-01-12','2027-01-13',{roomId:aa.one});
+  const faultId=randomUUID(), faultBefore=await pricedState();
+  await root.query(`CREATE FUNCTION pms_app.test_priced_event_failure() RETURNS trigger
+  LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'synthetic event write failure'; END$$;
+  CREATE TRIGGER test_priced_event_failure BEFORE INSERT ON pms_app.outbox
+  FOR EACH ROW EXECUTE FUNCTION pms_app.test_priced_event_failure()`);
+  try {
+    assert.ok((await pricingDesk.inventory('reservations',faultBooking,faultId)).status>=500);
+    assert.deepEqual(await pricedState(),faultBefore);
+  } finally {
+    await root.query('DROP TRIGGER test_priced_event_failure ON pms_app.outbox; DROP FUNCTION pms_app.test_priced_event_failure()');
+  }
+  assert.equal((await pricingDesk.inventory('reservations',faultBooking,faultId)).status,201);
+
 });
