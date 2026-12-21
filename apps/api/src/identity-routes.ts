@@ -1,3 +1,5 @@
+import { setDailyRate, nightlyPrices } from '../../../packages/storage/src/calendar-pricing.js';
+import { PricingError } from '../../../packages/pricing/src/calendar.js';
 import { randomUUID } from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import type { Database } from '../../../packages/storage/src/postgres.js';
@@ -13,7 +15,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -132,10 +134,24 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         res.json(await inCatalog(req,selectedVersion(req),scope=>availability(catalogDb,scope,req.query,stateReady),
           bookingRoles,uid(req.params.p)));
       }));
+      if (pricingReady) {
+        router.post('/properties/:p/daily-rates',wrap(async(req,res)=>{
+          const input=body(req);
+          res.json(await inCatalog(req,choiceVersion(input.selectionVersion),
+            scope=>setDailyRate(catalogDb,scope,uid(req.get('Idempotency-Key')),input),['admin'],uid(req.params.p)));
+        }));
+        router.get('/properties/:p/reservations/:r/nightly-prices',wrap(async(req,res)=>{
+          const id=uid(req.params.r);
+          const prices=await inCatalog(req,selectedVersion(req),
+            scope=>nightlyPrices(catalogDb,scope,id),bookingRoles,uid(req.params.p));
+          if(prices===null) { res.status(404).json({code:'RESERVATION_NOT_FOUND',request_id:res.locals.requestId});return; }
+          res.json(prices);
+        }));
+      }
       router.post('/properties/:p/reservations',wrap(async(req,res)=>{
         const input=body(req);
         res.status(201).json(await inCatalog(req,choiceVersion(input.selectionVersion),
-          scope=>book(catalogDb,scope,uid(req.get('Idempotency-Key')),input,stateReady),bookingRoles,uid(req.params.p)));
+          scope=>book(catalogDb,scope,uid(req.get('Idempotency-Key')),input,stateReady,pricingReady),bookingRoles,uid(req.params.p)));
       }));
       router.post('/properties/:p/reservations/:r/assign',wrap(async(req,res)=>{
         const input=body(req),order=uid(req.params.r);
@@ -151,6 +167,11 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
   }
 
   router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if(error instanceof PricingError) {
+      const code=error.code;
+      const status=code==='RATE_NOT_CONFIGURED'||code==='RATE_VERSION_CONFLICT'?409:code==='INVALID_PRICING_INPUT'||code==='PRICE_TOTAL_OUT_OF_RANGE'?422:503;
+      res.status(status).json({code:status===503?'PRICING_UNAVAILABLE':code,request_id:res.locals.requestId});return;
+    }
     if (error instanceof CommandError) {
       res.status(error.code==='OPERATION_CONFLICT'?409:error.code==='FORBIDDEN'?403:422)
         .json({code:error.code,request_id:res.locals.requestId}); return;
