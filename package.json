@@ -21,7 +21,8 @@
     "test:integration:c02": "node --test tests/integration-c02/*.test.mjs",
     "test:integration": "node --test tests/integration/*.test.mjs",
     "test:e2e": "node --test tests/e2e/*.test.mjs",
-    "test:integration:c04": "node --test tests/integration-c04/*.test.mjs"
+    "test:integration:c04": "node --test tests/integration-c04/*.test.mjs",
+    "test:integration:c05": "node --test tests/integration-c05/*.test.mjs"
   },
   "dependencies": {
     "express": "5.2.1",
