@@ -1,4 +1,4 @@
--- Draft only: applies after final inventory migration 0008; not registered.
+-- V1.1 registered 0009 pricing migration; requires 0008 reservation occupancy.
 ALTER TABLE pms_app.reservations ADD UNIQUE(tenant_id,property_id,id,room_type_id);
 
 CREATE TABLE pms_app.room_type_daily_rates (
