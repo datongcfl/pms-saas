@@ -1,3 +1,4 @@
+import {createLinkedGroup,linkedGroup,postLinkedFolio,linkedCheckoutPreview,linkedCheckout} from '../../../packages/storage/src/linked-folio.js';
 import {cleaningRoles, cleaningAuthorization, confirmClean, setCleaningGrant} from '../../../packages/storage/src/cleaning-confirm.js';
 import { initializeDay,auditPreview,auditRun,reconciliation,stayAccount,checkoutPreview,checkout } from '../../../packages/storage/src/settlement.js';
 import { checkIn, postFolio, folio } from '../../../packages/storage/src/folio.js';
@@ -18,7 +19,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -151,6 +152,24 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
           res.json(prices);
         }));
       }
+      if(linkedReady){
+        router.post('/properties/:p/linked-groups',wrap(async(req,res)=>{
+          const input=body(req);res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>createLinkedGroup(catalogDb,scope,uid(req.get('Idempotency-Key')),input),bookingRoles,uid(req.params.p)));
+        }));
+        router.get('/properties/:p/linked-groups/:g',wrap(async(req,res)=>{
+          res.json(await inCatalog(req,selectedVersion(req),scope=>linkedGroup(catalogDb,scope,uid(req.params.g)),bookingRoles,uid(req.params.p)));
+        }));
+        router.post('/properties/:p/linked-groups/:g/folio',wrap(async(req,res)=>{
+          const input=body(req);res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>postLinkedFolio(catalogDb,scope,uid(req.get('Idempotency-Key')),uid(req.params.g),input),bookingRoles,uid(req.params.p)));
+        }));
+        router.get('/properties/:p/linked-groups/:g/checkout-preview',wrap(async(req,res)=>{
+          const value=req.query.reservationIds;if(value!==undefined&&typeof value!=='string')throw new InventoryError(422,'INVALID_LINKED_MEMBERS');
+          res.json(await inCatalog(req,selectedVersion(req),scope=>linkedCheckoutPreview(catalogDb,scope,uid(req.params.g),value===undefined?undefined:(value as string).split(',')),bookingRoles,uid(req.params.p)));
+        }));
+        router.post('/properties/:p/linked-groups/:g/checkout',wrap(async(req,res)=>{
+          const input=body(req);res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>linkedCheckout(catalogDb,scope,uid(req.get('Idempotency-Key')),uid(req.params.g),input),bookingRoles,uid(req.params.p)));
+        }));
+      }
       if(settlementReady){
         router.post('/properties/:p/cleaning-confirm-permissions/:u',wrap(async(req,res)=>{
           const input=body(req),userId=uid(req.params.u),property=uid(req.params.p);
@@ -197,7 +216,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
       if(folioReady) {
         router.get('/properties/:p/operations/:op',wrap(async(req,res)=>{
           const command=req.query.command;
-          if(command!=='folio.check_in'&&command!=='folio.post'&&!(settlementReady&&(command==='stay.checkout'||command==='day.audit'||command==='day.initialize'||command==='cleaning.confirm'||command==='cleaning.permission')))throw new InventoryError(422,'INVALID_COMMAND');
+          if(command!=='folio.check_in'&&command!=='folio.post'&&!(linkedReady&&(command==='linked.create'||command==='linked.post'||command==='linked.checkout'))&&!(settlementReady&&(command==='stay.checkout'||command==='day.audit'||command==='day.initialize'||command==='cleaning.confirm'||command==='cleaning.permission')))throw new InventoryError(422,'INVALID_COMMAND');
           const roles=command==='day.audit'?['admin','manager'] as const:command==='day.initialize'||command==='cleaning.permission'?['admin'] as const:command==='cleaning.confirm'?cleaningRoles:bookingRoles;
           const result=await inCatalog(req,selectedVersion(req),scope=>findPropertyCommandResult(catalogDb,scope,{name:command,roles,...(command==='cleaning.confirm'?{authorize:cleaningAuthorization(scope)}:{})},uid(req.params.op)),roles,uid(req.params.p));
           res.json(result===null?{status:'unknown'}:{status:'completed',result});

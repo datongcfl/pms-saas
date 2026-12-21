@@ -63,6 +63,19 @@ jobs:
       - run: npm run test:integration:c08
         env:
           PMS_C02_TEST_ADMIN_URL: postgresql://pms_c01_ci:c01_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_ci
+      - name: Checkout fixed 0011 API baseline for cross-version writes
+        uses: actions/checkout@v4
+        with:
+          ref: 6a2ce620c46ebaa915e478e53686a3ea714191b4
+          path: .tmp/2a-old
+          persist-credentials: false
+      - name: Build fixed 0011 API baseline
+        run: npm ci && npm run build
+        working-directory: .tmp/2a-old
+      - run: npm run test:integration:2a
+        env:
+          PMS_2A_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/2a-old/dist/server/apps/api/src/main.js
+          PMS_C02_TEST_ADMIN_URL: postgresql://pms_c01_ci:c01_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_ci
   windows-client:
     runs-on: windows-latest
     timeout-minutes: 10
