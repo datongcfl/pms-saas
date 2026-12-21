@@ -138,7 +138,7 @@ test('C03 real PostgreSQL and Chromium: controlled setup, scoped accounts, invit
   await db.root.query("INSERT INTO pms_app.properties VALUES($1,$2,'合成旧门店')", [retainedTenant,retainedStore]);
   await db.root.query("INSERT INTO pms_app.tenant_memberships(tenant_id,user_id) VALUES($1,$2)", [retainedTenant,retainedActor]);
   await db.root.query("INSERT INTO pms_app.property_roles VALUES($1,$2,$3,'admin')", [retainedTenant,retainedStore,retainedActor]);
-  const migration = await nodeProcess(migrations, { cwd, args: ['up'], env: { DATABASE_URL: db.owner } }).exited;
+  const migration = await nodeProcess(migrations, { cwd, args: ['up','0003'], env: { DATABASE_URL: db.owner } }).exited;
   assert.equal(migration.code, 0, 'real C03 migration');
   assert.deepEqual((await db.root.query('SELECT version FROM pms_meta.schema_migrations ORDER BY version')).rows.map(r=>r.version),
     ['0001','0002','0003']);

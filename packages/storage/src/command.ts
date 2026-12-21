@@ -1,0 +1,82 @@
+import { randomUUID } from 'node:crypto';
+import type { PoolClient } from 'pg';
+import type { Database } from './postgres.js';
+import { withEmployeeScope } from './scope.js';
+
+type Scope = Parameters<typeof withEmployeeScope>[1];
+type Role = Parameters<Parameters<typeof withEmployeeScope>[2]>[1][number];
+// Command contracts must project safe semantic inputs and a minimal receipt.
+// Never pass raw request data, credentials, guest text or provider payloads.
+type SafeValue = string | boolean | number | null;
+type Fields = Readonly<Record<string, SafeValue>>;
+type Receipt = Fields;
+type Definition = {
+  name: string;
+  roles: readonly Role[];
+  execute: (transaction: PoolClient, input: Fields) => Promise<{
+    receipt: Receipt;
+    event: { topic: string; subjectId: string };
+  }>;
+};
+export class CommandError extends Error {
+  constructor(readonly code: 'FORBIDDEN' | 'INVALID_COMMAND' | 'OPERATION_CONFLICT') { super(code); }
+}
+const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const name = /^[a-z][a-z0-9_.]{0,79}$/;
+function encode(value: Fields): string {
+  const result = JSON.stringify(value);
+  if (!value || Array.isArray(value) || Object.values(value).some(item =>
+    item !== null && typeof item !== 'string' && typeof item !== 'boolean' && !Number.isSafeInteger(item))
+    || Buffer.byteLength(result) > 4096) throw new CommandError('INVALID_COMMAND');
+  return result;
+}
+export function runPropertyCommand(
+  database: Database, scope: Scope, definition: Definition, operationId: string, input: Fields,
+): Promise<Receipt> {
+  if (!uuid.test(operationId) || !name.test(definition.name) || scope.propertyVersion === undefined) {
+    throw new CommandError('INVALID_COMMAND');
+  }
+  const encoded = encode(input);
+  return withEmployeeScope(database, scope, async (tx, roles) => {
+    if (!definition.roles.some(role => roles.includes(role))) throw new CommandError('FORBIDDEN');
+    const key = [scope.tenantId, scope.propertyId, scope.actorId, definition.name, operationId];
+    const claim = await tx.query(`INSERT INTO pms_app.operations
+      (tenant_id,property_id,actor_id,command,operation_id,input)
+      VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, [...key, encoded]);
+    if (!claim.rowCount) {
+      const previous = (await tx.query<{ same: boolean; result: Receipt | null }>(`
+        SELECT input = $6::jsonb AS same, result FROM pms_app.operations
+        WHERE (tenant_id,property_id,actor_id,command,operation_id)=($1,$2,$3,$4,$5)`, [...key, encoded])).rows[0];
+      if (!previous?.same || !previous.result) throw new CommandError('OPERATION_CONFLICT');
+      return previous.result;
+    }
+    const { receipt, event } = await definition.execute(tx, JSON.parse(encoded) as Fields);
+    if (!name.test(event.topic) || !uuid.test(event.subjectId)) throw new CommandError('INVALID_COMMAND');
+    const auditId = randomUUID();
+    await tx.query(`INSERT INTO pms_app.audit_events
+      (tenant_id,property_id,id,actor_id,command,operation_id) VALUES($1,$2,$6,$3,$4,$5)`, [...key, auditId]);
+    await tx.query(`INSERT INTO pms_app.outbox
+      (tenant_id,property_id,id,topic,subject_id,audit_id) VALUES($1,$2,$3,$4,$5,$6)`,
+    [scope.tenantId, scope.propertyId, randomUUID(), event.topic, event.subjectId, auditId]);
+    const saved = await tx.query(`UPDATE pms_app.operations SET result=$6
+      WHERE (tenant_id,property_id,actor_id,command,operation_id)=($1,$2,$3,$4,$5)`, [...key, encode(receipt)]);
+    if (saved.rowCount !== 1) throw new CommandError('FORBIDDEN');
+    return receipt;
+  });
+}
+
+
+export function findPropertyCommandResult(
+  database: Database, scope: Scope, definition: Pick<Definition, 'name' | 'roles'>, operationId: string,
+): Promise<Receipt | null> {
+  if (!uuid.test(operationId) || !name.test(definition.name) || scope.propertyVersion === undefined) {
+    throw new CommandError('INVALID_COMMAND');
+  }
+  return withEmployeeScope(database, scope, async (tx, roles) => {
+    if (!definition.roles.some(role => roles.includes(role))) throw new CommandError('FORBIDDEN');
+    const response = await tx.query<{ result: Receipt }>(`SELECT result FROM pms_app.operations
+      WHERE (tenant_id,property_id,actor_id,command,operation_id)=($1,$2,$3,$4,$5)`,
+    [scope.tenantId,scope.propertyId,scope.actorId,definition.name,operationId]);
+    return response.rows[0]?.result ?? null;
+  });
+}

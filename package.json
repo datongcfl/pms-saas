@@ -3,7 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24 <25" },
+  "engines": {
+    "node": ">=24 <25"
+  },
   "scripts": {
     "lint": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.web.json",
     "build": "tsc -p tsconfig.server.json && vite build",
@@ -18,7 +20,8 @@
     "test": "node --test tests/contract/*.test.mjs",
     "test:integration:c02": "node --test tests/integration-c02/*.test.mjs",
     "test:integration": "node --test tests/integration/*.test.mjs",
-    "test:e2e": "node --test tests/e2e/*.test.mjs"
+    "test:e2e": "node --test tests/e2e/*.test.mjs",
+    "test:integration:c04": "node --test tests/integration-c04/*.test.mjs"
   },
   "dependencies": {
     "express": "5.2.1",
