@@ -301,7 +301,9 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         {selectedTask&&arrivals.filter(o=>orderRoom(o)===selectedTask.roomId).map(o=><p key={o.id} className="c09-note" data-warn="true">清扫后可从此房预抵原单接续办理。</p>)}
         {selectedTask&&<Cleaning view={opsView} task={selectedTask} allowed={latest?.canConfirmClean??false} onChange={reload} />}
         {canOperate&&(drawer.kind==='audit'||roomDrawer)&&(!picked||picked.enabled)&&<C09Operations
-          key={drawer.kind+':'+(roomDrawer?.reservationId??'')+':'+(roomDrawer?.roomId??'')+':'+(roomDrawer?.day??day)}
+          // The audit preview owns its date/version lifecycle. An updated board day
+          // must not discard a fresh preview that already reflects the audit receipt.
+          key={roomDrawer ? 'room:'+(roomDrawer.reservationId??'')+':'+(roomDrawer.roomId??'')+':'+roomDrawer.day : 'audit'}
           view={opsView} businessDay={day} room={picked?{id:picked.id,number:picked.room_no,typeId:picked.room_type_id}:null}
           rooms={(board?.rooms??[]).filter(r=>r.enabled&&!r.maintenance_locked).map(r=>({id:r.id,number:r.room_no,typeId:r.room_type_id}))}
           reservationOptions={orders.filter(o=>['confirmed','checked_in'].includes(o.status)).map(o=>({id:o.id,label:(roomById.get(roomIdFor(o))?.room_no??'未排房')+' · '+orderRef(o),status:o.status}))}

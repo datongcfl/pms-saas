@@ -256,22 +256,41 @@ function LockPrice({row,view,onDirty,onChange}:{row:MissingPrice;view:IdentityVi
     <button type="submit" disabled={cents===null||!confirmed||command.busy||!!command.pending}>确认补锁</button><p role="status">{command.message}</p>
   </form>;
 }
-function Audit({view,onDirty,onChange}:OperationsProps) {
-  const [version,setVersion]=useState(0),[checked,setChecked]=useState(false);
-  const refresh=()=>{setVersion(v=>v+1);setChecked(false);};
+function Audit({view,businessDay,onDirty,onChange}:OperationsProps) {
+  const [version,setVersion]=useState(0),[confirmation,setConfirmation]=useState<string|null>(null);
   const preview=useC09Read<AuditPreview>(view,'/night-audit/preview',version);
-  const command=useC09Command(view,()=>{refresh();onDirty(false);onChange();});
+  const snapshot=preview.data&&preview.data.businessDay>=businessDay?preview.data:null;
+  const stamp=snapshot?JSON.stringify([snapshot.businessDay,snapshot.previewVersion]):null;
+  const checked=stamp!==null&&confirmation===stamp;
+  const lastStamp=useRef<string|null>(null);
+  const staleRequest=useRef('');
+  useEffect(()=>{
+    if (preview.data && preview.data.businessDay < businessDay) {
+      const stale=JSON.stringify([businessDay,preview.data.businessDay,preview.data.previewVersion]);
+      if (staleRequest.current!==stale) { staleRequest.current=stale;setVersion(n=>n+1); }
+    }
+    if (stamp!==null&&lastStamp.current!==stamp) {
+      if (lastStamp.current!==null) { setConfirmation(null);onDirty(false); }
+      lastStamp.current=stamp;
+    }
+  },[businessDay,preview.data,stamp,onDirty]);
+  const refresh=()=>{setConfirmation(null);onDirty(false);setVersion(n=>n+1);};
+  // The command already invalidates the authoritative reads. A later board
+  // refresh that catches up to that same date must not discard this snapshot.
+  const afterCommit=()=>{setConfirmation(null);onDirty(false);onChange();};
+  const command=useC09Command(view,afterCommit);
   return <section data-testid="c09-audit" className="c09-op-card">
     <h3>夜审预览</h3><Load results={[preview]} />
     <button type="button" onClick={refresh}>刷新夜审预览</button>
-    {preview.data && <Pair label="营业日" value={preview.data.businessDay} />}
-    {!!preview.data?.missingPrices.length && <><p className="c09-op-notice" role="alert">有在住房缺当日冻结价，暂不能日结。补锁不是批准续住，后单与维修冲突仍会拦截。</p>
-      {preview.data.missingPrices.map(row=><LockPrice key={row.reservationId+':'+row.stayDate} row={row} view={view} onDirty={onDirty}
-        onChange={()=>{refresh();onChange();}} />)}</>}
-    {preview.data?.ready && <form className="c09-op-card" onSubmit={e=>{e.preventDefault();if(checked&&preview.data?.ready)
-      void command.submit('/night-audit/run','day.audit',{businessDay:preview.data.businessDay,previewVersion:preview.data.previewVersion});}}>
-      <Pair label="应挂房晚" value={preview.data.count} /><Pair label="待挂房费" value={yuan(preview.data.postedCents)} />
-      <label className="c09-op-check"><input type="checkbox" checked={checked} onChange={e=>{setChecked(e.target.checked);onDirty(e.target.checked);}} /> 确认核对当日账目并日结</label>
+    {preview.data&&!snapshot&&<p role="status">等待当前营业日的夜审预览，暂不能日结。</p>}
+    {snapshot && <Pair label="营业日" value={snapshot.businessDay} />}
+    {!!snapshot?.missingPrices.length && <><p className="c09-op-notice" role="alert">有在住房缺当日冻结价，暂不能日结。补锁不是批准续住，后单与维修冲突仍会拦截。</p>
+      {snapshot.missingPrices.map(row=><LockPrice key={stamp+':'+row.reservationId+':'+row.stayDate} row={row} view={view} onDirty={onDirty}
+        onChange={afterCommit} />)}</>}
+    {snapshot?.ready && <form className="c09-op-card" onSubmit={e=>{e.preventDefault();if(checked&&snapshot.ready)
+      void command.submit('/night-audit/run','day.audit',{businessDay:snapshot.businessDay,previewVersion:snapshot.previewVersion});}}>
+      <Pair label="应挂房晚" value={snapshot.count} /><Pair label="待挂房费" value={yuan(snapshot.postedCents)} />
+      <label className="c09-op-check"><input type="checkbox" checked={checked} onChange={e=>{setConfirmation(e.target.checked?stamp:null);onDirty(e.target.checked);}} /> 确认核对当日账目并日结</label>
       <button type="submit" disabled={!checked||command.busy||!!command.pending}>确认执行夜审</button>
     </form>}
     <p role="status">{command.message}</p>
