@@ -4,6 +4,7 @@ import { READY_PATH } from '../../../packages/contracts/src/platform-health.js';
 
 import { IdentityPanel } from './identity-panel.js';
 import './identity.css';
+import './c09.css';
 
 function App() {
   const [status, setStatus] = useState('正在检查服务状态');
@@ -21,12 +22,14 @@ function App() {
     return () => controller.abort();
   }, []);
   return (
-    <main style={{ fontFamily: 'system-ui, sans-serif', padding: 'clamp(24px, 6vw, 64px)' }}>
+    <div className="pms-app">
+      <div className="pms-entry">
       <h1>栖云智宿 PMS</h1>
       <p>云版工程底座，暂未开放营业功能。</p>
       <p role="status">{status}</p>
+      </div>
       <IdentityPanel />
-    </main>
+    </div>
   );
 }
 

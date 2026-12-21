@@ -27,7 +27,8 @@
     "test:integration:c07": "node --test tests/integration-c07/*.test.mjs",
     "test:integration:c08": "node --test tests/integration-c08/*.test.mjs",
     "test:integration:2a": "node --test tests/integration-2a/*.test.mjs",
-    "test:integration:2b1": "node --test --test-concurrency=1 tests/integration-2b1/*.test.mjs"
+    "test:integration:2b1": "node --test --test-concurrency=1 tests/integration-2b1/*.test.mjs",
+    "test:integration:2b2": "node --test --test-concurrency=1 tests/integration-2b2/*.test.mjs"
   },
   "dependencies": {
     "express": "5.2.1",

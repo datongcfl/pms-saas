@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ClientIdentityError, identityMessage, identityRequest, roleLabel, type IdentityView } from './identity-client.js';
+import { C09Workbench } from './c09-workbench.js';
 import { StaffPanel } from './staff-panel.js';
 import { beginLogout, boundary, hasSharedBoundaryStorage, publishIdentity, watchBoundary } from './session-boundary.js';
 
@@ -11,9 +12,13 @@ export function IdentityPanel() {
   const [reauth, setReauth] = useState(false);
   const [view, setView] = useState<IdentityView | null>(null);
   const [notice, setNotice] = useState('');
+  const [activeRole,setActiveRole] = useState<string|null>(null);
   const [busy, setBusy] = useState(false);
   const epoch = useRef(0);
   const seen = useRef<string | null>(null);
+  const dirty = useRef(false);
+  const reportDirty = useCallback((next: boolean) => { dirty.current = next; }, []);
+  const discard = () => !dirty.current || window.confirm('当前有未提交草稿。放弃草稿后再切换？已提交或结果未定的操作保留原操作号。');
 
   const refresh = useCallback(async (generation: number) => {
     try {
@@ -31,7 +36,7 @@ export function IdentityPanel() {
     if (!force && seen.current === current.stamp) return;
     seen.current = current.stamp;
     const generation = ++epoch.current;
-    setView(null); setReauth(false);
+    setView(null); setReauth(false); setActiveRole(null);
     if (current.pending) { setEnabled(true); setLocked(true); return; }
     setLocked(false);
     if (current.phase === 'signed-out') { setEnabled(true); return; }
@@ -63,6 +68,7 @@ export function IdentityPanel() {
   }
 
   async function signOut() {
+    if (!discard()) return;
     const lock = beginLogout();
     sync();
     const generation = epoch.current;
@@ -76,6 +82,7 @@ export function IdentityPanel() {
 
   async function select(tenantId: string, propertyId: string) {
     if (boundary().pending) { sync(); return; }
+    if (!discard()) return;
     const generation = ++epoch.current;
     setView(current => current ? { ...current, selected: null } : null);
     setBusy(true); setNotice('');
@@ -103,8 +110,14 @@ export function IdentityPanel() {
     finally { setBusy(false); }
   }
 
+  const reloadScope = useCallback(() => sync(true), [sync]);
+
   if (!enabled) return null;
   return (
+    <>
+    {!locked && view?.selected && <C09Workbench key={[view.id,view.selected.tenant_id,view.selected.property_id,view.selectionVersion,view.selected.roles.join(',')].join(':')}
+      view={view} onActiveRole={setActiveRole} onDirty={reportDirty} onScopeChanged={reloadScope} onSignOut={() => void signOut()}
+      onSelect={(tenantId, propertyId) => void select(tenantId,propertyId)} />}
     <section className="pms-identity" aria-label="员工身份">
       <p role="alert">{notice}</p>
       {locked && <section aria-label="退出未确认">
@@ -119,14 +132,14 @@ export function IdentityPanel() {
       </form>}
       {!locked && view && <>
         <p>当前账号：{view.account}</p>
-        <button disabled={busy} type="button" onClick={() => void signOut()}>退出登录</button>
-        <h2>选择门店</h2>
+        {!view.selected && <button disabled={busy} type="button" onClick={() => void signOut()}>退出登录</button>}
+        {!view.selected && <><h2>选择门店</h2>
         <ul>{view.properties.map(p => <li key={p.tenant_id + ':' + p.property_id}>
           <button type="button" disabled={busy} onClick={() => void select(p.tenant_id, p.property_id)}>{p.display_name}</button>
-        </li>)}</ul>
+        </li>)}</ul></>}
         {view.selected && <>
           <p aria-label="当前门店和岗位">{view.selected.display_name} · {view.selected.roles.map(r => roleLabel[r]).join('、')}</p>
-          {view.selected.roles.includes('admin') && <StaffPanel key={view.id + ':' + view.selectionVersion} selectionVersion={view.selectionVersion} />}
+          {(activeRole===null||activeRole==='admin') && view.selected.roles.includes('admin') && <StaffPanel key={view.id + ':' + view.selectionVersion} selectionVersion={view.selectionVersion} view={view} />}
         </>}
       </>}
       {!locked && <details>
@@ -147,5 +160,6 @@ export function IdentityPanel() {
         </form>
       </details>}
     </section>
+    </>
   );
 }

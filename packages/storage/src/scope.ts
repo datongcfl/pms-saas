@@ -35,7 +35,7 @@ async function clean(connection: PoolClient): Promise<void> {
 
 async function inTransaction<T>(
   database: Database, group: RuntimeGroup, scope: PropertyScope,
-  actor: string, version: string, storeVersion: string, work: (connection: PoolClient) => Promise<T>,
+  actor: string, version: string, storeVersion: string, work: (connection: PoolClient) => Promise<T>, consistentSnapshot=false,
 ): Promise<T> {
   const tenant = uuid(scope.tenantId);
   const property = uuid(scope.propertyId);
@@ -47,7 +47,7 @@ async function inTransaction<T>(
       throw new PropertyScopeError('RUNTIME_ROLE_REQUIRED');
     }
     await clean(connection);
-    await connection.query('BEGIN');
+    await connection.query(consistentSnapshot?'BEGIN ISOLATION LEVEL REPEATABLE READ':'BEGIN');
     active = true;
     await connection.query(
       `SELECT set_config('pms.tenant_id', $1, true), set_config('pms.property_id', $2, true),
@@ -88,7 +88,7 @@ async function inTransaction<T>(
 // store chooser and revocation flows are intentionally not implemented in C02.
 export function withEmployeeScope<T>(
   database: Database, scope: EmployeeScope,
-  work: (connection: PoolClient, roles: readonly PropertyRole[]) => Promise<T>,
+  work: (connection: PoolClient, roles: readonly PropertyRole[]) => Promise<T>, consistentSnapshot=false,
 ): Promise<T> {
   const actor = uuid(scope.actorId);
   if (!Number.isSafeInteger(scope.authorizationVersion)
@@ -107,13 +107,13 @@ export function withEmployeeScope<T>(
     );
     if (result.rows.length === 0) throw new PropertyScopeError('SCOPE_DENIED');
     return work(connection, result.rows.map(row => row.role));
-  });
+  },consistentSnapshot);
 }
 
 // Only dispatch an explicitly property-bound, internally trusted job here.
 // C02 provides read-only scoping; job delivery and write authority are not implemented.
 export function withWorkerScope<T>(
-  database: Database, scope: PropertyScope, work: (connection: PoolClient) => Promise<T>,
+  database: Database, scope: PropertyScope, work: (connection: PoolClient) => Promise<T>, consistentSnapshot=false,
 ): Promise<T> {
   return inTransaction(database, 'pms_worker_runtime', scope, '', '', '', async connection => {
     const result = await connection.query('SELECT 1 FROM pms_app.properties');

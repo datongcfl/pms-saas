@@ -1,0 +1,177 @@
+import { useEffect, useRef, useState } from 'react';
+import { API_ROOT } from '../../../packages/contracts/src/platform-health.js';
+import { type IdentityView, ClientIdentityError } from './identity-client.js';
+import { boundary } from './session-boundary.js';
+
+export * from './c09-math.js';
+const oversize = '超出单次退房上限，请减少勾选房间，逐批预览并确认。';
+export function operationMessage(error: unknown): string {
+  if (!(error instanceof ClientIdentityError)) return '连接或回执未确认，请先查原操作号，勿重新收款。';
+  const messages: Record<string, string> = {
+    BODY_TOO_LARGE: oversize, INVALID_COMMAND: '命令参数不正确，请核对后重新预览。',
+    INVALID_LINKED_MEMBERS: '请核对所选成员，不可重复选择。', INVALID_REFUNDS: '请核对退款的原流水、金额和渠道。',
+    INVALID_EARLY_FEE: '请核对每间早退房的违约金（可为 0 元）。', INVALID_CENTS: '金额须为有效整数分。',
+    CHECKOUT_RECONCILIATION_REQUIRED: '请核对已审房晚、应收、原路退款及押金抵扣后再退房。',
+    FOLIO_CONFLICT: '房态、金额或原交易额度已变化，请核对原单。',
+    QUOTE_CHANGED: '价格或订单已变更，请重新查询后再确认。', RATE_VERSION_CONFLICT: '门市价已变化，请重新核价。',
+    RATE_NOT_CONFIGURED: '有房晚未配置门市价，不能确认预订。', INVENTORY_CONFLICT: '房间已被占用或锁定，请重新核对可售。', STALE_CHECKOUT_QUOTE: '报价已失效，请重新预览。',
+    STALE_AUDIT: '夜审内容已变化，请重新预览。', NIGHT_PRICE_FROZEN_MISSING: '仍有房晚缺价，补锁后才能日结。',
+    ROOM_DIRTY: '房间尚未确认清扫，无法办理入住。', ROOM_OCCUPANCY_CONFLICT: '该房已有其他占用或维修，未完成操作。',
+    ARRIVAL_BUSINESS_DAY_MISMATCH: '订单到店日与当前营业日不一致，未办理入住。',
+    DEPOSIT_WAIVER_CONFLICT: '免押不能与新收押金或可转定金同时选用。',
+    STORE_SELECTION_CHANGED: '门店或岗位已切换，旧操作结果未覆盖当前页面。',
+    BUSINESS_DAY_UNSET: '该店尚未设置营业日。', DEPOSIT_REQUIRED: '请收押金或显式选择免押。',
+    OPERATION_CONFLICT: '此操作号的业务内容不一致，请查原操作号。',
+  };
+  return messages[error.code] ?? (error.status === 403 ? '当前岗位无权办理。' : '未完成，请核对原单和输入。');
+}
+
+export type C09CommandName = 'inventory.book' | 'inventory.assign' | 'folio.check_in' | 'folio.post' |
+  'stay.checkout' | 'linked.create' | 'linked.post' | 'linked.checkout' | 'day.audit' |
+  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize';
+export type C09Pending = { id: string; command: C09CommandName };
+const commandNames: readonly C09CommandName[] = ['inventory.book','inventory.assign','folio.check_in','folio.post','stay.checkout',
+  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize'];
+const storageEvent = 'pms:c09:pending';
+export const c09CommitEvent = 'pms:c09:committed';
+function invalidate(view: IdentityView) {
+  dispatchEvent(new CustomEvent(c09CommitEvent, { detail: c09ScopeKey(view) }));
+}
+export function c09ScopeKey(view: IdentityView): string {
+  return [view.id, view.selected?.tenant_id ?? '', view.selected?.property_id ?? ''].join('.');
+}
+export function c09OperationStorageKey(view: IdentityView): string { return 'pms.c09.pending.v1.' + c09ScopeKey(view); }
+const key = c09OperationStorageKey;
+function authorized(view: IdentityView, command: C09CommandName): boolean {
+  const roles = view.selected?.roles ?? [];
+  if (command === 'cleaning.confirm') return roles.some(r => ['housekeeping','frontdesk','manager','admin'].includes(r));
+  if (command === 'day.initialize' || command === 'cleaning.permission') return roles.includes('admin');
+  if (command === 'day.audit' || command === 'night.price_lock') return roles.some(r => ['admin','manager'].includes(r));
+  return roles.some(r => ['admin','manager','frontdesk'].includes(r));
+}
+function readPending(view: IdentityView): C09Pending | null {
+  const raw = localStorage.getItem(key(view));
+  if (raw === null) return null;
+  const value = JSON.parse(raw) as Partial<C09Pending>;
+  if (!value.id || !/^[0-9a-f-]{36}$/i.test(value.id) || !value.command || !commandNames.includes(value.command))
+    throw new Error('Unable to read pending operation');
+  return { id: value.id, command: value.command };
+}
+function writePending(view: IdentityView, value: C09Pending | null): void {
+  if (value) localStorage.setItem(key(view), JSON.stringify(value));
+  else localStorage.removeItem(key(view));
+  dispatchEvent(new Event(storageEvent));
+}
+function current(view: IdentityView, stamp: string): boolean {
+  const now = boundary();
+  return now.stamp === stamp && !now.pending && now.phase !== 'signed-out' && view.selected !== null;
+}
+export async function c09Request<T>(view: IdentityView, path: string, options?: {
+  signal?: AbortSignal; body?: Record<string, unknown>; op?: string;
+}): Promise<T> {
+  const stamp = boundary().stamp;
+  if (!current(view, stamp)) throw new ClientIdentityError(409, 'STORE_SELECTION_CHANGED');
+  const url = API_ROOT + '/properties/' + encodeURIComponent(view.selected!.property_id) + path;
+  const body = options?.body;
+  const response = await fetch(body === undefined
+    ? url + (url.includes('?') ? '&' : '?') + 'selectionVersion=' + encodeURIComponent(view.selectionVersion)
+    : url, { credentials: 'same-origin', cache: 'no-store', signal: options?.signal,
+      ...(body === undefined ? {} : { method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(options?.op ? { 'Idempotency-Key': options.op } : {}) },
+        body: JSON.stringify({ ...body, selectionVersion: view.selectionVersion }) }) });
+  const result: unknown = await response.json();
+  if (!current(view, stamp)) throw new ClientIdentityError(409, 'STORE_SELECTION_CHANGED');
+  if (!response.ok) throw new ClientIdentityError(response.status,
+    result && typeof result === 'object' && 'code' in result && typeof result.code === 'string' ? result.code : 'REQUEST_FAILED');
+  return result as T;
+}
+
+export function useC09Pending(view: IdentityView) {
+  const scope = key(view);
+  const [state, setState] = useState<{ scope: string; pending: C09Pending | null; error: boolean }>({ scope: '', pending: null, error: false });
+  useEffect(() => {
+    const sync = () => {
+      try { setState({ scope, pending: readPending(view), error: false }); }
+      catch { setState({ scope, pending: null, error: true }); }
+    };
+    sync();
+    addEventListener(storageEvent, sync); addEventListener('storage', sync);
+    return () => { removeEventListener(storageEvent, sync); removeEventListener('storage', sync); };
+  }, [scope]);
+  const pending = state.scope === scope && state.pending && authorized(view, state.pending.command) ? state.pending : null;
+  return { pending, storageUnavailable: state.scope === scope && state.error };
+}
+
+export function useC09Command(view: IdentityView, onChange: () => void) {
+  const info = useC09Pending(view);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const running = useRef(false);
+  const rendered = useRef('');
+  const scope = key(view) + ':' + view.selectionVersion + ':' + (view.selected?.roles ?? []).join(',');
+  rendered.current = scope;
+  useEffect(() => { rendered.current = scope; return () => { rendered.current = ''; }; }, [scope]);
+  async function submit(path: string, command: C09CommandName, body: Record<string, unknown>): Promise<boolean> {
+    if (!authorized(view, command) || running.current || !navigator.locks) {
+      if (!navigator.locks) setMessage('浏览器无法锁定此操作；请通过安全连接打开工作台。');
+      return false;
+    }
+    const stamp = boundary().stamp;
+    if (!current(view, stamp)) return false;
+    running.current = true; setBusy(true); setMessage('');
+    const inScope = () => rendered.current === scope && current(view, stamp);
+    try {
+      return await navigator.locks.request(key(view), async () => {
+        if (!inScope()) return false;
+        if (readPending(view)) {
+          setMessage('本店有未确认操作，请先按原操作号查回。');
+          return false;
+        }
+        const id = crypto.randomUUID();
+        writePending(view, { id, command });
+        try {
+          await c09Request(view, path, { body, op: id, signal: AbortSignal.timeout(10000) });
+        } catch (error) {
+          if (!inScope()) return false;
+          // Full 4xx replies (except ambiguous timeout or selection change) confirm a rejected command.
+          const definite = error instanceof ClientIdentityError && [400,401,403,404,409,413,422].includes(error.status)
+            && !['STORE_SELECTION_CHANGED','OPERATION_CONFLICT','REQUEST_FAILED'].includes(error.code);
+          if (definite) writePending(view, null);
+          setMessage(definite ? operationMessage(error) : '结果未确认，请按原操作号核对，不要重复办理。');
+          return false;
+        }
+        invalidate(view);
+        try { writePending(view, null); }
+        catch {
+          if (inScope()) { setMessage('办理已成功，但未能清除待核对记录。不要重复办理，请查原操作号。'); onChange(); }
+          return true;
+        }
+        if (!inScope()) return false;
+        setMessage('已确认办理成功。'); onChange();
+        return true;
+      });
+    } catch {
+      if (inScope()) setMessage('无法安全保留操作号，未发送新的操作，请检查浏览器保存权限。');
+      return false;
+    } finally {
+      running.current = false;
+      if (rendered.current === scope) setBusy(false);
+    }
+  }
+  return { ...info, busy, message, submit };
+}
+
+export async function checkC09Pending(view: IdentityView, value: C09Pending): Promise<'completed' | 'unknown' | 'changed'> {
+  if (!authorized(view, value.command) || !navigator.locks) return 'changed';
+  return navigator.locks.request(key(view), async () => {
+    if (readPending(view)?.id !== value.id) return 'changed';
+    const response = await c09Request<{status: 'unknown' | 'completed'}>(view,
+      '/operations/' + encodeURIComponent(value.id) + '?command=' + encodeURIComponent(value.command),
+      { signal: AbortSignal.timeout(10000) });
+    if (response.status === 'completed') {
+      invalidate(view);
+      try { writePending(view, null); } catch { /* confirmed; keep conservative persistent block */ }
+    }
+    return response.status;
+  });
+}

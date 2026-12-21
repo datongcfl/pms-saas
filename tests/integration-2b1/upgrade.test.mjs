@@ -76,7 +76,7 @@ test('0012 live business commands are fenced at the database; completed historic
  const dbName=db.connectionParameters.database, suffix=dbName.replace(/^pms_2a_/,'');
  assert.match(suffix,/^\d+_\d+$/);
  const url=(role)=>{const u=new URL(process.env.PMS_C02_TEST_ADMIN_URL);u.pathname='/'+dbName;u.username=role;u.password='synthetic_2a';return u.href;};
- const workerRole='qa_2b_worker_'+suffix, oldWorker=oldEntry.replace('/apps/api/','/apps/worker/');
+ const workerRole='qa_2b_worker_'+suffix, oldWorker=oldEntry.replace(/[/\\]apps[/\\]api[/\\]/,m=>m.replace('api','worker'));
  assert.notEqual(oldWorker,oldEntry);
  await db.query("CREATE ROLE "+workerRole+" LOGIN PASSWORD 'synthetic_2a'");let job;
  try{
