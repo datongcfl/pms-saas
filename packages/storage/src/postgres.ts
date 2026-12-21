@@ -18,7 +18,7 @@ export function openDatabase(databaseUrl: string): Database {
   return pool;
 }
 
-export async function databaseVersion(database: Database, group: RuntimeGroup = 'pms_web_runtime'): Promise<'0001' | '0002' | '0003' | '0004' | '0005' | '0006' | '0007' | '0008' | '0009' | null> {
+export async function databaseVersion(database: Database, group: RuntimeGroup = 'pms_web_runtime'): Promise<'0001' | '0002' | '0003' | '0004' | '0005' | '0006' | '0007' | '0008' | '0009' | '0010' | null> {
   try {
     const result = await database.query<{ version: string }>(
       'SELECT version FROM pms_meta.schema_migrations ORDER BY version',
@@ -39,7 +39,9 @@ export async function databaseVersion(database: Database, group: RuntimeGroup = 
     if (result.rowCount === 7) return '0007';
     if (result.rows[7]?.version !== '0008') return null;
     if (result.rowCount === 8) return '0008';
-    return result.rowCount === 9 && result.rows[8]?.version === '0009' ? '0009' : null;
+    if (result.rows[8]?.version !== '0009') return null;
+    if (result.rowCount === 9) return '0009';
+    return result.rowCount === 10 && result.rows[9]?.version === '0010' ? '0010' : null;
   } catch {
     return null;
   }
@@ -47,5 +49,5 @@ export async function databaseVersion(database: Database, group: RuntimeGroup = 
 
 export async function databaseReady(database: Database, group: RuntimeGroup = 'pms_web_runtime', allowC01 = false): Promise<boolean> {
   const version = await databaseVersion(database, group);
-  return version === '0002' || version === '0003' || version === '0004' || version === '0005' || version === '0006' || version === '0007' || version === '0008' || version === '0009' || (allowC01 && version === '0001');
+  return version === '0002' || version === '0003' || version === '0004' || version === '0005' || version === '0006' || version === '0007' || version === '0008' || version === '0009' || version === '0010' || (allowC01 && version === '0001');
 }
