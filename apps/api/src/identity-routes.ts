@@ -1,3 +1,4 @@
+import { checkIn, postFolio, folio } from '../../../packages/storage/src/folio.js';
 import { setDailyRate, nightlyPrices } from '../../../packages/storage/src/calendar-pricing.js';
 import { PricingError } from '../../../packages/pricing/src/calendar.js';
 import { randomUUID } from 'node:crypto';
@@ -5,7 +6,7 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import type { Database } from '../../../packages/storage/src/postgres.js';
 import { addMaintenance,assign,availability,book,bookingRoles,InventoryError,reservations } from '../../../packages/storage/src/inventory.js';
 import { CatalogError, catalogCommand, listCatalog } from '../../../packages/storage/src/catalog.js';
-import { CommandError } from '../../../packages/storage/src/command.js';
+import { CommandError, findPropertyCommandResult } from '../../../packages/storage/src/command.js';
 import { PropertyScopeError } from '../../../packages/storage/src/scope.js';
 import { identityTransaction } from '../../../packages/identity/src/transaction.js';
 import { requireStoreRoles, authenticate, logout, selectProperty, sessionView } from '../../../packages/identity/src/sessions.js';
@@ -15,7 +16,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -146,6 +147,25 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
             scope=>nightlyPrices(catalogDb,scope,id),bookingRoles,uid(req.params.p));
           if(prices===null) { res.status(404).json({code:'RESERVATION_NOT_FOUND',request_id:res.locals.requestId});return; }
           res.json(prices);
+        }));
+      }
+      if(folioReady) {
+        router.get('/properties/:p/operations/:op',wrap(async(req,res)=>{
+          const command=req.query.command;
+          if(command!=='folio.check_in'&&command!=='folio.post')throw new InventoryError(422,'INVALID_COMMAND');
+          const result=await inCatalog(req,selectedVersion(req),scope=>findPropertyCommandResult(catalogDb,scope,{name:command,roles:bookingRoles},uid(req.params.op)),bookingRoles,uid(req.params.p));
+          res.json(result===null?{status:'unknown'}:{status:'completed',result});
+        }));
+        router.post('/properties/:p/reservations/:r/check-in',wrap(async(req,res)=>{
+          const input=body(req);res.json(await inCatalog(req,choiceVersion(input.selectionVersion),
+            scope=>checkIn(catalogDb,scope,uid(req.get('Idempotency-Key')),uid(req.params.r),input),bookingRoles,uid(req.params.p)));
+        }));
+        router.post('/properties/:p/reservations/:r/folio',wrap(async(req,res)=>{
+          const input=body(req);res.json(await inCatalog(req,choiceVersion(input.selectionVersion),
+            scope=>postFolio(catalogDb,scope,uid(req.get('Idempotency-Key')),uid(req.params.r),input),bookingRoles,uid(req.params.p)));
+        }));
+        router.get('/properties/:p/reservations/:r/folio',wrap(async(req,res)=>{
+          res.json(await inCatalog(req,selectedVersion(req),scope=>folio(catalogDb,scope,uid(req.params.r)),bookingRoles,uid(req.params.p)));
         }));
       }
       router.post('/properties/:p/reservations',wrap(async(req,res)=>{
