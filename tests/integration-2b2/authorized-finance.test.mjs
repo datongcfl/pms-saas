@@ -46,6 +46,7 @@ test('2B-2 UI transfers paid booking deposit without allowing waiver; missing ni
     const boardUrl = '**/properties/'+s.scope.propertyId+'/workbench?*';
     let boardHeld=false;
     await owner.route(boardUrl,async route=>{
+      if (boardHeld) { await route.continue(); return; }
       const actual=await route.fetch();
       if (!boardHeld&&actual.ok()&&(await actual.json()).businessDay===NIGHT2) {
         boardHeld=true;
@@ -90,6 +91,7 @@ test('2B-2 UI transfers paid booking deposit without allowing waiver; missing ni
     assert.ok(await row.isVisible(),'the same authoritative missing row remains as the board catches up');
     assert.equal(await owner.evaluate(()=>{ window.c09ObserveStop();return window.c09MissingWasRemoved; }),false);
     assert.equal(await amount.inputValue(),'0','board refresh must not discard the entered value');
+    await owner.unrouteAll({behavior:'wait'});
     assert.equal(await runAudit.count(),0);
     assert.ok(await button(form,'确认补锁').isDisabled(),'typed amount is not confirmation');
     await screenshot(owner,'C09-night-missing');
@@ -110,5 +112,5 @@ test('2B-2 UI transfers paid booking deposit without allowing waiver; missing ni
     const rows=(await f.root.query('SELECT stay_date::text AS date,cents::int FROM pms_app.nightly_postings WHERE reservation_id=$1 ORDER BY stay_date',[id])).rows;
     assert.deepEqual(rows,[{date:DAY,cents:s.first},{date:NIGHT2,cents:0}]);
     await artifact('C09-deposit-and-zero-price.json',{lockReceipt,audit,rows});
-  } finally { release.resolve();await owner.close(); }
+  } finally { release.resolve();await owner.unrouteAll({behavior:'wait'});await owner.close(); }
 });
