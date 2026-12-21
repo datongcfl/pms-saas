@@ -198,7 +198,10 @@ test('C07 atomic single-room receipts and original-reference concurrent refunds'
   phase('receipt.lookup');
   const recovered=await peer.getInventory('operations/'+op,{command:'folio.check_in'});assert.equal(recovered.data.status,'completed');const checked={status:200,data:recovered.data.result};assert.equal(checked.data.transferredDepositCents,10000);
   // Actual API restart must recover the committed receipt without another write.
-  phase('restart.stop');await jobs.at(-1).stop();phase('restart.listen');await open(Number(new URL(origin2).port));phase('restart.login');peer=await client(origin2,'synthetic-c04',scopeA);phase('restart.receipt');
+  // Test durable recovery after process loss, not graceful HTTP drain.
+  phase('restart.crash');const knockedOut=jobs.at(-1);
+  knockedOut.child.kill('SIGKILL');await knockedOut.exited;
+  phase('restart.listen');await open(Number(new URL(origin2).port));phase('restart.login');peer=await client(origin2,'synthetic-c04',scopeA);phase('restart.receipt');
   assert.deepEqual((await peer.getInventory('operations/'+op,{command:'folio.check_in'})).data,{status:'completed',result:checked.data});
   assert.equal((await peer.inventory(endpoint+'/check-in',{...initial,roomPaymentCents:1},op)).status,409);
   assert.deepEqual((await peer.inventory(endpoint+'/check-in',initial,op)).data,checked.data);assert.equal((await peer.inventory(endpoint+'/check-in',initial)).status,409);
