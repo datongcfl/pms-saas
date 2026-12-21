@@ -61,7 +61,7 @@ test('C06 continuous inventory, real two-instance last-room contention and autho
     const output = await nodeProcess(migrations,{cwd:process.cwd(),args:['up',version],env:{DATABASE_URL:connection(names[0])}}).exited;
     assert.equal(output.code,0,output.stderr);
   }
-  await upgrade('0005'); await upgrade('0006');
+  await upgrade('0005');
   const actorId=randomUUID();
   const scopeA={tenantId:randomUUID(),propertyId:randomUUID(),actorId,authorizationVersion:1,propertyVersion:1};
   const scopeB={...scopeA,tenantId:randomUUID(),propertyId:randomUUID()};
@@ -90,16 +90,18 @@ test('C06 continuous inventory, real two-instance last-room contention and autho
   const browser=await chromium.launch({executablePath:process.env.PMS_C01_CHROMIUM_BINARY||undefined});
   const ports=[await freePort(),await freePort()];
   beforeDrop.push(async()=>{await browser.close();for(const job of jobs) {job.child.kill();await job.exited;}});
-  async function open(port) {
+  async function open(port, entry=api) {
     const origin='http://127.0.0.1:'+port;
-    const job=nodeProcess(api,{cwd,env:{
+    const job=nodeProcess(entry,{cwd,env:{
       DATABASE_URL:connection(names[1]),PMS_IDENTITY_DATABASE_URL:connection(names[2]),
       PMS_HOST:'127.0.0.1',PMS_PORT:String(port),PMS_ORIGIN:origin,
     }});
     jobs.push(job);await job.waitFor('PMS_API_LISTENING');
     return origin;
   }
-  const origins=await Promise.all(ports.map(open));
+  // Keep an authenticated process booted on 0005 across the atomic upgrade.
+  const archived=process.env.PMS_C06_ARCHIVED_0005_API;
+  const previous=await open(await freePort(),archived ?? api);
   async function client(origin,account,scope) {
     const page=await browser.newPage();await page.goto(origin);
     const call=(path,body,op)=>page.evaluate(async ([path,body,op])=>{
@@ -128,6 +130,10 @@ test('C06 continuous inventory, real two-instance last-room contention and autho
       call,
     };
   }
+  const old=await client(previous,'synthetic-c04',scopeA);
+  assert.equal((await fetch(previous+'/api/saas/v1/ready')).status,200);
+  await upgrade('0007');
+  const origins=await Promise.all(ports.map(open));
   const a=await client(origins[0],'synthetic-c04',scopeA);
   const a2=await client(origins[1],'synthetic-c04',scopeA);
   const b=await client(origins[1],'synthetic-c04',scopeB);
@@ -154,6 +160,22 @@ test('C06 continuous inventory, real two-instance last-room contention and autho
   const winner=results.findIndex(r=>r.status===201), held=results[winner].data;
   assert.equal(held.assignedRoomId,null);
   assert.deepEqual((await contenders[winner].user.inventory('reservations',last,contenders[winner].op)).data,held);
+  const snapshot=async()=> (await root.query(`SELECT
+    (SELECT jsonb_build_array(revision,maintenance_locked,enabled) FROM pms_app.rooms WHERE id=$1) room,
+    (SELECT count(*) FROM pms_app.operations) operations,
+    (SELECT count(*) FROM pms_app.audit_events) audit,
+    (SELECT count(*) FROM pms_app.outbox) events`,[aa.one])).rows[0];
+  const before=await snapshot();
+  assert.equal((await fetch(previous+'/api/saas/v1/ready')).status,503);
+  const staleId=randomUUID();
+  for (let attempt=0;attempt<2;attempt++) {
+    const stopped=await old.write('room.maintenance',{roomId:aa.one,revision:1,locked:true},staleId);
+    assert.equal(stopped.status,503);
+    assert.equal(stopped.data.code,archived ? 'IDENTITY_NOT_READY' : 'DATABASE_WRITE_VERSION_MISMATCH');
+    assert.deepEqual(await snapshot(),before);
+  }
+  assert.equal((await a.write('room.maintenance',{roomId:aa.one,revision:1,locked:true})).data.code,'ROOM_HAS_OCCUPANCY');
+  assert.deepEqual(await snapshot(),before);
   const heldView=(await a.getInventory('reservations/'+held.id)).data;
   assert.equal(heldView.assigned_room_id,null);
   assert.equal(Object.hasOwn(heldView,'held_room_id'),false);
@@ -195,6 +217,8 @@ test('C06 continuous inventory, real two-instance last-room contention and autho
   if(assignment.status===200) assert.equal(disabled.data.code,'ROOM_HAS_OCCUPANCY');
   const after=(await a.list()).data.rooms.find(r=>r.id===vacant);
   assert.equal(after.enabled,assignment.status===200);
+  const maintenanceRoom=await aa.room('105');
+  assert.equal((await a.write('room.maintenance',{roomId:maintenanceRoom,revision:1,locked:true})).status,200);
   const freeRoom=await aa.room('104');
   assert.equal((await a.write('room.enabled',{roomId:freeRoom,revision:1,enabled:false})).status,200);
   assert.equal((await a.list()).data.rooms.find(r=>r.id===freeRoom).enabled,false);

@@ -13,7 +13,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -110,7 +110,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     }));
     router.post('/me/catalog', wrap(async (req,res) => {
       const input=body(req);
-      res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>catalogCommand(catalogDb,scope,input,inventoryReady)));
+      res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>catalogCommand(catalogDb,scope,input,inventoryReady,inventoryWriteFence)));
     }));
     if (inventoryReady) {
       const selectedVersion=(req:Request)=>{
@@ -160,6 +160,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     }
     if (error instanceof IdentityError || error instanceof CatalogError || error instanceof InventoryError) { res.status(error.status).json({ code: error.code, request_id: res.locals.requestId }); return; }
     const kind = error && typeof error === 'object' ? error as { type?: string; code?: string } : {};
+    if (kind.code === 'P7507') { res.status(503).json({code:'DATABASE_WRITE_VERSION_MISMATCH',request_id:res.locals.requestId}); return; }
     if (kind.type === 'entity.parse.failed') { res.status(400).json({ code: 'INVALID_JSON', request_id: res.locals.requestId }); return; }
     if (kind.type === 'entity.too.large') { res.status(413).json({ code: 'BODY_TOO_LARGE', request_id: res.locals.requestId }); return; }
     if (catalogDb && (_req.path==='/me/catalog' || (inventoryReady && _req.path.startsWith('/properties/'))) && (kind.code==='23505' || kind.code==='23503'
