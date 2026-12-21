@@ -133,7 +133,7 @@ test('C06 continuous inventory, real two-instance last-room contention and autho
   const old=await client(previous,'synthetic-c04',scopeA);
   assert.equal((await fetch(previous+'/api/saas/v1/ready')).status,200);
   await upgrade('0007');
-  const origins=await Promise.all(ports.map(open));
+  const origins=await Promise.all(ports.map(port => open(port)));
   const a=await client(origins[0],'synthetic-c04',scopeA);
   const a2=await client(origins[1],'synthetic-c04',scopeA);
   const b=await client(origins[1],'synthetic-c04',scopeB);
