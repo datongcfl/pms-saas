@@ -55,7 +55,8 @@ export function auditRun(db:Database,s:Scope,op:string,input:Record<string,unkno
  const rows=await dueNights(tx,s,d);if(token(rows)!==preview)throw fail('STALE_AUDIT');
  const summary=nightSummary(rows);
  for(const r of rows)await tx.query('INSERT INTO pms_app.nightly_postings(tenant_id,property_id,reservation_id,stay_date,cents,room_id,room_type_id) VALUES($1,$2,$3,$4,$5,$6,$7)',[...key(s),r.id,d,r.cents,r.held_room_id,r.room_type_id]);
- await tx.query('INSERT INTO pms_app.day_audits VALUES($1,$2,$3,$4,$5)',[...key(s),d,summary.postedCents,summary.count]);
+ const accounting=await accountingCut(tx,s,d);
+ await tx.query('INSERT INTO pms_app.day_audits VALUES($1,$2,$3,$4,$5,$6)',[...key(s),d,summary.postedCents,summary.count,JSON.stringify(accounting)]);
  const {rows:[next]}=await tx.query("UPDATE pms_app.business_days SET business_day=business_day+1 WHERE (tenant_id,property_id)=($1,$2) RETURNING to_char(business_day,'YYYY-MM-DD') value",key(s));
  return {receipt:{archivedDay:d,businessDay:next.value,...summary},event:{topic:'business_day.closed',subjectId:s.propertyId}};
  }},op,{expected,preview});
@@ -96,12 +97,44 @@ export function checkout(db:Database,s:Scope,op:string,id:string,input:Record<st
  }},op,{r,quote});
 }
 
-export function reconciliation(db:Database,s:Scope,value:unknown){return checkedScope(db,s,managers,async tx=>{
- const d=date(value),k=[...key(s),d];
- const {rows:[r]}=await tx.query('SELECT posted_cents::text posted,posted_count FROM pms_app.day_audits WHERE (tenant_id,property_id,business_day)=($1,$2,$3)',k);
- if(!r)throw fail('DAY_NOT_ARCHIVED',404);
+async function accountingCut(tx:PoolClient,s:Scope,d:string){
+ const k=[...key(s),d];
  const external=(await tx.query(`SELECT method,sum(cents)::text cents FROM pms_app.folio_entries WHERE (tenant_id,property_id,business_day)=($1,$2,$3) AND method IS NOT NULL GROUP BY method ORDER BY method`,k)).rows.map(x=>({method:x.method,cents:safe(x.cents)}));
- const {rows:[settled]}=await tx.query('SELECT COALESCE(sum(deposit_applied_cents),0)::text cents FROM pms_app.stay_settlements WHERE (tenant_id,property_id,business_day)=($1,$2,$3)',k);
- const {rows:[pending]}=await tx.query('SELECT count(*)::int count FROM pms_app.folio_entries WHERE (tenant_id,property_id)=($1,$2) AND business_day IS NULL AND method IS NOT NULL',key(s));
- return {businessDay:d,postedCents:safe(r.posted),postedCount:r.posted_count,external,depositAppliedCents:safe(settled.cents),legacyUnattributedReceiptCount:pending.count};
+ const {rows:[r]}=await tx.query(`SELECT
+ (SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE (tenant_id,property_id)=($1,$2) AND category='booking_deposit') booking,
+ ((SELECT COALESCE(sum(cents),0) FROM pms_app.folio_entries WHERE (tenant_id,property_id)=($1,$2) AND category='stay_deposit')-
+  (SELECT COALESCE(sum(deposit_applied_cents),0) FROM pms_app.stay_settlements WHERE (tenant_id,property_id)=($1,$2)))::text stay,
+ (SELECT COALESCE(sum(deposit_applied_cents),0)::text FROM pms_app.stay_settlements WHERE (tenant_id,property_id,business_day)=($1,$2,$3)) applied,
+ (SELECT count(*)::int FROM pms_app.folio_entries WHERE (tenant_id,property_id)=($1,$2) AND business_day IS NULL AND method IS NOT NULL) legacy`,k);
+ const rooms=(await tx.query(`SELECT state,count(*)::int count FROM (
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM pms_app.reservations v WHERE (v.tenant_id,v.property_id,v.held_room_id)=(r.tenant_id,r.property_id,r.id) AND v.status='checked_in') THEN 'occupied'
+ WHEN EXISTS(SELECT 1 FROM pms_app.cleaning_orders c WHERE (c.tenant_id,c.property_id,c.room_id)=(r.tenant_id,r.property_id,r.id) AND c.completed_at IS NULL) THEN 'dirty'
+ WHEN NOT r.enabled OR r.maintenance_locked THEN 'unavailable' ELSE 'unoccupied' END AS state
+ FROM pms_app.rooms r WHERE (r.tenant_id,r.property_id)=($1,$2)) s GROUP BY state ORDER BY state`,key(s))).rows;
+ return {external,bookingDepositHeldCents:safe(r.booking),stayDepositHeldCents:safe(r.stay),depositAppliedCents:safe(r.applied),legacyUnattributedReceiptCount:r.legacy,rooms};
+}
+export function reconciliation(db:Database,s:Scope,value:unknown){return checkedScope(db,s,managers,async tx=>{
+ const d=date(value),current=await day(tx,s,'FOR UPDATE'),k=[...key(s),d];
+ const {rows:[r]}=await tx.query('SELECT posted_cents::text posted,posted_count,accounting_snapshot FROM pms_app.day_audits WHERE (tenant_id,property_id,business_day)=($1,$2,$3)',k);
+ if(r)return {status:'archived',businessDay:d,postedCents:safe(r.posted),postedCount:r.posted_count,...r.accounting_snapshot};
+ if(d!==current)throw fail('DAY_NOT_ARCHIVED',404);
+ const accounting=await accountingCut(tx,s,d);
+ return {status:'live',businessDay:d,postedCents:null,postedCount:null,...accounting};
+});}
+export function stayAccount(db:Database,s:Scope,id:string){return checkedScope(db,s,bookingRoles,async tx=>{
+ const k=[...key(s),uid(id)];
+ const {rows:[r]}=await tx.query(`SELECT status,id,held_room_id,room_type_id FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) FOR SHARE`,k);
+ if(!r)throw fail('RESERVATION_NOT_FOUND',404);
+ const {rows:[v]}=await tx.query(`SELECT
+ (SELECT COALESCE(sum(cents),0)::text FROM pms_app.reservation_nightly_prices WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)) planned,
+ (SELECT COALESCE(sum(cents),0)::text FROM pms_app.nightly_postings WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)) charged,
+ (SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND category='room_payment') room,
+ (SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND category='stay_deposit') received_deposit,
+ (SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND category='booking_deposit') booking_deposit,
+ (SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND method IS NOT NULL) external,
+ (SELECT COALESCE(sum(deposit_applied_cents),0)::text FROM pms_app.stay_settlements WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)) applied`,k);
+ return {id:r.id,status:r.status,roomId:r.held_room_id,roomTypeId:r.room_type_id,plannedCents:safe(v.planned),chargedCents:safe(v.charged),
+ externalCents:safe(v.external),roomPaymentCents:safe(v.room),bookingDepositHeldCents:safe(v.booking_deposit),depositAppliedCents:safe(v.applied),
+ stayDepositHeldCents:safe((BigInt(v.received_deposit)-BigInt(v.applied)).toString()),
+ postedBalanceCents:safe((BigInt(v.charged)-BigInt(v.room)-BigInt(v.applied)).toString())};
 });}

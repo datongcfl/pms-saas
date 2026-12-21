@@ -11,7 +11,7 @@ CREATE TABLE pms_app.business_days(tenant_id uuid NOT NULL,property_id uuid NOT 
 CREATE TABLE pms_app.nightly_postings(tenant_id uuid NOT NULL,property_id uuid NOT NULL,reservation_id uuid NOT NULL,stay_date date NOT NULL,cents bigint NOT NULL CHECK(cents BETWEEN 0 AND 9007199254740991),room_id uuid NOT NULL,room_type_id uuid NOT NULL,
  PRIMARY KEY(tenant_id,property_id,reservation_id,stay_date),FOREIGN KEY(tenant_id,property_id,reservation_id) REFERENCES pms_app.reservations,
  FOREIGN KEY(tenant_id,property_id,room_id,room_type_id) REFERENCES pms_app.rooms(tenant_id,property_id,id,room_type_id));
-CREATE TABLE pms_app.day_audits(tenant_id uuid NOT NULL,property_id uuid NOT NULL,business_day date NOT NULL,posted_cents bigint NOT NULL,posted_count int NOT NULL,
+CREATE TABLE pms_app.day_audits(tenant_id uuid NOT NULL,property_id uuid NOT NULL,business_day date NOT NULL,posted_cents bigint NOT NULL,posted_count int NOT NULL, accounting_snapshot jsonb NOT NULL,
  PRIMARY KEY(tenant_id,property_id,business_day), FOREIGN KEY(tenant_id,property_id) REFERENCES pms_app.properties(tenant_id,id));
 ALTER TABLE pms_app.folio_entries ADD COLUMN business_day date;
 CREATE TABLE pms_app.stay_settlements(tenant_id uuid NOT NULL,property_id uuid NOT NULL,reservation_id uuid NOT NULL,business_day date NOT NULL,deposit_applied_cents bigint NOT NULL CHECK(deposit_applied_cents>=0),

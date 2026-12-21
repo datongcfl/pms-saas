@@ -1,4 +1,4 @@
-import { initializeDay,auditPreview,auditRun,reconciliation,checkoutPreview,checkout } from '../../../packages/storage/src/settlement.js';
+import { initializeDay,auditPreview,auditRun,reconciliation,stayAccount,checkoutPreview,checkout } from '../../../packages/storage/src/settlement.js';
 import { checkIn, postFolio, folio } from '../../../packages/storage/src/folio.js';
 import { setDailyRate, nightlyPrices } from '../../../packages/storage/src/calendar-pricing.js';
 import { PricingError } from '../../../packages/pricing/src/calendar.js';
@@ -151,6 +151,9 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         }));
       }
       if(settlementReady){
+        router.get('/properties/:p/reservations/:r/account',wrap(async(req,res)=>{
+          res.json(await inCatalog(req,selectedVersion(req),scope=>stayAccount(catalogDb,scope,uid(req.params.r)),bookingRoles,uid(req.params.p)));
+        }));
         router.get('/properties/:p/day-reconciliation',wrap(async(req,res)=>{
           res.json(await inCatalog(req,selectedVersion(req),scope=>reconciliation(catalogDb,scope,req.query.businessDay),['admin','manager'],uid(req.params.p)));
         }));
