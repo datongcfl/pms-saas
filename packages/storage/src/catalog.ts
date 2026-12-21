@@ -51,7 +51,7 @@ export async function listCatalog(db: Database, scope: Scope) {
   });
 }
 
-export async function catalogCommand(db: Database, scope: Scope, data: Record<string,unknown>, inventoryReady = false) {
+export async function catalogCommand(db: Database, scope: Scope, data: Record<string,unknown>, inventoryReady = false, inventoryWriteFence = false) {
   const operationId = uid(data.operationId);
   if (data.action==='floor.create' || data.action==='room_type.create') {
     const table=data.action==='floor.create'?'floors':'room_types';
@@ -103,6 +103,9 @@ export async function catalogCommand(db: Database, scope: Scope, data: Record<st
             }
           } else await lockRoomType(tx,scope,current.room_type_id,true);
         }
+      }
+      if (inventoryWriteFence && (field==='enabled' || field==='maintenance_locked')) {
+        await tx.query("SELECT set_config('pms.inventory_write_version', '0007', true)");
       }
       const { rows:[room] }=await tx.query<{revision:number}>(`UPDATE pms_app.rooms
        SET ${field==='manual_rate_cents' ? '' : field+'=$5, '}revision=revision+1 WHERE (tenant_id,property_id,id,revision)=($1,$2,$3,$4)

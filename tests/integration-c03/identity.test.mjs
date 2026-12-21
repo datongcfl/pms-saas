@@ -107,10 +107,19 @@ async function select(page, property, role) {
 async function invite(page, account, role) {
   await page.getByLabel('邀请账号').fill(account);
   await page.getByLabel('邀请岗位').selectOption(role);
-  await page.getByRole('button', { name: '生成邀请码' }).click();
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'POST'
+      && new URL(r.url()).pathname === namespace + '/me/staff/invite'),
+    page.getByRole('button', { name: '生成邀请码' }).click(),
+  ]);
+  assert.equal(response.status(), 201, 'invite submission did not return HTTP 201');
+  const { code } = await response.json();
   const issued = page.getByLabel('本次邀请码');
   await issued.waitFor();
-  return (await issued.textContent()).trim();
+  const displayed = (await issued.textContent()).trim();
+  assert.ok(typeof code === 'string' && code.length > 0 && displayed === code,
+    'browser did not display the issued invitation');
+  return displayed;
 }
 async function claim(page, code, secret, expected) {
   const form = page.getByRole('form', { name: '领取员工邀请' });
