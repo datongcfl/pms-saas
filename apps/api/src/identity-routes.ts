@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import type { Database } from '../../../packages/storage/src/postgres.js';
-import { authenticate, logout, selectProperty, sessionView } from '../../../packages/identity/src/sessions.js';
+import { CatalogError, catalogCommand, listCatalog } from '../../../packages/storage/src/catalog.js';
+import { CommandError } from '../../../packages/storage/src/command.js';
+import { PropertyScopeError } from '../../../packages/storage/src/scope.js';
+import { identityTransaction } from '../../../packages/identity/src/transaction.js';
+import { requireStoreAdmin, authenticate, logout, selectProperty, sessionView } from '../../../packages/identity/src/sessions.js';
 import { changeAccess, claimInvite, invite, staff } from '../../../packages/identity/src/staff.js';
 import { recover } from '../../../packages/identity/src/recovery.js';
 import { choiceVersion, IdentityError, uid } from '../../../packages/identity/src/types.js';
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -87,11 +91,43 @@ export function identityRoutes(db: Database, origin: string) {
     res.clearCookie(cookieName, options).status(204).end();
   }));
 
+  if (catalogDb) {
+    // Hold the identity selection/access row through the scoped catalog
+    // transaction, so switch/logout cannot race the authorized command.
+    const inCatalog = <T>(req: Request, version: number, run: (s: {
+      tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number;
+    }) => Promise<T>) => identityTransaction(db, async tx => {
+      const { s, scope } = await requireStoreAdmin(tx, cookie(req), version);
+      return run({tenantId: scope.tenant_id, propertyId: scope.property_id, actorId:s.user_id,
+        authorizationVersion:scope.membership_version, propertyVersion:scope.property_version});
+    });
+    router.get('/me/catalog', wrap(async (req,res) => {
+      const value = req.query.selectionVersion;
+      const number = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
+      res.json(await inCatalog(req,choiceVersion(number),scope=>listCatalog(catalogDb,scope)));
+    }));
+    router.post('/me/catalog', wrap(async (req,res) => {
+      const input=body(req);
+      res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>catalogCommand(catalogDb,scope,input)));
+    }));
+  }
+
   router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    if (error instanceof IdentityError) { res.status(error.status).json({ code: error.code, request_id: res.locals.requestId }); return; }
+    if (error instanceof CommandError) {
+      res.status(error.code==='OPERATION_CONFLICT'?409:error.code==='FORBIDDEN'?403:422)
+        .json({code:error.code,request_id:res.locals.requestId}); return;
+    }
+    if (error instanceof PropertyScopeError && error.code==='SCOPE_DENIED') {
+      res.status(403).json({code:'SCOPE_DENIED',request_id:res.locals.requestId}); return;
+    }
+    if (error instanceof IdentityError || error instanceof CatalogError) { res.status(error.status).json({ code: error.code, request_id: res.locals.requestId }); return; }
     const kind = error && typeof error === 'object' ? error as { type?: string; code?: string } : {};
     if (kind.type === 'entity.parse.failed') { res.status(400).json({ code: 'INVALID_JSON', request_id: res.locals.requestId }); return; }
     if (kind.type === 'entity.too.large') { res.status(413).json({ code: 'BODY_TOO_LARGE', request_id: res.locals.requestId }); return; }
+    if (catalogDb && _req.path==='/me/catalog' && (kind.code==='23505' || kind.code==='23503'
+      || kind.code==='40P01' || kind.code==='40001')) {
+      res.status(409).json({code:'CATALOG_CONFLICT',request_id:res.locals.requestId}); return;
+    }
     if (kind.code === '23505' || kind.code === '40P01' || kind.code === '40001') {
       res.status(409).json({ code: 'IDENTITY_CONFLICT', request_id: res.locals.requestId }); return;
     }
