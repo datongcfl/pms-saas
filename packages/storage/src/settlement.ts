@@ -106,12 +106,21 @@ async function accountingCut(tx:PoolClient,s:Scope,d:string){
   (SELECT COALESCE(sum(deposit_applied_cents),0) FROM pms_app.stay_settlements WHERE (tenant_id,property_id)=($1,$2)))::text stay,
  (SELECT COALESCE(sum(deposit_applied_cents),0)::text FROM pms_app.stay_settlements WHERE (tenant_id,property_id,business_day)=($1,$2,$3)) applied,
  (SELECT count(*)::int FROM pms_app.folio_entries WHERE (tenant_id,property_id)=($1,$2) AND business_day IS NULL AND method IS NOT NULL) legacy`,k);
+ // Compute one balance per reservation, then aggregate debts and credits
+ // independently. Do not net one guest against another or apply unspent deposits.
+ const {rows:[balances]}=await tx.query(`WITH movements AS (
+ SELECT reservation_id,cents AS amount FROM pms_app.nightly_postings WHERE (tenant_id,property_id)=($1,$2)
+ UNION ALL SELECT reservation_id,-cents FROM pms_app.folio_entries WHERE (tenant_id,property_id)=($1,$2) AND category='room_payment'
+ UNION ALL SELECT reservation_id,-deposit_applied_cents FROM pms_app.stay_settlements WHERE (tenant_id,property_id)=($1,$2)
+ ), per_stay AS (SELECT reservation_id,sum(amount) amount FROM movements GROUP BY reservation_id)
+ SELECT COALESCE(sum(GREATEST(amount,0)),0)::text owed,
+ COALESCE(sum(GREATEST(-amount,0)),0)::text credit FROM per_stay`,key(s));
  const rooms=(await tx.query(`SELECT state,count(*)::int count FROM (
  SELECT CASE WHEN EXISTS(SELECT 1 FROM pms_app.reservations v WHERE (v.tenant_id,v.property_id,v.held_room_id)=(r.tenant_id,r.property_id,r.id) AND v.status='checked_in') THEN 'occupied'
  WHEN EXISTS(SELECT 1 FROM pms_app.cleaning_orders c WHERE (c.tenant_id,c.property_id,c.room_id)=(r.tenant_id,r.property_id,r.id) AND c.completed_at IS NULL) THEN 'dirty'
  WHEN NOT r.enabled OR r.maintenance_locked THEN 'unavailable' ELSE 'unoccupied' END AS state
  FROM pms_app.rooms r WHERE (r.tenant_id,r.property_id)=($1,$2)) s GROUP BY state ORDER BY state`,key(s))).rows;
- return {external,bookingDepositHeldCents:safe(r.booking),stayDepositHeldCents:safe(r.stay),depositAppliedCents:safe(r.applied),legacyUnattributedReceiptCount:r.legacy,rooms};
+ return {external,postedReceivableCents:safe(balances.owed),postedCreditCents:safe(balances.credit),bookingDepositHeldCents:safe(r.booking),stayDepositHeldCents:safe(r.stay),depositAppliedCents:safe(r.applied),legacyUnattributedReceiptCount:r.legacy,rooms};
 }
 export function reconciliation(db:Database,s:Scope,value:unknown){return checkedScope(db,s,managers,async tx=>{
  const d=date(value),current=await day(tx,s,'FOR UPDATE'),k=[...key(s),d];

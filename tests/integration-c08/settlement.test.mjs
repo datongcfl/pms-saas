@@ -182,7 +182,7 @@ test('C08 two nights, checkout and durable dirty room', {timeout:90000}, async t
   assert.equal((await peer.inventory('night-audit/run',day1)).status,409);
   const recon=(await clerk.getInventory('day-reconciliation',{businessDay:'2027-02-10'})).data;
   assert.deepEqual(recon.external,[{method:'alipay',cents:14100},{method:'cash',cents:10000}]);
-  assert.equal(recon.postedCents,12050);assert.equal(recon.status,'archived');assert.equal(recon.stayDepositHeldCents,10000);assert.ok(recon.rooms.some(x=>x.state==='occupied'));
+  assert.equal(recon.postedCents,12050);assert.equal(recon.postedReceivableCents,0);assert.equal(recon.postedCreditCents,2050);assert.equal(recon.status,'archived');assert.equal(recon.stayDepositHeldCents,10000);assert.ok(recon.rooms.some(x=>x.state==='occupied'));
   const day2=(await clerk.getInventory('night-audit/preview')).data;
   assert.equal(day2.postedCents,12050);
   const racing=await Promise.all([clerk.inventory('night-audit/run',day2),peer.inventory('night-audit/run',day2)]);
@@ -210,7 +210,7 @@ test('C08 two nights, checkout and durable dirty room', {timeout:90000}, async t
   assert.equal(post.status,'checked_out');assert.equal(post.stayDepositHeldCents,0);assert.equal(post.depositAppliedCents,10000);assert.equal(post.postedBalanceCents,0);assert.equal(post.externalCents,24100);
   assert.deepEqual((await clerk.getInventory('day-reconciliation',{businessDay:'2027-02-10'})).data,recon);
   const live=(await clerk.getInventory('day-reconciliation',{businessDay:'2027-02-12'})).data;
-  assert.equal(live.status,'live');assert.equal(live.stayDepositHeldCents,0);assert.ok(live.rooms.some(x=>x.state==='dirty'));
+  assert.equal(live.status,'live');assert.equal(live.postedReceivableCents,0);assert.equal(live.postedCreditCents,0);assert.equal(live.stayDepositHeldCents,0);assert.ok(live.rooms.some(x=>x.state==='dirty'));
   assert.equal((await state()).cleaning,1);assert.equal((await state()).settled,1);assert.equal((await state()).status,'checked_out');
   const next=await clerk.inventory('reservations',booking(aa.typeId,'2027-02-12','2027-02-13',{roomId:aa.one}));
   assert.equal(next.status,201,JSON.stringify(next)); // physical hold gone, advance reservation lawful
@@ -243,6 +243,12 @@ test('C08 two nights, checkout and durable dirty room', {timeout:90000}, async t
   const overdue=(await over.getInventory(overPath+'/checkout-preview')).data;
   assert.equal(overdue.businessDay,'2027-04-13');assert.equal(overdue.plannedCents,24100);assert.equal(overdue.chargedCents,36150);assert.equal(overdue.externalCents,18500);assert.equal(overdue.plannedBalanceCents,5600);assert.equal(overdue.balanceCents,17650);
   assert.equal((await over.inventory(overPath+'/check-out',{quoteVersion:overdue.quoteVersion})).status,409);
+  const creditRoom=await cc.room('102');
+  assert.equal((await over.inventory('daily-rates',{roomTypeId:cc.typeId,date:'2027-04-13',cents:25000,revision:null})).status,200);
+  const credit=await over.inventory('reservations',booking(cc.typeId,'2027-04-13','2027-04-14',{roomId:creditRoom}));assert.equal(credit.status,201);
+  assert.equal((await over.inventory('reservations/'+credit.data.id+'/check-in',{...check,roomId:creditRoom,roomPaymentCents:2000,quotedCents:25000})).status,200);
+  const scopeTotals=(await over.getInventory('day-reconciliation',{businessDay:'2027-04-13'})).data;
+  assert.equal(scopeTotals.postedReceivableCents,27650);assert.equal(scopeTotals.postedCreditCents,2000);assert.equal(scopeTotals.stayDepositHeldCents,20000);
   const overdueAccount=(await over.getInventory(overPath+'/account')).data;assert.equal(overdueAccount.chargedCents,36150);assert.equal(overdueAccount.stayDepositHeldCents,10000);assert.equal(overdueAccount.externalCents,18500);
 
 });
