@@ -22,7 +22,6 @@ type TaskPanel = 'check-in' | 'assign' | 'folio' | 'checkout' | 'linked' | 'rece
 const reservationPath = (id: string) => '/reservations/' + encodeURIComponent(id);
 const plusDay = (date: string) => date ? new Date(Date.parse(date + 'T00:00:00Z') + 86400000).toISOString().slice(0,10) : '';
 function businessDate(iso: string): string { return new Date(Date.parse(iso) + 28800000).toISOString().slice(0, 10); }
-export function centsText(n: number) { return String(n / 100); }
 export const canBook = (view: IdentityView) => view.selected?.roles.some(r => ['frontdesk', 'manager', 'admin'].includes(r)) ?? false;
 const canAudit = (view: IdentityView) => view.selected?.roles.some(r => ['manager', 'admin'].includes(r)) ?? false;
 const stateTitle: Record<string,string> = { confirmed:'已预订', checked_in:'在住', checked_out:'已退房', cancelled:'已取消', no_show:'未到' };

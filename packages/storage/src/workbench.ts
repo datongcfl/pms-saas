@@ -65,7 +65,8 @@ export function history(db:Database,s:Scope,cursor?:string){return withEmployeeS
 });}
 export function storeSummary(db:Database,s:Scope){return withEmployeeScope(db,s,async(tx,roles)=>{
  if(!roles.includes('admin'))throw new InventoryError(403,'STORE_ADMIN_REQUIRED');
- const businessDay=await currentDay(tx);
+ const {rows:[day]}=await tx.query<{value:string}>("SELECT to_char(business_day,'YYYY-MM-DD') value FROM pms_app.business_days");
+ const businessDay=day?.value??null;
  const {rows:[row]}=await tx.query(`SELECT (SELECT count(*)::int FROM pms_app.rooms) AS "roomCount",(SELECT count(*)::int FROM pms_app.reservations WHERE status='checked_in') occupied,(SELECT count(*)::int FROM pms_app.cleaning_orders WHERE completed_at IS NULL) dirty,(SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE method IS NOT NULL AND business_day=$1) AS external`,[businessDay]);
- return {businessDay,roomCount:row.roomCount as number,occupied:row.occupied as number,dirty:row.dirty as number,externalCents:cents(row.external)};
+ return {businessDay,roomCount:row.roomCount as number,occupied:row.occupied as number,dirty:row.dirty as number,externalCents:businessDay===null?null:cents(row.external)};
 });}

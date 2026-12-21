@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import type { IdentityView } from './identity-client.js';
 import {
-  type Account, Amount, centsText, type Entry, Load, MethodPicker, Pair, refundableEntries, useC09Read,
+  type Account, Amount, type Entry, Load, MethodPicker, Pair, refundableEntries, useC09Read,
 } from './c09-operations.js';
 import {
-  categories, c09BatchWarning, groupCheckoutOversize, methods, splitCents, useC09Command, yuan, yuanToCents,
+  categories, centsText, c09BatchWarning, groupCheckoutOversize, methods, splitCents, useC09Command, yuan, yuanToCents,
   type Category, type GroupCheckoutInput, type Method, type Refund,
 } from './c09-finance.js';
 

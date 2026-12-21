@@ -58,6 +58,12 @@ test('C09 additive 0013 to 0014 keeps in-flight financial writes and old receipt
  assert.deepEqual(ok(await current.get('operations/'+key,{command:'folio.check_in'})),{status:'completed',result:original});
  assert.deepEqual(ok(await current.post('reservations/'+id+'/check-in',body,key)),original);
  assert.equal((await f.root.query('SELECT count(*)::int n FROM pms_app.folio_entries')).rows[0].n,3,'replay must not collect twice');
+ const mixed=ok(await current.get('../../me/summary'));
+ assert.equal(mixed.stores.length,2);
+ assert.equal(mixed.stores.find(x=>x.propertyId===f.S.propertyId).externalCents,24101);
+ const unset=mixed.stores.find(x=>x.propertyId===f.T.propertyId);
+ assert.equal(unset.businessDay,null);assert.equal(unset.externalCents,null);
+ assert.equal(mixed.stores.some(x=>x.propertyId===f.U.propertyId),false);
  const other=await f.client(await f.open(),f.T);ok(await other.post('business-day/initialize',{businessDay:'2027-04-10'}));
  const summary=ok(await current.get('../../me/summary'));
  assert.equal(summary.authorizedStoresOnly,true);assert.equal(summary.tenantId,f.S.tenantId);assert.equal(summary.stores.length,2);

@@ -3,6 +3,7 @@ import { boundary } from './session-boundary.js';
 import { ClientIdentityError, identityRequest, type IdentityView } from './identity-client.js';
 import { C09Operations, C09PendingRecovery } from './c09-operations.js';
 import { useC09Command } from './c09-finance.js';
+import { yuan } from './c09-math.js';
 
 interface Room {
   id: string; room_no: string; floor_id: string; room_type_id: string; enabled: boolean;
@@ -38,7 +39,6 @@ const scopedRoles = (view:IdentityView) => {
 const orderRoom = (order:Order) => order.assigned_room_id ?? order.held_room_id;
 const dayOf = (stamp:string) => { const value=Date.parse(stamp);return Number.isFinite(value)?new Date(value+8*3600000).toISOString().slice(0,10):''; };
 const plusDay = (day:string, count:number) => new Date(Date.parse(day + 'T00:00:00Z') + count * 86400000).toISOString().slice(0,10);
-const cents = (n:number) => (n/100).toFixed(2);
 const displayDate = (day:string) => day.slice(5).replace('-', '/');
 const intervalAt = (v:string) => Date.parse(v.length===10?v+'T00:00:00+08:00':v);
 const overlapsDay = (b:Block,day:string) => intervalAt(b.begin)<intervalAt(plusDay(day,1))&&intervalAt(b.end)>intervalAt(day);
@@ -261,7 +261,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
                   <span className="c09-row c09-cardhead"><b className="c09-roomno">{r.room_no}</b><span className="c09-status" data-kind={kind}>{tags[kind]}</span></span>
                   <span>{typeName(r.room_type_id)}</span>
                   {canOperate&&(order?<small>{order.channel_order_no??(order.status==='checked_in'?'预离 '+displayDate(dayOf(order.end_at)):'预抵 '+displayDate(dayOf(order.begin_at)))}</small>:
-                    <small>{rate ? '门市 ¥'+cents(rate.cents) : '门市价未设置'}</small>)}
+                    <small>{rate ? '门市 '+yuan(rate.cents) : '门市价未设置'}</small>)}
                 </button>;
               })}</div>
             </section>;
@@ -354,7 +354,7 @@ function HistoryPanel({url,search,onOpen}:{url:string;search:string;onOpen:(orde
       <div className="c09-row">{cursor&&<button type="button" onClick={()=>setCursor(null)}>回到第一页</button>}<button type="button" data-testid="c09-history-next" disabled={!page.nextCursor} onClick={()=>setCursor(page.nextCursor)}>下一页</button></div></>}
   </section>;
 }
-interface OwnerStore {propertyId:string;displayName:string;businessDay:string|null;occupied:number;dirty:number;roomCount:number;externalCents:number}
+interface OwnerStore {propertyId:string;displayName:string;businessDay:string|null;occupied:number;dirty:number;roomCount:number;externalCents:number|null}
 function OwnerSummary({url}:{url:string}){
   const [data,setData]=useState<OwnerStore[]|null>(null);
   const [error,setError]=useState(false);
@@ -370,7 +370,7 @@ function OwnerSummary({url}:{url:string}){
     {error?<p role="status">{plainError}</p>:!data?<p role="status">正在读取…</p>:
       <div className="c09-grid">{data.map(s=><section className="c09-note" key={s.propertyId}><h3>{s.displayName}</h3>
         <small>营业日 {s.businessDay??'未初始化'}</small><p>房间 {s.roomCount} · 在住 {s.occupied} · 待扫 {s.dirty}</p>
-        <strong>净实收 {s.businessDay?'¥'+cents(s.externalCents):'未确认'}</strong>
+        <strong>净实收 {s.businessDay?yuan(s.externalCents):'未确认'}</strong>
       </section>)}</div>}
   </section>;
 }

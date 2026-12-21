@@ -10,6 +10,15 @@ export function yuanToCents(text: string): number | null {
   return cents > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(cents);
 }
 
+// Prefilled controls must round-trip through yuanToCents, including near MAX_SAFE_INTEGER.
+export function centsText(n: number): string {
+  if (!Number.isSafeInteger(n) || n < 0) return '';
+  const exact = BigInt(n);
+  const whole = (exact / 100n).toString();
+  const fraction = (exact % 100n).toString().padStart(2, '0').replace(/0+$/, '');
+  return fraction ? whole + '.' + fraction : whole;
+}
+
 export function yuan(cents: number | string | null | undefined): string {
   if (cents == null || !/^-?\d+$/.test(String(cents))) return '未确认';
   const n = BigInt(cents), abs = n < 0n ? -n : n;
