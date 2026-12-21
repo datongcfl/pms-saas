@@ -118,6 +118,7 @@ test('C07 atomic single-room receipts and original-reference concurrent refunds'
     }
     let selected=await select(scope);
     return {
+      loseNext:()=>page.route('**/check-in',async route=>{const response=await route.fetch();assert.equal(response.status(),200);await route.abort();},{times:1}),
       version:()=>selected,
       switch:async scope=>{selected=await select(scope);},
       list:(version=selected)=>call('/me/catalog?selectionVersion='+version),
@@ -155,18 +156,22 @@ test('C07 atomic single-room receipts and original-reference concurrent refunds'
 
   await upgrade('0010');
   const origin=await open(await freePort()),origin2=await open(await freePort());
-  const clerk=await client(origin,'synthetic-c04',scopeA), peer=await client(origin2,'synthetic-c04',scopeA), other=await client(origin2,'synthetic-c04',scopeB);
+  const clerk=await client(origin,'synthetic-c04',scopeA), other=await client(origin2,'synthetic-c04',scopeB);
+  let peer=await client(origin2,'synthetic-c04',scopeA);
   for(const date of ['2027-02-01','2027-02-02'])assert.equal((await clerk.inventory('daily-rates',{roomTypeId:aa.typeId,date,cents:12050,revision:null})).status,200);
   const booked=await clerk.inventory('reservations',booking(aa.typeId,'2027-02-01','2027-02-03',{roomId:aa.one}));
   assert.equal(booked.status,201,JSON.stringify(booked));const id=booked.data.id,endpoint='reservations/'+id;
   const deposit={category:'booking_deposit',cents:10000,method:'cash'};
   const dep=await clerk.inventory(endpoint+'/folio',deposit);assert.equal(dep.status,200,JSON.stringify(dep));
-  const initial={roomId:aa.one,revision:1,depositCents:0,roomPaymentCents:14100,quotedCents:24100,method:'cash'};
+  const initial={roomId:aa.one,revision:1,depositCents:0,roomPaymentCents:14100,quotedCents:24100,depositMethod:null,roomPaymentMethod:'alipay'};
   const op=randomUUID();
   const snap=async()=> (await root.query(`SELECT (SELECT jsonb_agg(to_jsonb(x)) FROM pms_app.folio_entries x) ledger,(SELECT jsonb_agg(to_jsonb(x)) FROM pms_app.reservations x) bookings,(SELECT count(*) FROM pms_app.operations) operations,(SELECT count(*) FROM pms_app.audit_events) audits,(SELECT count(*) FROM pms_app.outbox) events`)).rows[0];
   const before=await snap();await root.query(`CREATE FUNCTION pms_app.c07_fail() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'synthetic'; END$$;CREATE TRIGGER c07_fail BEFORE INSERT ON pms_app.audit_events FOR EACH ROW EXECUTE FUNCTION pms_app.c07_fail()`);
   try{assert.equal((await clerk.inventory(endpoint+'/check-in',initial,op)).status,503);assert.deepEqual(await snap(),before);}finally{await root.query('DROP TRIGGER c07_fail ON pms_app.audit_events;DROP FUNCTION pms_app.c07_fail()');}
-  const checked=await clerk.inventory(endpoint+'/check-in',initial,op);assert.equal(checked.status,200,JSON.stringify(checked));assert.equal(checked.data.transferredDepositCents,10000);
+  await clerk.loseNext();await assert.rejects(clerk.inventory(endpoint+'/check-in',initial,op));
+  const recovered=await peer.getInventory('operations/'+op,{command:'folio.check_in'});assert.equal(recovered.data.status,'completed');const checked={status:200,data:recovered.data.result};assert.equal(checked.data.transferredDepositCents,10000);
+  // Actual API restart must recover the committed receipt without another write.
+  await jobs.at(-1).stop();await open(Number(new URL(origin2).port));peer=await client(origin2,'synthetic-c04',scopeA);
   assert.deepEqual((await peer.getInventory('operations/'+op,{command:'folio.check_in'})).data,{status:'completed',result:checked.data});
   assert.equal((await peer.inventory(endpoint+'/check-in',{...initial,roomPaymentCents:1},op)).status,409);
   assert.deepEqual((await peer.inventory(endpoint+'/check-in',initial,op)).data,checked.data);assert.equal((await peer.inventory(endpoint+'/check-in',initial)).status,409);
@@ -180,4 +185,36 @@ test('C07 atomic single-room receipts and original-reference concurrent refunds'
   rows=(await get()).data.entries;assert.equal(rows.filter(x=>x.category==='stay_deposit').reduce((n,x)=>n+Number(x.cents),0),10000);
   for(const cents of [true,[100],0,-1,1.1,'100',Number.MAX_SAFE_INTEGER+1])assert.equal((await clerk.inventory(endpoint+'/folio',{category:'stay_deposit',cents,method:'cash'})).status,422);
   assert.equal((await peer.getInventory(endpoint)).data.status,'checked_in');
+  // Transfer is not a tender receipt: return the original external cash line.
+  const transferRow=rows.find(x=>x.transfer_id&&x.category==='stay_deposit');
+  assert.equal((await clerk.inventory(endpoint+'/folio',{category:'stay_deposit',cents:500,method:'cash',originalId:transferRow.id})).status,409);
+  assert.equal((await clerk.inventory(endpoint+'/folio',{category:'stay_deposit',cents:500,method:'alipay',originalId:dep.data.id})).status,409);
+  assert.equal((await clerk.inventory(endpoint+'/folio',{category:'stay_deposit',cents:500,method:'cash',originalId:dep.data.id})).status,200);
+  const directRoom=await aa.room('103');
+  const direct=await clerk.inventory('reservations',booking(aa.typeId,'2027-02-01','2027-02-03',{roomId:directRoom}));assert.equal(direct.status,201);
+  const directPath='reservations/'+direct.data.id;
+  assert.equal((await clerk.inventory(directPath+'/check-in',{roomId:directRoom,revision:1,depositCents:10000,depositMethod:'cash',roomPaymentCents:14100,roomPaymentMethod:'alipay',quotedCents:24100})).status,200);
+  const directRows=(await clerk.getInventory(directPath+'/folio')).data.entries;
+  assert.deepEqual(directRows.map(x=>[x.category,Number(x.cents),x.method]).sort(),[['room_payment',14100,'alipay'],['stay_deposit',10000,'cash']]);
+  const bigRoom=await aa.room('104');const big=await clerk.inventory('reservations',booking(aa.typeId,'2027-02-01','2027-02-03',{roomId:bigRoom}));assert.equal(big.status,201);
+  const bigPath='reservations/'+big.data.id;assert.equal((await clerk.inventory(bigPath+'/folio',{category:'booking_deposit',cents:Number.MAX_SAFE_INTEGER,method:'cash'})).status,200);
+  assert.equal((await clerk.inventory(bigPath+'/check-in',{roomId:bigRoom,revision:1,depositCents:1,depositMethod:'cash',roomPaymentCents:0,roomPaymentMethod:null,quotedCents:24100})).status,409);
+  assert.equal((await clerk.getInventory(bigPath)).data.status,'confirmed');assert.equal((await clerk.getInventory(bigPath+'/folio')).data.entries.length,1);
+
+  // Legitimate historical fixture; no fabricated C08 checkout or closure of an active stay.
+  const historicRoom=await aa.room('105'),historicId=randomUUID(),historicEntry=randomUUID();
+  await root.query('BEGIN');
+  try{
+    await root.query("SELECT set_config('pms.reservation_write_version','0008',true),set_config('pms.pricing_write_version','0009',true)");
+    await root.query(`INSERT INTO pms_app.reservations(tenant_id,property_id,id,room_type_id,held_room_id,assigned_room_id,begin_at,end_at,blocked_until,kind,channel,status) VALUES($1,$2,$3,$4,$5,$5,'2020-02-01T00:00:00+08','2020-02-03T00:00:00+08','2020-02-03T00:00:00+08','overnight','FIXTURE','checked_out')`,[scopeA.tenantId,scopeA.propertyId,historicId,aa.typeId,historicRoom]);
+    await root.query(`INSERT INTO pms_app.folio_entries(tenant_id,property_id,id,reservation_id,room_id,room_type_id,category,cents,method,actor_id) VALUES($1,$2,$3,$4,$5,$6,'room_payment',24100,'cash',$7)`,[scopeA.tenantId,scopeA.propertyId,historicEntry,historicId,historicRoom,aa.typeId,actorId]);
+    await root.query('COMMIT');
+  }catch(e){await root.query('ROLLBACK');throw e;}
+  const historyPath='reservations/'+historicId+'/folio';const historicBefore=(await clerk.getInventory(historyPath)).data;
+  await root.query(`UPDATE pms_app.room_types SET display_name='Renamed synthetic type' WHERE (tenant_id,property_id,id)=($1,$2,$3)`,[scopeA.tenantId,scopeA.propertyId,aa.typeId]);
+  assert.equal((await clerk.write('room.rename',{roomId:historicRoom,revision:1,roomNo:'old105'})).status,200);
+  assert.equal((await clerk.write('room.enabled',{roomId:historicRoom,revision:2,enabled:false})).status,200);
+  assert.deepEqual((await clerk.getInventory(historyPath)).data,historicBefore);
+  assert.equal(historicBefore.entries[0].room_id,historicRoom);assert.equal(historicBefore.entries[0].room_type_id,aa.typeId);assert.equal(historicBefore.entries[0].cents,'24100');
+
 });

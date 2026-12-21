@@ -1,5 +1,5 @@
 CREATE TABLE pms_app.folio_entries (
- tenant_id uuid NOT NULL,property_id uuid NOT NULL,id uuid NOT NULL,reservation_id uuid NOT NULL,
+ tenant_id uuid NOT NULL,property_id uuid NOT NULL,id uuid NOT NULL,reservation_id uuid NOT NULL,room_id uuid NOT NULL,room_type_id uuid NOT NULL,
  category text NOT NULL CHECK(category IN ('booking_deposit','stay_deposit','room_payment')),
  cents bigint NOT NULL CHECK(cents BETWEEN -9007199254740991 AND 9007199254740991 AND cents<>0),
  method text CHECK(method IN ('cash','wechat','alipay','card','company')),
@@ -7,9 +7,10 @@ CREATE TABLE pms_app.folio_entries (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  external_payment_ref text,expected_settlement_cents bigint,actual_settlement_ref text,
  PRIMARY KEY(tenant_id,property_id,id),
+ FOREIGN KEY(tenant_id,property_id,room_id,room_type_id) REFERENCES pms_app.rooms(tenant_id,property_id,id,room_type_id),
  FOREIGN KEY(tenant_id,property_id,reservation_id) REFERENCES pms_app.reservations,
  FOREIGN KEY(tenant_id,property_id,original_id) REFERENCES pms_app.folio_entries,
- CHECK((transfer_id IS NOT NULL AND method IS NULL AND original_id IS NULL) OR (transfer_id IS NULL AND method IS NOT NULL AND (cents>0 OR original_id IS NOT NULL)))
+ CHECK((transfer_id IS NOT NULL AND method IS NULL AND original_id IS NOT NULL) OR (transfer_id IS NULL AND method IS NOT NULL AND (cents>0 OR original_id IS NOT NULL)))
 );
 ALTER TABLE pms_app.folio_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE pms_app.folio_entries FORCE ROW LEVEL SECURITY;

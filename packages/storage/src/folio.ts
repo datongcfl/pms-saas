@@ -18,8 +18,8 @@ function category(v:unknown):Category {if(!kinds.includes(v as Category))throw n
 function method(v:unknown) {if(!['cash','wechat','alipay','card','company'].includes(v as string))throw new InventoryError(422,'INVALID_METHOD');return v as string;}
 async function entry(tx:PoolClient,s:Scope,r:string,cat:Category,amount:number,m:string|null,original:string|null=null,transfer:string|null=null) {
  const id=randomUUID();
- await tx.query(`INSERT INTO pms_app.folio_entries(tenant_id,property_id,id,reservation_id,category,cents,method,original_id,transfer_id,actor_id)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[s.tenantId,s.propertyId,id,r,cat,amount,m,original,transfer,s.actorId]);return id;
+ await tx.query(`INSERT INTO pms_app.folio_entries(tenant_id,property_id,id,reservation_id,category,cents,method,original_id,transfer_id,actor_id,room_id,room_type_id)
+ SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,held_room_id,room_type_id FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$4)`,[s.tenantId,s.propertyId,id,r,cat,amount,m,original,transfer,s.actorId]);return id;
 }
 export function postFolio(db:Database,s:Scope,op:string,r:string,input:Record<string,unknown>) {
  const data={id:uid(r),category:category(input.category),amount:cents(input.cents),method:method(input.method),originalId:input.originalId==null?null:uid(input.originalId)};
@@ -29,8 +29,9 @@ export function postFolio(db:Database,s:Scope,op:string,r:string,input:Record<st
  if(!data.originalId){const {rows:[sum]}=await tx.query(`SELECT COALESCE(sum(cents),0)::text value FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id,category)=($1,$2,$3,$4)`,[s.tenantId,s.propertyId,data.id,data.category]);if(BigInt(sum.value)+BigInt(data.amount)>BigInt(Number.MAX_SAFE_INTEGER))throw conflict();}
  if(data.originalId){
  const {rows:[old]}=await tx.query(`SELECT category,cents,method,transfer_id FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id,id)=($1,$2,$3,$4)`,[s.tenantId,s.propertyId,data.id,data.originalId]);
- if(!old||old.category!==data.category||(old.method!==null&&old.method!==data.method)||BigInt(old.cents)<=0n)throw conflict();
- const {rows:[sum]}=await tx.query(`SELECT COALESCE(sum(cents),0)::text value FROM pms_app.folio_entries WHERE (tenant_id,property_id,original_id)=($1,$2,$3)`,[s.tenantId,s.propertyId,data.originalId]);
+ if(!old||old.method!==data.method||old.transfer_id||BigInt(old.cents)<=0n||(old.category!==data.category&&!(old.category==='booking_deposit'&&data.category==='stay_deposit')))throw conflict();
+ if(old.category!==data.category){const {rows:[transferred]}=await tx.query(`SELECT COALESCE(sum(cents),0)::text value FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id,original_id,category)=($1,$2,$3,$4,'stay_deposit') AND transfer_id IS NOT NULL`,[s.tenantId,s.propertyId,data.id,data.originalId]);if(BigInt(transferred.value)<=0n)throw conflict();}
+ const {rows:[sum]}=await tx.query(`SELECT COALESCE(sum(cents),0)::text value FROM pms_app.folio_entries WHERE (tenant_id,property_id,original_id)=($1,$2,$3) AND transfer_id IS NULL`,[s.tenantId,s.propertyId,data.originalId]);
  if(BigInt(old.cents)+BigInt(sum.value)<BigInt(data.amount))throw conflict();
  }
  const id=await entry(tx,s,data.id,data.category,data.originalId?-data.amount:data.amount,data.method,data.originalId);
@@ -38,7 +39,7 @@ export function postFolio(db:Database,s:Scope,op:string,r:string,input:Record<st
  }},op,data);
 }
 export function checkIn(db:Database,s:Scope,op:string,r:string,input:Record<string,unknown>) {
- const data={id:uid(r),roomId:uid(input.roomId),revision:input.revision as number,depositCents:input.depositCents===0?0:cents(input.depositCents),roomPaymentCents:input.roomPaymentCents===0?0:cents(input.roomPaymentCents),quotedCents:input.quotedCents as number,method:method(input.method)};
+ const data={id:uid(r),roomId:uid(input.roomId),revision:input.revision as number,depositCents:input.depositCents===0?0:cents(input.depositCents),roomPaymentCents:input.roomPaymentCents===0?0:cents(input.roomPaymentCents),quotedCents:input.quotedCents as number,depositMethod:input.depositCents===0?null:method(input.depositMethod),roomPaymentMethod:input.roomPaymentCents===0?null:method(input.roomPaymentMethod)};
  if(!Number.isSafeInteger(data.quotedCents)||data.quotedCents<0)throw conflict();
  if(!Number.isSafeInteger(data.revision)||data.revision<1)throw conflict();
  return runPropertyCommand(db,s,{name:'folio.check_in',roles:bookingRoles,async execute(tx){
@@ -59,15 +60,18 @@ export function checkIn(db:Database,s:Scope,op:string,r:string,input:Record<stri
  await tx.query(`UPDATE pms_app.reservations SET status='checked_in',assigned_room_id=held_room_id,revision=revision+1 WHERE (tenant_id,property_id,id)=($1,$2,$3)`,key);
  const {rows:[price]}=await tx.query(`SELECT COALESCE(sum(cents),0)::text value,count(*)::int nights FROM pms_app.reservation_nightly_prices WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)`,key);
  if(!price.nights||BigInt(price.value)!==BigInt(data.quotedCents))throw new InventoryError(409,'QUOTE_CHANGED');
- if(held+BigInt(data.depositCents)<=0n)throw conflict();
- if(data.depositCents)await entry(tx,s,data.id,'stay_deposit',data.depositCents,data.method);
- if(data.roomPaymentCents)await entry(tx,s,data.id,'room_payment',data.roomPaymentCents,data.method);
- if(held){const transfer=randomUUID();await entry(tx,s,data.id,'booking_deposit',-Number(held),null,null,transfer);await entry(tx,s,data.id,'stay_deposit',Number(held),null,null,transfer);}
+ if(held+BigInt(data.depositCents)<=0n||held+BigInt(data.depositCents)>BigInt(Number.MAX_SAFE_INTEGER))throw conflict();
+ if(data.depositCents)await entry(tx,s,data.id,'stay_deposit',data.depositCents,data.depositMethod);
+ if(data.roomPaymentCents)await entry(tx,s,data.id,'room_payment',data.roomPaymentCents,data.roomPaymentMethod);
+ if(held){
+ const originals=await tx.query(`SELECT f.id,(f.cents+COALESCE((SELECT sum(x.cents) FROM pms_app.folio_entries x WHERE (x.tenant_id,x.property_id,x.original_id)=(f.tenant_id,f.property_id,f.id) AND x.transfer_id IS NULL),0))::text remaining FROM pms_app.folio_entries f WHERE (f.tenant_id,f.property_id,f.reservation_id,f.category)=($1,$2,$3,'booking_deposit') AND f.cents>0 AND f.method IS NOT NULL ORDER BY f.id`,key);
+ for(const row of originals.rows){const amount=BigInt(row.remaining);if(amount<0n||amount>BigInt(Number.MAX_SAFE_INTEGER))throw conflict();if(amount){const transfer=randomUUID();await entry(tx,s,data.id,'booking_deposit',-Number(amount),null,row.id,transfer);await entry(tx,s,data.id,'stay_deposit',Number(amount),null,row.id,transfer);}}
+ }
  return {receipt:{id:data.id,revision:data.revision+1,transferredDepositCents:Number(held)},event:{topic:'inventory.changed',subjectId:data.id}};
  }},op,data);
 }
 export function folio(db:Database,s:Scope,r:string){return withEmployeeScope(db,s,async(tx,roles)=>{
  if(!roles.some(v=>bookingRoles.some(a=>a===v)))throw new InventoryError(403,'FOLIO_ROLE_REQUIRED');
- const rows=await tx.query(`SELECT e.id,e.category,e.cents::text,e.method,e.original_id,e.transfer_id,e.actor_id,e.created_at,r.held_room_id,r.room_type_id FROM pms_app.folio_entries e JOIN pms_app.reservations r ON (r.tenant_id,r.property_id,r.id)=(e.tenant_id,e.property_id,e.reservation_id) WHERE (e.tenant_id,e.property_id,e.reservation_id)=($1,$2,$3) ORDER BY e.created_at,e.id`,[s.tenantId,s.propertyId,uid(r)]);
+ const rows=await tx.query(`SELECT e.id,e.category,e.cents::text,e.method,e.original_id,e.transfer_id,e.actor_id,e.created_at,e.room_id,e.room_type_id FROM pms_app.folio_entries e JOIN pms_app.reservations r ON (r.tenant_id,r.property_id,r.id)=(e.tenant_id,e.property_id,e.reservation_id) WHERE (e.tenant_id,e.property_id,e.reservation_id)=($1,$2,$3) ORDER BY e.created_at,e.id`,[s.tenantId,s.propertyId,uid(r)]);
  return {entries:rows.rows};
  });}
