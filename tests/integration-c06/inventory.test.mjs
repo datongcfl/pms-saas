@@ -368,4 +368,72 @@ test('C06 continuous inventory, real two-instance last-room contention and autho
   }
   assert.equal((await pricingDesk.inventory('reservations',faultBooking,faultId)).status,201);
 
+  // Two real API instances. A fixture lock pauses the first command at its outbox,
+  // after its normal rate/night lock is held, but before COMMIT.
+  const pricingPeer=await client(await open(await freePort()),'synthetic-c04',scopeA);
+  async function inCommitOrder(first,second) {
+    await root.query(`CREATE FUNCTION pms_app.test_pricing_pause() RETURNS trigger
+      LANGUAGE plpgsql AS $$BEGIN PERFORM pg_advisory_xact_lock(826900009); RETURN NEW; END$$;
+      CREATE TRIGGER test_pricing_pause BEFORE INSERT ON pms_app.outbox
+      FOR EACH ROW EXECUTE FUNCTION pms_app.test_pricing_pause()`);
+    await root.query('SELECT pg_advisory_lock(826900009)');
+    let a,b;
+    async function waiting(needle) {
+      const deadline=Date.now()+5000;
+      while(Date.now()<deadline) {
+        const r=await root.query("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory' AND query LIKE $1",['%'+needle+'%']);
+        if(r.rowCount)return;
+        await new Promise(resolve=>setTimeout(resolve,15));
+      }
+      assert.fail('expected blocked query: '+needle);
+    }
+    try {
+      a=first();
+      await waiting('INSERT INTO pms_app.outbox');
+      b=second();
+      await waiting('pg_advisory_xact_lock($1');
+    } finally {
+      await root.query('SELECT pg_advisory_unlock(826900009)');
+      await Promise.allSettled([a,b]);
+      await root.query('DROP TRIGGER test_pricing_pause ON pms_app.outbox; DROP FUNCTION pms_app.test_pricing_pause()');
+    }
+    return Promise.all([a,b]);
+  }
+  for(const [date,end,editFirst] of [['2027-01-13','2027-01-14',true],['2027-01-14','2027-01-15',false]]) {
+    assert.equal((await pricing.inventory('daily-rates',addRate(date,11000))).status,200);
+    const payload=booking(aa.typeId,date,end,{roomId:aa.one});
+    const edit=()=>pricing.inventory('daily-rates',addRate(date,19000,1));
+    const buy=()=>pricingPeer.inventory('reservations',payload);
+    const results=await inCommitOrder(editFirst?edit:buy,editFirst?buy:edit);
+    const [edited,bought]=editFirst?results:results.reverse();
+    assert.equal(edited.data.revision,2);assert.equal(bought.status,201,JSON.stringify(bought));
+    const read=(await pricing.getInventory('reservations/'+bought.data.id+'/nightly-prices')).data;
+    assert.deepEqual(read.nights.map(n=>[n.cents,n.revision]),[editFirst?[19000,2]:[11000,1]]);
+  }
+  assert.deepEqual((await pricingDesk.getInventory(path)).data,snapshotPrice);
+  const {rows:stored}=await root.query(`
+    SELECT to_char(stay_date,'YYYY-MM-DD') AS date,cents::text
+    FROM pms_app.room_type_daily_rates WHERE tenant_id=$1 AND property_id=$2 AND room_type_id=$3
+    AND stay_date IN ('2027-01-10','2027-01-11') ORDER BY stay_date`,[scopeA.tenantId,scopeA.propertyId,aa.typeId]);
+  assert.deepEqual(stored,[{date:'2027-01-10',cents:'0'}]);
+  // SQL revision constraint is exercised by the synthetic schema owner, with no lasting mutation.
+  await assert.rejects(root.query(`UPDATE pms_app.room_type_daily_rates SET revision=revision+2
+    WHERE tenant_id=$1 AND property_id=$2 AND room_type_id=$3 AND stay_date='2027-01-13'`,
+    [scopeA.tenantId,scopeA.propertyId,aa.typeId]),{code:'23514',message:'RATE_REVISION_NOT_NEXT'});
+  assert.equal((await pricing.inventory('daily-rates',addRate('2027-01-13',20000,2))).data.revision,3);
+  assert.equal((await pricing.inventory('daily-rates',addRate('2027-01-15',9000))).status,200);
+  const snapBooking=booking(aa.typeId,'2027-01-15','2027-01-16',{roomId:aa.one});
+  const snapOp=randomUUID(), snapBefore=await pricedState();
+  await root.query(`CREATE FUNCTION pms_app.test_snapshot_failure() RETURNS trigger
+    LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'synthetic snapshot write failure'; END$$;
+    CREATE TRIGGER test_snapshot_failure BEFORE INSERT ON pms_app.reservation_nightly_prices
+    FOR EACH ROW EXECUTE FUNCTION pms_app.test_snapshot_failure()`);
+  try {
+    assert.ok((await pricingDesk.inventory('reservations',snapBooking,snapOp)).status>=500);
+    assert.deepEqual(await pricedState(),snapBefore);
+  } finally {
+    await root.query('DROP TRIGGER test_snapshot_failure ON pms_app.reservation_nightly_prices; DROP FUNCTION pms_app.test_snapshot_failure()');
+  }
+  assert.equal((await pricingDesk.inventory('reservations',snapBooking,snapOp)).data.priceTotalCents,9000);
+
 });
