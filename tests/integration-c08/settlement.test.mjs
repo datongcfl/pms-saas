@@ -167,7 +167,7 @@ test('C08 two nights, checkout and durable dirty room', {timeout:90000}, async t
   const init={businessDay:'2027-02-10'};
   assert.equal((await clerk.inventory('business-day/initialize',init)).status,200);
   assert.equal((await other.inventory('business-day/initialize',{businessDay:'2027-03-01'})).status,200);
-  for(const date of ['2027-02-10','2027-02-11','2027-02-12'])assert.equal((await clerk.inventory('daily-rates',{roomTypeId:aa.typeId,date,cents:12050,revision:null})).status,200);
+  for(const date of ['2027-02-10','2027-02-11','2027-02-12','2027-02-13'])assert.equal((await clerk.inventory('daily-rates',{roomTypeId:aa.typeId,date,cents:12050,revision:null})).status,200);
   const newBooking=await clerk.inventory('reservations',booking(aa.typeId,'2027-02-10','2027-02-12',{roomId:aa.one}));assert.equal(newBooking.status,201,JSON.stringify(newBooking));const path='reservations/'+newBooking.data.id;
   const check={roomId:aa.one,revision:1,depositCents:10000,depositMethod:'cash',roomPaymentCents:14100,roomPaymentMethod:'alipay',quotedCents:24100};
   assert.equal((await old10.inventory(path+'/check-in',check)).status,503);
@@ -214,12 +214,54 @@ test('C08 two nights, checkout and durable dirty room', {timeout:90000}, async t
   assert.equal((await state()).cleaning,1);assert.equal((await state()).settled,1);assert.equal((await state()).status,'checked_out');
   const next=await clerk.inventory('reservations',booking(aa.typeId,'2027-02-12','2027-02-13',{roomId:aa.one}));
   assert.equal(next.status,201,JSON.stringify(next)); // physical hold gone, advance reservation lawful
-  const day3=(await clerk.getInventory('night-audit/preview')).data;
-  assert.equal((await clerk.inventory('night-audit/run',day3)).status,200);
-  const third=(await clerk.getInventory('day-reconciliation',{businessDay:'2027-02-12'})).data;
-  assert.deepEqual(third.external,[]);assert.equal(third.depositAppliedCents,10000);assert.equal(third.stayDepositHeldCents,0);assert.equal(third.status,'archived');
+  assert.deepEqual(live.external,[]);assert.equal(live.depositAppliedCents,10000);
   const dirty=await peer.inventory('reservations/'+next.data.id+'/check-in',{...check,roomPaymentCents:2050,quotedCents:12050});
   assert.equal(dirty.status,409);assert.equal(dirty.data.code,'ROOM_DIRTY');
+  const keeperId=randomUUID(),k=[scopeA.tenantId,scopeA.propertyId,keeperId];
+  await root.query("INSERT INTO pms_app.users(id,account_name) VALUES ($1,'synthetic-c08-cleaner')",[keeperId]);
+  await root.query('INSERT INTO pms_app.tenant_memberships(tenant_id,user_id) VALUES ($1,$2)',[k[0],keeperId]);
+  await root.query("INSERT INTO pms_app.property_roles VALUES ($1,$2,$3,'housekeeping')",k);
+  await root.query('INSERT INTO pms_identity.property_access(tenant_id,property_id,user_id) VALUES ($1,$2,$3)',k);
+  await root.query('INSERT INTO pms_identity.credentials(user_id,password_digest) VALUES ($1,$2)',[keeperId,digest]);
+  const keeper=await client(origin,'synthetic-c08-cleaner',scopeA),keeperPeer=await client(origin2,'synthetic-c08-cleaner',scopeA);
+  const task='cleaning-orders/'+newBooking.data.id+'/confirm',perm='cleaning-confirm-permissions/'+keeperId;
+  assert.equal((await keeper.inventory(task,{})).status,403);
+  assert.equal((await other.inventory(perm,{enabled:true})).status,404);
+  assert.notEqual((await other.inventory(task,{})).status,200);
+  assert.equal((await clerk.inventory(perm,{enabled:true})).status,200);
+  assert.equal((await keeper.getInventory(path+'/account')).status,403);
+  assert.equal((await keeper.getInventory('day-reconciliation',{businessDay:'2027-02-10'})).status,403);
+  const cleanOps=[randomUUID(),randomUUID()];
+  const cleaning=await Promise.all([keeper.inventory(task,{},cleanOps[0]),keeperPeer.inventory(task,{},cleanOps[1])]);
+  assert.deepEqual(cleaning.map(x=>x.status).sort(),[200,409],JSON.stringify(cleaning));
+  const winner=cleaning.findIndex(x=>x.status===200), winningOp=cleanOps[winner];
+  assert.deepEqual((await keeper.inventory(task,{},winningOp)).data,cleaning[winner].data);
+  assert.deepEqual((await keeper.getInventory('operations/'+winningOp,{command:'cleaning.confirm'})).data.result,cleaning[winner].data);
+  const {rows:[cleaned]}=await root.query(`SELECT completed_by,completed_at,
+   (SELECT count(*)::int FROM pms_app.audit_events WHERE tenant_id=$2 AND property_id=$3 AND actor_id=$4 AND command='cleaning.confirm') confirms,
+   (SELECT count(*)::int FROM pms_app.outbox WHERE subject_id=$1 AND topic='cleaning.confirmed') events
+   FROM pms_app.cleaning_orders WHERE reservation_id=$1`,[newBooking.data.id,...k]);
+  assert.equal(cleaned.completed_by,keeperId);assert.ok(cleaned.completed_at);assert.equal(cleaned.confirms,1);assert.equal(cleaned.events,1);
+  assert.equal((await clerk.inventory(perm,{enabled:false})).status,200);
+  assert.equal((await keeper.inventory(task,{},winningOp)).status,403);
+  assert.equal((await keeper.getInventory('operations/'+winningOp,{command:'cleaning.confirm'})).status,403);
+  const successorPath='reservations/'+next.data.id;
+  const successor=await peer.inventory(successorPath+'/check-in',{...check,roomPaymentCents:2050,quotedCents:12050});
+  assert.equal(successor.status,200,JSON.stringify(successor));
+  assert.equal((await peer.getInventory(successorPath)).data.status,'checked_in');
+  const laterDay=(await clerk.getInventory('night-audit/preview')).data;
+  assert.equal(laterDay.businessDay,'2027-02-12');
+  assert.equal((await clerk.inventory('night-audit/run',laterDay)).data.businessDay,'2027-02-13');
+  const third=(await clerk.getInventory('day-reconciliation',{businessDay:'2027-02-12'})).data;
+  assert.equal(third.status,'archived');assert.equal(third.depositAppliedCents,10000);
+  assert.deepEqual(third.external,[{method:'alipay',cents:2050},{method:'cash',cents:10000}]);
+  const laterQuote=(await clerk.getInventory(successorPath+'/checkout-preview')).data;
+  assert.equal((await clerk.inventory(successorPath+'/check-out',{quoteVersion:laterQuote.quoteVersion})).status,200);
+  const ownerConfirm=await clerk.inventory('cleaning-orders/'+next.data.id+'/confirm',{});
+  assert.equal(ownerConfirm.status,200,JSON.stringify(ownerConfirm));
+  assert.equal((await root.query('SELECT completed_by FROM pms_app.cleaning_orders WHERE reservation_id=$1',[next.data.id])).rows[0].completed_by,actorId);
+
+
   // A06 separate authorized synthetic ledger starting state: third night was
   // already posted. This is not a test of how an extension tariff is created.
   const over=await client(origin2,'synthetic-c04',scopeC);

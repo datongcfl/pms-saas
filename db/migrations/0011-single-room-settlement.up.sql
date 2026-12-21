@@ -42,4 +42,41 @@ GRANT EXECUTE ON FUNCTION pms_app.require_c08_status_version() TO pms_web_runtim
 CREATE TRIGGER c08_require_status_version BEFORE UPDATE OF status ON pms_app.reservations
  FOR EACH STATEMENT EXECUTE FUNCTION pms_app.require_c08_status_version();
 ALTER TABLE pms_app.folio_entries ADD CONSTRAINT new_folio_has_business_day CHECK (business_day IS NOT NULL) NOT VALID;
+CREATE TABLE pms_app.cleaning_confirm_grants(
+ tenant_id uuid NOT NULL,property_id uuid NOT NULL,user_id uuid NOT NULL,enabled boolean NOT NULL,access_version int NOT NULL CHECK(access_version>0),
+ PRIMARY KEY(tenant_id,property_id,user_id),FOREIGN KEY(tenant_id,property_id) REFERENCES pms_app.properties(tenant_id,id),
+ FOREIGN KEY(tenant_id,user_id) REFERENCES pms_app.tenant_memberships(tenant_id,user_id));
+ALTER TABLE pms_app.cleaning_confirm_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pms_app.cleaning_confirm_grants FORCE ROW LEVEL SECURITY;
+CREATE POLICY c08_clean_grant_read ON pms_app.cleaning_confirm_grants FOR SELECT TO pms_web_runtime USING(
+ pms_app.employee_can_access(tenant_id,property_id,false) AND
+ (user_id::text=current_setting('pms.actor_id',true) OR pms_app.employee_can_access(tenant_id,property_id,true)));
+CREATE POLICY c08_clean_grant_insert ON pms_app.cleaning_confirm_grants FOR INSERT TO pms_web_runtime
+ WITH CHECK(pms_app.employee_can_access(tenant_id,property_id,true));
+CREATE POLICY c08_clean_grant_update ON pms_app.cleaning_confirm_grants FOR UPDATE TO pms_web_runtime
+ USING(pms_app.employee_can_access(tenant_id,property_id,true)) WITH CHECK(pms_app.employee_can_access(tenant_id,property_id,true));
+GRANT SELECT,INSERT ON pms_app.cleaning_confirm_grants TO pms_web_runtime;
+GRANT UPDATE(enabled,access_version) ON pms_app.cleaning_confirm_grants TO pms_web_runtime;
+
+CREATE FUNCTION pms_app.can_confirm_clean(t uuid,p uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER
+ SET search_path=pg_catalog AS $$
+ SELECT pms_app.employee_can_access(t,p,false) AND (
+  pms_app.employee_can_access(t,p,true) OR (
+   EXISTS(SELECT 1 FROM pms_app.property_roles r WHERE r.tenant_id=t AND r.property_id=p
+    AND r.user_id::text=current_setting('pms.actor_id',true) AND r.role IN ('frontdesk','housekeeping'))
+   AND EXISTS(SELECT 1 FROM pms_app.cleaning_confirm_grants g WHERE g.tenant_id=t AND g.property_id=p
+    AND g.user_id::text=current_setting('pms.actor_id',true) AND g.enabled AND g.access_version::text=current_setting('pms.property_version',true))
+  ));
+$$;
+REVOKE ALL ON FUNCTION pms_app.can_confirm_clean(uuid,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pms_app.can_confirm_clean(uuid,uuid) TO pms_web_runtime;
+ALTER TABLE pms_app.cleaning_orders ADD COLUMN completed_by uuid REFERENCES pms_app.users,
+ ADD CONSTRAINT c08_clean_actor_time CHECK ((completed_at IS NULL)=(completed_by IS NULL));
+DROP POLICY c08_staff ON pms_app.cleaning_orders;
+CREATE POLICY c08_clean_staff_read ON pms_app.cleaning_orders FOR SELECT TO pms_web_runtime USING(pms_app.inventory_staff(tenant_id,property_id,false));
+CREATE POLICY c08_clean_staff_insert ON pms_app.cleaning_orders FOR INSERT TO pms_web_runtime WITH CHECK(pms_app.inventory_staff(tenant_id,property_id,false) AND completed_at IS NULL AND completed_by IS NULL);
+CREATE POLICY c08_clean_confirm_read ON pms_app.cleaning_orders FOR SELECT TO pms_web_runtime USING(pms_app.can_confirm_clean(tenant_id,property_id));
+CREATE POLICY c08_clean_confirm_write ON pms_app.cleaning_orders FOR UPDATE TO pms_web_runtime USING(pms_app.can_confirm_clean(tenant_id,property_id) AND completed_at IS NULL)
+ WITH CHECK(pms_app.can_confirm_clean(tenant_id,property_id) AND completed_by::text=current_setting('pms.actor_id',true));
+GRANT UPDATE(completed_at,completed_by) ON pms_app.cleaning_orders TO pms_web_runtime;
 INSERT INTO pms_meta.schema_migrations(version) VALUES('0011');
