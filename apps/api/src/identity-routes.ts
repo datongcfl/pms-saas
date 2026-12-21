@@ -126,12 +126,12 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
       router.get('/properties/:p/reservations',wrap(async(req,res)=>{
         const cursor=req.query.cursor;
         if(cursor!==undefined&&typeof cursor!=='string')throw new InventoryError(422,'INVALID_INVENTORY_INPUT');
-        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,undefined,cursor,stateReady),
+        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,undefined,cursor,stateReady,businessReady),
           bookingRoles,uid(req.params.p)));
       }));
       router.get('/properties/:p/reservations/:r',wrap(async(req,res)=>{
         const id=uid(req.params.r);
-        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,id,undefined,stateReady),
+        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,id,undefined,stateReady,businessReady),
           bookingRoles,uid(req.params.p)));
       }));
       router.get('/properties/:p/availability',wrap(async(req,res)=>{

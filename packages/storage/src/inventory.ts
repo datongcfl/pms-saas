@@ -141,17 +141,17 @@ export function addMaintenance(db:Database,scope:Scope,operationId:string,input:
   }},operationId,data);
 }
 
-const select=(stateReady:boolean)=>`SELECT id,room_type_id,assigned_room_id,kind,begin_at,end_at,channel,channel_order_no,revision${stateReady ? ",status,room_locked" : ""}
+const select=(stateReady:boolean,businessReady=false)=>`SELECT id,room_type_id,assigned_room_id,kind,begin_at,end_at,channel,channel_order_no,revision${businessReady?',deposit_waived AS "depositWaived",deposit_waived_by AS "depositWaivedBy"':''}${stateReady ? ",status,room_locked" : ""}
  FROM pms_app.reservations`;
-export function reservations(db:Database,scope:Scope,id?:string, cursor?:string,stateReady=false) {
+export function reservations(db:Database,scope:Scope,id?:string, cursor?:string,stateReady=false,businessReady=false) {
   return withEmployeeScope(db,scope,async (tx,roles)=>{
     if(!roles.some(role=>bookingRoles.some(allowed=>allowed===role)))throw new InventoryError(403,'INVENTORY_ROLE_REQUIRED');
     if(id) {
-      const {rows:[row]}=await tx.query(select(stateReady)+' WHERE id=$1',[uid(id)]);
+      const {rows:[row]}=await tx.query(select(stateReady,businessReady)+' WHERE id=$1',[uid(id)]);
       if(!row)throw new InventoryError(404,'RESERVATION_NOT_AVAILABLE');
       return row;
     }
-    const page=(await tx.query(select(stateReady)+' WHERE ($1::uuid IS NULL OR id>$1) ORDER BY id LIMIT 51',[cursor?uid(cursor):null])).rows;
+    const page=(await tx.query(select(stateReady,businessReady)+' WHERE ($1::uuid IS NULL OR id>$1) ORDER BY id LIMIT 51',[cursor?uid(cursor):null])).rows;
     const rows=page.slice(0,50);
     return {reservations:rows,nextCursor:page.length>50?rows[49].id:null};
   });

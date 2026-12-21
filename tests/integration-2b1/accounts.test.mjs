@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {setup,hotel,check,day,next,ok,rejects,snap,rp,folio,quote,audit} from './helpers.mjs';
 
 test('0013 employee waiver, causal original-channel early refunds and late-step rollback', {timeout:90000},async t=>{
- const {a,b,desk,two,three,root:q,clerk}=await setup(t),h=await hotel(a);
+ const {a,b,desk,two,three,root:q,S,clerk}=await setup(t),h=await hotel(a);
  const first=await h.room(),second=await h.room(),third=await h.room();
  const i=await h.book(first),j=await h.book(second),k=await h.book(third);
  const waived=check(first,{depositWaived:true});
@@ -22,6 +22,20 @@ test('0013 employee waiver, causal original-channel early refunds and late-step 
  assert.equal(ok(await a.post(rp(j)+'check-in',check(second))).transferredDepositCents,4000);
  const entries=await folio(a,j);assert.equal(entries.filter(e=>e.method!==null).length,1);assert.ok(entries.some(e=>e.id===old));
  ok(await a.post(rp(k)+'check-in',check(third,{depositCents:10000,depositMethod:'cash'})));
+ // Both ordinary order projections must retain waiver and the actual operator.
+ const orders=ok(await b.get('reservations')).reservations;
+ for(const [id,waived,actor] of [[i,true,clerk],[j,false,null],[k,false,null]]){
+  const detail=ok(await b.get('reservations/'+id));
+  for(const row of [detail,orders.find(x=>x.id===id)]){
+   assert.equal(row.depositWaived,waived);assert.equal(row.depositWaivedBy,actor);
+  }
+ }
+ await q.query("UPDATE pms_app.property_roles SET role='housekeeping' WHERE property_id=$1 AND user_id=$2",[S.propertyId,clerk]);
+ for(const resource of ['reservations','reservations/'+i,rp(i)+'account']){
+  const denied=await rejects(q,()=>desk.get(resource),[403]);
+  assert.ok(!/deposit_waived|depositWaived/i.test(JSON.stringify(denied.data)));
+ }
+ await q.query("UPDATE pms_app.property_roles SET role='frontdesk' WHERE property_id=$1 AND user_id=$2",[S.propertyId,clerk]);
  const g=ok(await a.post('linked-groups',{reservationIds:[j,k],payerReservationId:j})).id, gp='linked-groups/'+g;
  const paid=ok(await a.post(gp+'/folio',{category:'room_payment',method:'alipay',cents:24000,allocations:[{reservationId:j,cents:14000},{reservationId:k,cents:10000}]})).id;
  const original=(await folio(a,j)).find(e=>e.category==='room_payment'&&e.method==='alipay').id;
