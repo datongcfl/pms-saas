@@ -60,6 +60,9 @@ jobs:
       - run: npm run test:integration:c07
         env:
           PMS_C02_TEST_ADMIN_URL: postgresql://pms_c01_ci:c01_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_ci
+      - run: npm run test:integration:c08
+        env:
+          PMS_C02_TEST_ADMIN_URL: postgresql://pms_c01_ci:c01_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_ci
   windows-client:
     runs-on: windows-latest
     timeout-minutes: 10

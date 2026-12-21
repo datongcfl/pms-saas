@@ -80,3 +80,6 @@ P01 的 F01–F08 使用原始可访问的脱敏证据注册。无对应原始�
 - 单机 L08：[PR #39](https://github.com/datongcfl/pms-lodging/pull/39) 已封存于 [`4461f5a`](https://github.com/datongcfl/pms-lodging/commit/4461f5a1174ef9269d278252e64aa1c802192fe2)。独立全量 284/284（零失败、零跳过），按原规则等义复测十项变异、全部检出；未原样执行原脚本。Windows 实机与真实历史库升级仍未验。
 - 云版 C06：[#9 · 0007 旧进程写保护](https://github.com/datongcfl/pms-saas/commit/277dc708e120eaf6c7c27502d9679102d6d0243e)、[#12 · 连续占用与锁房](https://github.com/datongcfl/pms-saas/commit/0020c384cc3309842d6995e45f56696812873fda)、[#13 · 逐晚冻结价格](https://github.com/datongcfl/pms-saas/commit/ba5026ae00772440749435efbe38573bc53f225a) 已合入主线（数据库 0009）。交接复审记录：云版 `ba5026a` 契约 23/23、C01–C06 集成及 Chromium 通过；本次仅同步记录，未重新运行。
 - 本记录不代替五项设计定稿，不代表 C07 已开工或完成；联房实现、实机和生产验收仍按原节点处理。
+
+### C07 封存与 C08 开工
+云版 #14/#15 已合至主线 `81e41ce8eadd653758a31efdd551d5db3b6e34b3`，C07 实现通过阶段终审。C08 只进入单房夜审、日核对与退房；联房、C09 实联及试点仍按原门禁。A03 全过程以后续 C08 候选独立验收，不以 C07 代替。
