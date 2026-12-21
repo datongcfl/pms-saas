@@ -46,41 +46,53 @@ function revision(value:unknown) {
   if(typeof value!=='number'||!Number.isInteger(value)||value<1||value>=2147483647)throw invalid();
   return value;
 }
+function lockInput(value:unknown, assigned:boolean):boolean {
+  if(typeof value!=='boolean'||(value&&!assigned))throw invalid();
+  return value;
+}
+async function enableReservationWrites(tx:PoolClient,stateReady:boolean) {
+  if(stateReady) await tx.query("SELECT set_config('pms.reservation_write_version','0008',true)");
+}
 async function candidates(tx:PoolClient, scope:Store, typeId:string, begin:string, until:string,
-  roomId:string|null=null, currentReservation:string|null=null) {
+  roomId:string|null=null, currentReservation:string|null=null,stateReady=false) {
   return (await tx.query<{id:string;room_no:string}>(`SELECT r.id,r.room_no FROM pms_app.rooms r
      WHERE (r.tenant_id,r.property_id,r.room_type_id)=($1,$2,$3) AND r.enabled AND NOT r.maintenance_locked
        AND ($6::uuid IS NULL OR r.id=$6)
        AND NOT EXISTS(SELECT 1 FROM pms_app.reservations v
          WHERE (v.tenant_id,v.property_id,v.held_room_id)=(r.tenant_id,r.property_id,r.id)
-         AND ($7::uuid IS NULL OR v.id<>$7) AND v.begin_at<$5::timestamptz AND v.blocked_until>$4::timestamptz)
+         AND ($7::uuid IS NULL OR v.id<>$7) AND ${stateReady ? "pms_app.reservation_blocks(v.status,v.begin_at,v.blocked_until,$4,$5)" : "v.begin_at<$5::timestamptz AND v.blocked_until>$4::timestamptz"})
        AND NOT EXISTS(SELECT 1 FROM pms_app.room_maintenance_periods m
          WHERE (m.tenant_id,m.property_id,m.room_id)=(r.tenant_id,r.property_id,r.id)
          AND m.begin_at<$5::timestamptz AND m.end_at>$4::timestamptz)
      ORDER BY r.room_no,r.id`,[scope.tenantId,scope.propertyId,typeId,begin,until,roomId,currentReservation])).rows;
 }
 
-export function book(db:Database,scope:Scope,operationId:string,input:Record<string,unknown>) {
+export function book(db:Database,scope:Scope,operationId:string,input:Record<string,unknown>,stateReady=false) {
   const range=period(input);
   const data={...range,typeId:uid(input.roomTypeId),roomId:input.roomId==null?null:uid(input.roomId),
-    channel:channel(input.channel),channelOrderNo:external(input.channelOrderNo)};
+    channel:channel(input.channel),channelOrderNo:external(input.channelOrderNo),
+    ...(stateReady && input.roomLocked !== undefined ? {roomLocked: lockInput(input.roomLocked,input.roomId != null)} : {})};
+  if (!stateReady && input.roomLocked !== undefined) throw invalid();
   return runPropertyCommand(db,scope,{name:'inventory.book',roles:bookingRoles,async execute(tx) {
     await lockRoomType(tx,scope,data.typeId);
     await lockRoomNights(tx,scope,data.typeId,data.begin,data.until);
-    const [free]=await candidates(tx,scope,data.typeId,data.begin,data.until,data.roomId);
+    const [free]=await candidates(tx,scope,data.typeId,data.begin,data.until,data.roomId,null,stateReady);
     if(!free)throw conflict();
     const id=randomUUID();
+    await enableReservationWrites(tx,stateReady);
     await tx.query(`INSERT INTO pms_app.reservations
-      (tenant_id,property_id,id,room_type_id,held_room_id,assigned_room_id,begin_at,end_at,blocked_until,kind,channel,channel_order_no)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      (tenant_id,property_id,id,room_type_id,held_room_id,assigned_room_id,begin_at,end_at,blocked_until,kind,channel,channel_order_no${stateReady ? ",room_locked" : ""})
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${stateReady ? ",$13" : ""})`,
     [scope.tenantId,scope.propertyId,id,data.typeId,free.id,data.roomId,data.begin,data.end,data.until,
-      data.kind,data.channel,data.channelOrderNo]);
+      data.kind,data.channel,data.channelOrderNo,...(stateReady?[data.roomLocked??false]:[])]);
     return {receipt:{id,revision:1,assignedRoomId:data.roomId},event:{topic:'inventory.changed',subjectId:id}};
   }},operationId,data);
 }
 type ReservationKey={room_type_id:string;begin_at:Date;blocked_until:Date};
-export function assign(db:Database,scope:Scope,operationId:string,order:string,input:Record<string,unknown>) {
-  const data={id:uid(order),roomId:uid(input.roomId),revision:revision(input.revision)};
+export function assign(db:Database,scope:Scope,operationId:string,order:string,input:Record<string,unknown>,stateReady=false) {
+  const data={id:uid(order),roomId:uid(input.roomId),revision:revision(input.revision),
+    ...(stateReady && input.roomLocked !== undefined ? {roomLocked: lockInput(input.roomLocked,true)} : {})};
+  if(!stateReady && input.roomLocked !== undefined)throw invalid();
   return runPropertyCommand(db,scope,{name:'inventory.assign',roles:bookingRoles,async execute(tx) {
     const key=[scope.tenantId,scope.propertyId,data.id];
     const {rows:[old]}=await tx.query<ReservationKey>(`SELECT room_type_id,begin_at,blocked_until FROM pms_app.reservations
@@ -89,18 +101,19 @@ export function assign(db:Database,scope:Scope,operationId:string,order:string,i
     const begin=old.begin_at.toISOString(),until=old.blocked_until.toISOString();
     await lockRoomType(tx,scope,old.room_type_id);
     await lockRoomNights(tx,scope,old.room_type_id,begin,until);
-    const [free]=await candidates(tx,scope,old.room_type_id,begin,until,data.roomId,data.id);
+    const [free]=await candidates(tx,scope,old.room_type_id,begin,until,data.roomId,data.id,stateReady);
     if(!free)throw conflict();
+    await enableReservationWrites(tx,stateReady);
     const {rows:[updated]}=await tx.query<{revision:number}>(`UPDATE pms_app.reservations
-      SET held_room_id=$4,assigned_room_id=$4,revision=revision+1
-      WHERE (tenant_id,property_id,id,revision)=($1,$2,$3,$5) RETURNING revision`,
-    [...key,data.roomId,data.revision]);
+      SET held_room_id=$4,assigned_room_id=$4,revision=revision+1 ${stateReady ? ",room_locked=COALESCE($6,room_locked)" : ""}
+      WHERE (tenant_id,property_id,id,revision)=($1,$2,$3,$5) ${stateReady ? "AND status='confirmed' AND (NOT room_locked OR assigned_room_id=$4)" : ""} RETURNING revision`,
+    [...key,data.roomId,data.revision,...(stateReady?[data.roomLocked??null]:[])]);
     if(!updated)throw conflict();
     return {receipt:{id:data.id,revision:updated.revision,assignedRoomId:data.roomId},
       event:{topic:'inventory.changed',subjectId:data.id}};
   }},operationId,data);
 }
-export function addMaintenance(db:Database,scope:Scope,operationId:string,input:Record<string,unknown>) {
+export function addMaintenance(db:Database,scope:Scope,operationId:string,input:Record<string,unknown>,stateReady=false) {
   const begin=local(input.begin,true),end=local(input.end,true);
   if(end<=begin||end-begin>31*day)throw invalid();
   const data={roomId:uid(input.roomId),begin:new Date(begin).toISOString(),end:new Date(end).toISOString()};
@@ -111,35 +124,36 @@ export function addMaintenance(db:Database,scope:Scope,operationId:string,input:
     if(!room)throw conflict();
     await lockRoomType(tx,scope,room.room_type_id);
     await lockRoomNights(tx,scope,room.room_type_id,data.begin,data.end);
-    const [free]=await candidates(tx,scope,room.room_type_id,data.begin,data.end,data.roomId);
+    const [free]=await candidates(tx,scope,room.room_type_id,data.begin,data.end,data.roomId,null,stateReady);
     if(!free)throw conflict();
     const id=randomUUID();
+    await enableReservationWrites(tx,stateReady);
     await tx.query(`INSERT INTO pms_app.room_maintenance_periods
       (tenant_id,property_id,room_id,id,begin_at,end_at) VALUES($1,$2,$3,$4,$5,$6)`,[...key,id,data.begin,data.end]);
     return {receipt:{id},event:{topic:'inventory.changed',subjectId:data.roomId}};
   }},operationId,data);
 }
 
-const select=`SELECT id,room_type_id,assigned_room_id,kind,begin_at,end_at,channel,channel_order_no,revision
+const select=(stateReady:boolean)=>`SELECT id,room_type_id,assigned_room_id,kind,begin_at,end_at,channel,channel_order_no,revision${stateReady ? ",status,room_locked" : ""}
  FROM pms_app.reservations`;
-export function reservations(db:Database,scope:Scope,id?:string, cursor?:string) {
+export function reservations(db:Database,scope:Scope,id?:string, cursor?:string,stateReady=false) {
   return withEmployeeScope(db,scope,async (tx,roles)=>{
     if(!roles.some(role=>bookingRoles.some(allowed=>allowed===role)))throw new InventoryError(403,'INVENTORY_ROLE_REQUIRED');
     if(id) {
-      const {rows:[row]}=await tx.query(select+' WHERE id=$1',[uid(id)]);
+      const {rows:[row]}=await tx.query(select(stateReady)+' WHERE id=$1',[uid(id)]);
       if(!row)throw new InventoryError(404,'RESERVATION_NOT_AVAILABLE');
       return row;
     }
-    const page=(await tx.query(select+' WHERE ($1::uuid IS NULL OR id>$1) ORDER BY id LIMIT 51',[cursor?uid(cursor):null])).rows;
+    const page=(await tx.query(select(stateReady)+' WHERE ($1::uuid IS NULL OR id>$1) ORDER BY id LIMIT 51',[cursor?uid(cursor):null])).rows;
     const rows=page.slice(0,50);
     return {reservations:rows,nextCursor:page.length>50?rows[49].id:null};
   });
 }
-export function availability(db:Database,scope:Scope,input:Record<string,unknown>) {
+export function availability(db:Database,scope:Scope,input:Record<string,unknown>,stateReady=false) {
   const range=period(input),typeId=uid(input.roomTypeId);
   return withEmployeeScope(db,scope,async(tx,roles)=>{
     if(!roles.some(role=>bookingRoles.some(allowed=>allowed===role)))throw new InventoryError(403,'INVENTORY_ROLE_REQUIRED');
-    const rooms=await candidates(tx,scope,typeId,range.begin,range.until);
+    const rooms=await candidates(tx,scope,typeId,range.begin,range.until,null,null,stateReady);
     return {available:rooms.length,rooms};
   });
 }

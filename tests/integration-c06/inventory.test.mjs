@@ -223,4 +223,91 @@ test('C06 continuous inventory, real two-instance last-room contention and autho
   assert.equal((await a.write('room.enabled',{roomId:freeRoom,revision:1,enabled:false})).status,200);
   assert.equal((await a.list()).data.rooms.find(r=>r.id===freeRoom).enabled,false);
   assert.equal((await desk.inventory('reservations',booking(aa.typeId,'2032-08-12','2032-08-13',{roomId:freeRoom}))).status,409);
+  // Upgrade the same fixture: existing data keeps confirmed/soft semantics.
+  const emptyAcrossUpgrade=await aa.room('106');
+  await upgrade('0008');
+  const afterOrigin=await open(await freePort());
+  const v11=await client(afterOrigin,'synthetic-c04',scopeA);
+  const migrated=await v11.getInventory('reservations/'+held.id);
+  assert.equal(migrated.data.status,'confirmed');
+  assert.equal(migrated.data.room_locked,false);
+  assert.equal(migrated.data.assigned_room_id,two);
+  const dnm=await v11.inventory('reservations',booking(aa.typeId,'2032-10-08','2032-10-09',{roomId:aa.one,roomLocked:true}));
+  assert.equal(dnm.status,201);
+  const dnmPath='reservations/'+dnm.data.id;
+  assert.equal((await v11.getInventory(dnmPath)).data.room_locked,true);
+  assert.equal((await v11.inventory(dnmPath+'/assign',{roomId:two,revision:1,roomLocked:false})).status,409);
+  assert.equal((await v11.getInventory(dnmPath)).data.assigned_room_id,aa.one);
+  assert.equal((await v11.inventory(dnmPath+'/assign',{roomId:aa.one,revision:1,roomLocked:false})).status,200);
+  assert.equal((await v11.inventory(dnmPath+'/assign',{roomId:two,revision:2})).status,200);
+  assert.equal((await v11.inventory('reservations',booking(aa.typeId,'2032-10-09','2032-10-10',{roomLocked:true}))).status,422);
+  assert.equal((await v11.inventory('reservations',booking(aa.typeId,'2032-10-09','2032-10-10',{roomId:aa.one,roomLocked:'false'}))).status,422);
+  const historical=await v11.inventory('reservations',booking(aa.typeId,'2032-10-09','2032-10-10',{roomId:two,roomLocked:true}));
+  assert.equal(historical.status,201);
+  const contig=booking(aa.typeId,'2032-10-08','2032-10-10');
+  assert.equal((await v11.getInventory('availability',contig)).data.rooms.some(r=>r.id===two),false);
+  assert.equal((await v11.inventory('maintenance',{roomId:two,begin:'2032-10-09T00:00',end:'2032-10-10T00:00'})).status,409);
+  assert.equal((await v11.inventory('maintenance',{roomId:two,begin:'2032-10-10T00:00',end:'2032-10-11T00:00'})).status,201);
+
+  // SQL compares instants, including fractional seconds and equivalent offsets.
+  const {rows:[windows]}=await root.query(`SELECT
+    pms_app.reservation_blocks('confirmed','2032-10-08T16:00:00.000Z','2032-10-09T16:00:00.001Z','2032-10-10T00:00:00.001+08:00','2032-10-11T00:00:00+08:00') adjacent,
+    pms_app.reservation_blocks('confirmed','2032-10-08T16:00:00.000Z','2032-10-09T16:00:00.001Z','2032-10-10T00:00:00.000+08:00','2032-10-11T00:00:00+08:00') overlap,
+    pms_app.reservation_blocks('checked_in','2032-10-08T16:00:00.000Z','2032-10-09T16:00:00.000Z','2032-10-10T00:00:00+08:00',NULL) still_in_house,
+    pms_app.reservation_blocks('cancelled','2032-10-08T16:00:00.000Z','2032-10-09T16:00:00.000Z','2032-10-08T16:00:00.000Z',NULL) released`);
+  assert.deepEqual(windows,{adjacent:false,overlap:true,still_in_house:true,released:false});
+  const afterUpgrade=await snapshot();
+  assert.equal((await a.write('room.maintenance',{roomId:emptyAcrossUpgrade,revision:1,locked:true})).status,503);
+  assert.deepEqual(await snapshot(),afterUpgrade);
+  assert.equal((await v11.list()).data.rooms.find(r=>r.id===emptyAcrossUpgrade).maintenance_locked,false);
+
+  // Corrected 0008 only: ordinary, otherwise nonconflicting 0007 writes must be refused.
+  const mutationSnapshot=async()=>({
+    ...(await snapshot()),
+    ...(await root.query(`SELECT
+      (SELECT count(*) FROM pms_app.reservations) reservations,
+      (SELECT count(*) FROM pms_app.room_maintenance_periods) timed_maintenance,
+      (SELECT jsonb_build_array(revision,assigned_room_id,held_room_id)
+       FROM pms_app.reservations WHERE id=$1) assignment`,[dnm.data.id])).rows[0],
+  });
+  const staleBefore=await mutationSnapshot();
+  for(const [endpoint,input] of [
+    ['reservations',booking(aa.typeId,'2032-10-11','2032-10-12',{roomId:emptyAcrossUpgrade})],
+    [dnmPath+'/assign',{roomId:emptyAcrossUpgrade,revision:3}],
+    ['maintenance',{roomId:emptyAcrossUpgrade,begin:'2032-10-12T00:00',end:'2032-10-13T00:00'}],
+  ]) {
+    const response=await a.inventory(endpoint,input);
+    assert.equal(response.status,503,JSON.stringify(response));
+    assert.equal(response.data.code,'DATABASE_WRITE_VERSION_MISMATCH');
+    assert.deepEqual(await mutationSnapshot(),staleBefore);
+  }
+
+  // New process still performs all four valid transitions and refuses occupied rooms.
+  for(const [action,args] of [
+    ['room.enabled',{revision:1,enabled:false}],
+    ['room.enabled',{revision:2,enabled:true}],
+    ['room.maintenance',{revision:3,locked:true}],
+    ['room.maintenance',{revision:4,locked:false}],
+  ]) {
+    const result=await v11.write(action,{roomId:emptyAcrossUpgrade,...args});
+    assert.equal(result.status,200,JSON.stringify(result));
+    assert.equal(result.data.revision,args.revision+1);
+    const row=(await v11.list()).data.rooms.find(r=>r.id===emptyAcrossUpgrade);
+    assert.equal(row.revision,args.revision+1);
+    assert.equal(row.enabled,args.enabled??true);
+    assert.equal(row.maintenance_locked,args.locked??false);
+  }
+  const occupiedRoom=(await v11.list()).data.rooms.find(r=>r.id===two);
+  const v11Other=await client(afterOrigin,'synthetic-c04',scopeB);
+  const occupiedBefore=await mutationSnapshot();
+  for(const [action,args] of [['room.enabled',{enabled:false}],['room.maintenance',{locked:true}]]) {
+    const response=await v11.write(action,{roomId:two,revision:occupiedRoom.revision,...args});
+    assert.equal(response.status,409);
+    assert.equal(response.data.code,'ROOM_HAS_OCCUPANCY');
+  }
+  const cross=await v11Other.write('room.enabled',{roomId:two,revision:occupiedRoom.revision,enabled:false});
+  assert.ok([404,409].includes(cross.status),JSON.stringify(cross));
+  assert.deepEqual(await mutationSnapshot(),occupiedBefore);
+  assert.deepEqual((await v11.list()).data.rooms.find(r=>r.id===two),occupiedRoom);
+
 });

@@ -24,12 +24,12 @@ export async function lockRoomNights(tx: PoolClient, scope: Store, typeId:string
     'SELECT DISTINCT hashtextextended(key,0)::text id FROM unnest($1::text[]) AS key ORDER BY id',[keys]);
   for(const row of hashes.rows) await tx.query('SELECT pg_advisory_xact_lock($1::bigint)',[row.id]);
 }
-export async function requireUnoccupiedRoom(tx:PoolClient,scope:Store,roomId:string,typeId:string) {
+export async function requireUnoccupiedRoom(tx:PoolClient,scope:Store,roomId:string,typeId:string,stateReady=false) {
   await lockRoomType(tx,scope,typeId,true);
   const {rows:[row]}=await tx.query<{ occupied:boolean }>(`SELECT EXISTS(
     SELECT FROM pms_app.reservations
       WHERE (tenant_id,property_id,held_room_id)=($1,$2,$3)
-        AND blocked_until > clock_timestamp()
+        AND ${stateReady ? "pms_app.reservation_blocks(status, begin_at, blocked_until, clock_timestamp(), NULL)" : "blocked_until > clock_timestamp()"}
   ) AS occupied`,[scope.tenantId,scope.propertyId,roomId]);
   return row?.occupied === false;
 }

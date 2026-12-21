@@ -13,7 +13,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -110,7 +110,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     }));
     router.post('/me/catalog', wrap(async (req,res) => {
       const input=body(req);
-      res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>catalogCommand(catalogDb,scope,input,inventoryReady,inventoryWriteFence)));
+      res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>catalogCommand(catalogDb,scope,input,inventoryReady,inventoryWriteFence,stateReady)));
     }));
     if (inventoryReady) {
       const selectedVersion=(req:Request)=>{
@@ -120,32 +120,32 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
       router.get('/properties/:p/reservations',wrap(async(req,res)=>{
         const cursor=req.query.cursor;
         if(cursor!==undefined&&typeof cursor!=='string')throw new InventoryError(422,'INVALID_INVENTORY_INPUT');
-        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,undefined,cursor),
+        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,undefined,cursor,stateReady),
           bookingRoles,uid(req.params.p)));
       }));
       router.get('/properties/:p/reservations/:r',wrap(async(req,res)=>{
         const id=uid(req.params.r);
-        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,id),
+        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,id,undefined,stateReady),
           bookingRoles,uid(req.params.p)));
       }));
       router.get('/properties/:p/availability',wrap(async(req,res)=>{
-        res.json(await inCatalog(req,selectedVersion(req),scope=>availability(catalogDb,scope,req.query),
+        res.json(await inCatalog(req,selectedVersion(req),scope=>availability(catalogDb,scope,req.query,stateReady),
           bookingRoles,uid(req.params.p)));
       }));
       router.post('/properties/:p/reservations',wrap(async(req,res)=>{
         const input=body(req);
         res.status(201).json(await inCatalog(req,choiceVersion(input.selectionVersion),
-          scope=>book(catalogDb,scope,uid(req.get('Idempotency-Key')),input),bookingRoles,uid(req.params.p)));
+          scope=>book(catalogDb,scope,uid(req.get('Idempotency-Key')),input,stateReady),bookingRoles,uid(req.params.p)));
       }));
       router.post('/properties/:p/reservations/:r/assign',wrap(async(req,res)=>{
         const input=body(req),order=uid(req.params.r);
         res.json(await inCatalog(req,choiceVersion(input.selectionVersion),
-          scope=>assign(catalogDb,scope,uid(req.get('Idempotency-Key')),order,input),bookingRoles,uid(req.params.p)));
+          scope=>assign(catalogDb,scope,uid(req.get('Idempotency-Key')),order,input,stateReady),bookingRoles,uid(req.params.p)));
       }));
       router.post('/properties/:p/maintenance',wrap(async(req,res)=>{
         const input=body(req);
         res.status(201).json(await inCatalog(req,choiceVersion(input.selectionVersion),
-          scope=>addMaintenance(catalogDb,scope,uid(req.get('Idempotency-Key')),input),['admin'],uid(req.params.p)));
+          scope=>addMaintenance(catalogDb,scope,uid(req.get('Idempotency-Key')),input,stateReady),['admin'],uid(req.params.p)));
       }));
     }
   }

@@ -51,7 +51,7 @@ export async function listCatalog(db: Database, scope: Scope) {
   });
 }
 
-export async function catalogCommand(db: Database, scope: Scope, data: Record<string,unknown>, inventoryReady = false, inventoryWriteFence = false) {
+export async function catalogCommand(db: Database, scope: Scope, data: Record<string,unknown>, inventoryReady = false, inventoryWriteFence = false, stateReady = false) {
   const operationId = uid(data.operationId);
   if (data.action==='floor.create' || data.action==='room_type.create') {
     const table=data.action==='floor.create'?'floors':'room_types';
@@ -98,14 +98,14 @@ export async function catalogCommand(db: Database, scope: Scope, data: Record<st
             WHERE (tenant_id,property_id,id)=($1,$2,$3)`,[scope.tenantId,scope.propertyId,fields.id]);
           if (!current) throw new CatalogError(409,'ROOM_NOT_AVAILABLE_OR_CHANGED');
           if (protectsAvailability) {
-            if (!await requireUnoccupiedRoom(tx,scope,input.id,current.room_type_id)) {
+            if (!await requireUnoccupiedRoom(tx,scope,input.id,current.room_type_id,stateReady)) {
               throw new CatalogError(409,'ROOM_HAS_OCCUPANCY');
             }
           } else await lockRoomType(tx,scope,current.room_type_id,true);
         }
       }
       if (inventoryWriteFence && (field==='enabled' || field==='maintenance_locked')) {
-        await tx.query("SELECT set_config('pms.inventory_write_version', '0007', true)");
+        await tx.query("SELECT set_config('pms.inventory_write_version', $1, true)",[stateReady ? "0008" : "0007"]);
       }
       const { rows:[room] }=await tx.query<{revision:number}>(`UPDATE pms_app.rooms
        SET ${field==='manual_rate_cents' ? '' : field+'=$5, '}revision=revision+1 WHERE (tenant_id,property_id,id,revision)=($1,$2,$3,$4)
