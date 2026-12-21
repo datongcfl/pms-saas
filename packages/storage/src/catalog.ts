@@ -87,6 +87,9 @@ export async function catalogCommand(db: Database, scope: Scope, data: Record<st
   const input={id:uid(data.roomId),revision:revision(data.revision),value};
   return runPropertyCommand(db,scope,{
     name:'catalog.'+data.action,roles,async execute(tx, fields) {
+      // C06 must replace this closed gate within the same authoritative
+      // room/inventory transaction; missing occupancy is never proof of absence.
+      if (field==='enabled' && fields.value===false) throw new CatalogError(409,'OCCUPANCY_NOT_VERIFIED');
       const { rows:[room] }=await tx.query<{revision:number}>(`UPDATE pms_app.rooms
        SET ${field==='manual_rate_cents' ? '' : field+'=$5, '}revision=revision+1 WHERE (tenant_id,property_id,id,revision)=($1,$2,$3,$4)
        RETURNING revision`,[scope.tenantId,scope.propertyId,fields.id,fields.revision,...(field==='manual_rate_cents'?[]:[fields.value])]);

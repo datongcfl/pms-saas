@@ -26,5 +26,11 @@ GRANT SELECT,INSERT,UPDATE ON pms_app.room_manual_rates TO pms_web_runtime;
 CREATE POLICY c05_admin_only ON pms_app.room_manual_rates TO pms_web_runtime
  USING (pms_app.employee_can_access(tenant_id,property_id,true))
  WITH CHECK (pms_app.employee_can_access(tenant_id,property_id,true));
+-- Catalog identities and scope columns are write-once; no hard-delete grant.
+REVOKE UPDATE, DELETE ON pms_app.floors, pms_app.room_types, pms_app.rooms FROM pms_web_runtime;
+GRANT UPDATE (code, display_name) ON pms_app.floors, pms_app.room_types TO pms_web_runtime;
+GRANT UPDATE (room_no, enabled, maintenance_locked, revision) ON pms_app.rooms TO pms_web_runtime;
+REVOKE UPDATE, DELETE ON pms_app.room_manual_rates FROM pms_web_runtime;
+GRANT UPDATE (cents) ON pms_app.room_manual_rates TO pms_web_runtime;
 INSERT INTO pms_meta.schema_migrations(version) VALUES ('0005');
 

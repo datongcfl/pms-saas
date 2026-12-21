@@ -91,6 +91,19 @@ test('C05 isolated catalog commands through 2 real browser origins and PostgreSQ
   await root.query("INSERT INTO pms_app.room_types VALUES ($1,$2,$3,'old type')",[...k,oldType]);
   await root.query("INSERT INTO pms_app.rooms VALUES ($1,$2,$3,'099',$4,$5)",[...k,oldRoom,oldFloor,oldType]);
   await upgrade('0005'); await upgrade('0005');
+  // Inspect effective role grants without trying a prohibited mutation.
+  const fields=await root.query(`SELECT c.column_name,has_column_privilege($1,
+      'pms_app.'||c.table_name,c.column_name,'UPDATE') AS allowed
+    FROM information_schema.columns c WHERE c.table_schema='pms_app'
+    AND c.table_name IN ('floors','room_types','rooms','room_manual_rates')
+    AND c.column_name IN ('tenant_id','property_id','id','room_id')`,[names[1]]);
+  assert.equal(fields.rowCount,12);
+  assert.ok(fields.rows.every(row=>!row.allowed));
+  const deletes=await root.query(`SELECT has_table_privilege($1,'pms_app.'||name,'DELETE') AS allowed
+    FROM unnest(ARRAY['floors','room_types','rooms','room_manual_rates']) name`,[names[1]]);
+  assert.ok(deletes.rows.every(row=>!row.allowed));
+  // Fixed synthetic disabled row for read-path coverage only; not occupancy evidence.
+  await root.query('UPDATE pms_app.rooms SET enabled=false WHERE id=$1',[oldRoom]);
   const cwd=await sandbox(t);
   const jobs=[];
   const browser=await chromium.launch({executablePath:process.env.PMS_C01_CHROMIUM_BINARY||undefined});
@@ -140,6 +153,7 @@ test('C05 isolated catalog commands through 2 real browser origins and PostgreSQ
     const old=(await a.list()).data;
     assert.equal(old.rooms[0].id,oldRoom);
     assert.equal(old.rooms[0].room_no,'099');
+    assert.equal(old.rooms[0].enabled,false);
     assert.equal(old.floors[0].code,'OLD-'+oldFloor.toUpperCase());
     async function ids(user) {
       const f=await user.write('floor.create',{code:'g1',displayName:'Floor one'});
@@ -165,11 +179,18 @@ test('C05 isolated catalog commands through 2 real browser origins and PostgreSQ
     assert.equal((await a.write('room.maintenance',{roomId:id,revision:2,locked:true})).status,200);
     assert.equal((await a.write('room.manual_rate',{roomId:id,revision:3,cents:'4500'})).status,422);
     assert.equal((await a.write('room.manual_rate',{roomId:id,revision:3,cents:4500})).status,200);
-    assert.equal((await a.write('room.enabled',{roomId:id,revision:4,enabled:false})).status,200);
+    const disableId=randomUUID();
+    const disable=await a.write('room.enabled',{roomId:id,revision:4,enabled:false},disableId);
+    assert.equal(disable.status,409);
+    assert.equal(disable.data.code,'OCCUPANCY_NOT_VERIFIED');
+    assert.equal((await a.write('room.enabled',{roomId:id,revision:4,enabled:false},disableId)).data.code,'OCCUPANCY_NOT_VERIFIED');
+    assert.equal((await root.query('SELECT count(*)::int AS n FROM pms_app.operations WHERE operation_id=$1',[disableId])).rows[0].n,0);
+    assert.equal((await a.list()).data.rooms.find(row=>row.id===id).revision,4);
+    assert.equal((await a.write('room.enabled',{roomId:id,revision:4,enabled:true})).status,200);
     assert.equal((await a.write('room.maintenance',{roomId:id,revision:2,locked:false})).status,409);
     const saved=(await a.list()).data.rooms.find(x=>x.id===id);
     assert.deepEqual(saved,{id,room_no:'201',floor_id:defs.floorId,room_type_id:defs.roomTypeId,
-      enabled:false,maintenance_locked:true,manual_rate_cents:4500,revision:5});
+      enabled:true,maintenance_locked:true,manual_rate_cents:4500,revision:5});
     assert.equal((await b.write('room.enabled',{roomId:id,revision:5,enabled:true})).status,409);
     assert.equal((await b.list()).data.rooms.some(x=>x.id===id),false);
     const oldSelection=a.version();
