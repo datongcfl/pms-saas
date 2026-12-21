@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import type { Database } from '../../../packages/storage/src/postgres.js';
+import { addMaintenance,assign,availability,book,bookingRoles,InventoryError,reservations } from '../../../packages/storage/src/inventory.js';
 import { CatalogError, catalogCommand, listCatalog } from '../../../packages/storage/src/catalog.js';
 import { CommandError } from '../../../packages/storage/src/command.js';
 import { PropertyScopeError } from '../../../packages/storage/src/scope.js';
 import { identityTransaction } from '../../../packages/identity/src/transaction.js';
-import { requireStoreAdmin, authenticate, logout, selectProperty, sessionView } from '../../../packages/identity/src/sessions.js';
+import { requireStoreRoles, authenticate, logout, selectProperty, sessionView } from '../../../packages/identity/src/sessions.js';
 import { changeAccess, claimInvite, invite, staff } from '../../../packages/identity/src/staff.js';
 import { recover } from '../../../packages/identity/src/recovery.js';
-import { choiceVersion, IdentityError, uid } from '../../../packages/identity/src/types.js';
+import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/identity/src/types.js';
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -96,8 +97,9 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     // transaction, so switch/logout cannot race the authorized command.
     const inCatalog = <T>(req: Request, version: number, run: (s: {
       tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number;
-    }) => Promise<T>) => identityTransaction(db, async tx => {
-      const { s, scope } = await requireStoreAdmin(tx, cookie(req), version);
+    }) => Promise<T>, roles:readonly Role[]=['admin'], expectedProperty?:string) => identityTransaction(db, async tx => {
+      const { s, scope } = await requireStoreRoles(tx, cookie(req), version,roles);
+      if (expectedProperty && expectedProperty!==scope.property_id) throw new InventoryError(409,'STORE_SELECTION_CHANGED');
       return run({tenantId: scope.tenant_id, propertyId: scope.property_id, actorId:s.user_id,
         authorizationVersion:scope.membership_version, propertyVersion:scope.property_version});
     });
@@ -108,8 +110,44 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     }));
     router.post('/me/catalog', wrap(async (req,res) => {
       const input=body(req);
-      res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>catalogCommand(catalogDb,scope,input)));
+      res.json(await inCatalog(req,choiceVersion(input.selectionVersion),scope=>catalogCommand(catalogDb,scope,input,inventoryReady)));
     }));
+    if (inventoryReady) {
+      const selectedVersion=(req:Request)=>{
+        const value=req.query.selectionVersion;
+        return choiceVersion(typeof value==='string'&&/^\d+$/.test(value)?Number(value):NaN);
+      };
+      router.get('/properties/:p/reservations',wrap(async(req,res)=>{
+        const cursor=req.query.cursor;
+        if(cursor!==undefined&&typeof cursor!=='string')throw new InventoryError(422,'INVALID_INVENTORY_INPUT');
+        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,undefined,cursor),
+          bookingRoles,uid(req.params.p)));
+      }));
+      router.get('/properties/:p/reservations/:r',wrap(async(req,res)=>{
+        const id=uid(req.params.r);
+        res.json(await inCatalog(req,selectedVersion(req),scope=>reservations(catalogDb,scope,id),
+          bookingRoles,uid(req.params.p)));
+      }));
+      router.get('/properties/:p/availability',wrap(async(req,res)=>{
+        res.json(await inCatalog(req,selectedVersion(req),scope=>availability(catalogDb,scope,req.query),
+          bookingRoles,uid(req.params.p)));
+      }));
+      router.post('/properties/:p/reservations',wrap(async(req,res)=>{
+        const input=body(req);
+        res.status(201).json(await inCatalog(req,choiceVersion(input.selectionVersion),
+          scope=>book(catalogDb,scope,uid(req.get('Idempotency-Key')),input),bookingRoles,uid(req.params.p)));
+      }));
+      router.post('/properties/:p/reservations/:r/assign',wrap(async(req,res)=>{
+        const input=body(req),order=uid(req.params.r);
+        res.json(await inCatalog(req,choiceVersion(input.selectionVersion),
+          scope=>assign(catalogDb,scope,uid(req.get('Idempotency-Key')),order,input),bookingRoles,uid(req.params.p)));
+      }));
+      router.post('/properties/:p/maintenance',wrap(async(req,res)=>{
+        const input=body(req);
+        res.status(201).json(await inCatalog(req,choiceVersion(input.selectionVersion),
+          scope=>addMaintenance(catalogDb,scope,uid(req.get('Idempotency-Key')),input),['admin'],uid(req.params.p)));
+      }));
+    }
   }
 
   router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
@@ -120,11 +158,11 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     if (error instanceof PropertyScopeError && error.code==='SCOPE_DENIED') {
       res.status(403).json({code:'SCOPE_DENIED',request_id:res.locals.requestId}); return;
     }
-    if (error instanceof IdentityError || error instanceof CatalogError) { res.status(error.status).json({ code: error.code, request_id: res.locals.requestId }); return; }
+    if (error instanceof IdentityError || error instanceof CatalogError || error instanceof InventoryError) { res.status(error.status).json({ code: error.code, request_id: res.locals.requestId }); return; }
     const kind = error && typeof error === 'object' ? error as { type?: string; code?: string } : {};
     if (kind.type === 'entity.parse.failed') { res.status(400).json({ code: 'INVALID_JSON', request_id: res.locals.requestId }); return; }
     if (kind.type === 'entity.too.large') { res.status(413).json({ code: 'BODY_TOO_LARGE', request_id: res.locals.requestId }); return; }
-    if (catalogDb && _req.path==='/me/catalog' && (kind.code==='23505' || kind.code==='23503'
+    if (catalogDb && (_req.path==='/me/catalog' || (inventoryReady && _req.path.startsWith('/properties/'))) && (kind.code==='23505' || kind.code==='23503'
       || kind.code==='40P01' || kind.code==='40001')) {
       res.status(409).json({code:'CATALOG_CONFLICT',request_id:res.locals.requestId}); return;
     }

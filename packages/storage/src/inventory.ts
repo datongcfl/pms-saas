@@ -1,0 +1,146 @@
+import { randomUUID } from 'node:crypto';
+import type { PoolClient } from 'pg';
+import { uid } from '../../identity/src/types.js';
+import { runPropertyCommand } from './command.js';
+import { lockRoomNights,lockRoomType,type Store } from './inventory-locks.js';
+import type { Database } from './postgres.js';
+import { withEmployeeScope } from './scope.js';
+
+export const bookingRoles=['admin','manager','frontdesk'] as const;
+type Scope=Parameters<typeof withEmployeeScope>[1];
+export class InventoryError extends Error {
+  constructor(readonly status:number,readonly code:string) {super(code);}
+}
+const invalid=()=>new InventoryError(422,'INVALID_INVENTORY_INPUT');
+const conflict=()=>new InventoryError(409,'INVENTORY_CONFLICT');
+const day=86400000;
+const cleanMinutes=30; // C06 foundation buffer; B01 owns duration/rate configuration.
+
+function local(value:unknown,minute:boolean):number {
+  const format=minute?/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/:/^\d{4}-\d{2}-\d{2}$/;
+  if(typeof value!=='string'||!format.test(value))throw invalid();
+  const civil=minute?value:value+'T00:00';
+  const n=Date.parse(civil+':00+08:00');
+  if(!Number.isFinite(n)||new Date(n+8*3600000).toISOString().slice(0,16)!==civil)throw invalid();
+  return n;
+}
+function period(input:Record<string,unknown>) {
+  const kind=input.kind;
+  if(kind!=='overnight'&&kind!=='hourly')throw invalid();
+  const hourly=kind==='hourly';
+  const start=local(input.begin,hourly),finish=local(input.end,hourly);
+  if(finish<=start||finish-start>(hourly?day:31*day))throw invalid();
+  const begin=new Date(start).toISOString(),end=new Date(finish).toISOString();
+  return {kind,begin,end,until:new Date(finish+(hourly?cleanMinutes*60000:0)).toISOString()};
+}
+function channel(value:unknown) {
+  if(typeof value!=='string'||! /^[A-Z0-9][A-Z0-9_-]{0,31}$/.test(value))throw invalid();
+  return value;
+}
+function external(value:unknown) {
+  if(value===null||value===undefined)return null;
+  if(typeof value!=='string'||value.length>128||!value.trim()||/[\x00-\x1f\x7f]/.test(value))throw invalid();
+  return value; // Raw opaque channel ID; do not fold whitespace or case.
+}
+function revision(value:unknown) {
+  if(typeof value!=='number'||!Number.isInteger(value)||value<1||value>=2147483647)throw invalid();
+  return value;
+}
+async function candidates(tx:PoolClient, scope:Store, typeId:string, begin:string, until:string,
+  roomId:string|null=null, currentReservation:string|null=null) {
+  return (await tx.query<{id:string;room_no:string}>(`SELECT r.id,r.room_no FROM pms_app.rooms r
+     WHERE (r.tenant_id,r.property_id,r.room_type_id)=($1,$2,$3) AND r.enabled AND NOT r.maintenance_locked
+       AND ($6::uuid IS NULL OR r.id=$6)
+       AND NOT EXISTS(SELECT 1 FROM pms_app.reservations v
+         WHERE (v.tenant_id,v.property_id,v.held_room_id)=(r.tenant_id,r.property_id,r.id)
+         AND ($7::uuid IS NULL OR v.id<>$7) AND v.begin_at<$5::timestamptz AND v.blocked_until>$4::timestamptz)
+       AND NOT EXISTS(SELECT 1 FROM pms_app.room_maintenance_periods m
+         WHERE (m.tenant_id,m.property_id,m.room_id)=(r.tenant_id,r.property_id,r.id)
+         AND m.begin_at<$5::timestamptz AND m.end_at>$4::timestamptz)
+     ORDER BY r.room_no,r.id`,[scope.tenantId,scope.propertyId,typeId,begin,until,roomId,currentReservation])).rows;
+}
+
+export function book(db:Database,scope:Scope,operationId:string,input:Record<string,unknown>) {
+  const range=period(input);
+  const data={...range,typeId:uid(input.roomTypeId),roomId:input.roomId==null?null:uid(input.roomId),
+    channel:channel(input.channel),channelOrderNo:external(input.channelOrderNo)};
+  return runPropertyCommand(db,scope,{name:'inventory.book',roles:bookingRoles,async execute(tx) {
+    await lockRoomType(tx,scope,data.typeId);
+    await lockRoomNights(tx,scope,data.typeId,data.begin,data.until);
+    const [free]=await candidates(tx,scope,data.typeId,data.begin,data.until,data.roomId);
+    if(!free)throw conflict();
+    const id=randomUUID();
+    await tx.query(`INSERT INTO pms_app.reservations
+      (tenant_id,property_id,id,room_type_id,held_room_id,assigned_room_id,begin_at,end_at,blocked_until,kind,channel,channel_order_no)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [scope.tenantId,scope.propertyId,id,data.typeId,free.id,data.roomId,data.begin,data.end,data.until,
+      data.kind,data.channel,data.channelOrderNo]);
+    return {receipt:{id,revision:1,assignedRoomId:data.roomId},event:{topic:'inventory.changed',subjectId:id}};
+  }},operationId,data);
+}
+type ReservationKey={room_type_id:string;begin_at:Date;blocked_until:Date};
+export function assign(db:Database,scope:Scope,operationId:string,order:string,input:Record<string,unknown>) {
+  const data={id:uid(order),roomId:uid(input.roomId),revision:revision(input.revision)};
+  return runPropertyCommand(db,scope,{name:'inventory.assign',roles:bookingRoles,async execute(tx) {
+    const key=[scope.tenantId,scope.propertyId,data.id];
+    const {rows:[old]}=await tx.query<ReservationKey>(`SELECT room_type_id,begin_at,blocked_until FROM pms_app.reservations
+      WHERE (tenant_id,property_id,id)=($1,$2,$3)`,key);
+    if(!old)throw conflict();
+    const begin=old.begin_at.toISOString(),until=old.blocked_until.toISOString();
+    await lockRoomType(tx,scope,old.room_type_id);
+    await lockRoomNights(tx,scope,old.room_type_id,begin,until);
+    const [free]=await candidates(tx,scope,old.room_type_id,begin,until,data.roomId,data.id);
+    if(!free)throw conflict();
+    const {rows:[updated]}=await tx.query<{revision:number}>(`UPDATE pms_app.reservations
+      SET held_room_id=$4,assigned_room_id=$4,revision=revision+1
+      WHERE (tenant_id,property_id,id,revision)=($1,$2,$3,$5) RETURNING revision`,
+    [...key,data.roomId,data.revision]);
+    if(!updated)throw conflict();
+    return {receipt:{id:data.id,revision:updated.revision,assignedRoomId:data.roomId},
+      event:{topic:'inventory.changed',subjectId:data.id}};
+  }},operationId,data);
+}
+export function addMaintenance(db:Database,scope:Scope,operationId:string,input:Record<string,unknown>) {
+  const begin=local(input.begin,true),end=local(input.end,true);
+  if(end<=begin||end-begin>31*day)throw invalid();
+  const data={roomId:uid(input.roomId),begin:new Date(begin).toISOString(),end:new Date(end).toISOString()};
+  return runPropertyCommand(db,scope,{name:'inventory.maintenance',roles:['admin'],async execute(tx) {
+    const key=[scope.tenantId,scope.propertyId,data.roomId];
+    const {rows:[room]}=await tx.query<{room_type_id:string}>(`SELECT room_type_id FROM pms_app.rooms
+      WHERE (tenant_id,property_id,id)=($1,$2,$3)`,key);
+    if(!room)throw conflict();
+    await lockRoomType(tx,scope,room.room_type_id);
+    await lockRoomNights(tx,scope,room.room_type_id,data.begin,data.end);
+    const [free]=await candidates(tx,scope,room.room_type_id,data.begin,data.end,data.roomId);
+    if(!free)throw conflict();
+    const id=randomUUID();
+    await tx.query(`INSERT INTO pms_app.room_maintenance_periods
+      (tenant_id,property_id,room_id,id,begin_at,end_at) VALUES($1,$2,$3,$4,$5,$6)`,[...key,id,data.begin,data.end]);
+    return {receipt:{id},event:{topic:'inventory.changed',subjectId:data.roomId}};
+  }},operationId,data);
+}
+
+const select=`SELECT id,room_type_id,assigned_room_id,kind,begin_at,end_at,channel,channel_order_no,revision
+ FROM pms_app.reservations`;
+export function reservations(db:Database,scope:Scope,id?:string, cursor?:string) {
+  return withEmployeeScope(db,scope,async (tx,roles)=>{
+    if(!roles.some(role=>bookingRoles.some(allowed=>allowed===role)))throw new InventoryError(403,'INVENTORY_ROLE_REQUIRED');
+    if(id) {
+      const {rows:[row]}=await tx.query(select+' WHERE id=$1',[uid(id)]);
+      if(!row)throw new InventoryError(404,'RESERVATION_NOT_AVAILABLE');
+      return row;
+    }
+    const page=(await tx.query(select+' WHERE ($1::uuid IS NULL OR id>$1) ORDER BY id LIMIT 51',[cursor?uid(cursor):null])).rows;
+    const rows=page.slice(0,50);
+    return {reservations:rows,nextCursor:page.length>50?rows[49].id:null};
+  });
+}
+export function availability(db:Database,scope:Scope,input:Record<string,unknown>) {
+  const range=period(input),typeId=uid(input.roomTypeId);
+  return withEmployeeScope(db,scope,async(tx,roles)=>{
+    if(!roles.some(role=>bookingRoles.some(allowed=>allowed===role)))throw new InventoryError(403,'INVENTORY_ROLE_REQUIRED');
+    const rooms=await candidates(tx,scope,typeId,range.begin,range.until);
+    return {available:rooms.length,rooms};
+  });
+}
+

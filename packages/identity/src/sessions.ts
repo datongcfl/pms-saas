@@ -110,15 +110,17 @@ export async function selectProperty(db: Database, token: unknown, tenant: strin
   });
 }
 
-export async function requireStoreAdmin(db: PoolClient, token: unknown, version: number) {
+export async function requireStoreRoles(db: PoolClient, token: unknown, version: number, roles: readonly Role[]) {
   const s = await session(db, token, true);
   if (s.selection_version !== version) throw new IdentityError(409, 'STORE_SELECTION_CHANGED');
   const scope = matchingSelection(s, await properties(db, s.user_id));
-  if (!scope || !scope.roles.includes('admin')) throw new IdentityError(403, 'STORE_ADMIN_REQUIRED');
+  if (!scope || !scope.roles.some(role=>roles.includes(role))) throw new IdentityError(403, roles.length===1 && roles[0]==='admin' ? 'STORE_ADMIN_REQUIRED' : 'STORE_ROLE_REQUIRED');
   const held = await db.query(
     'SELECT 1 FROM pms_identity.property_access WHERE tenant_id=$1 AND property_id=$2 AND user_id=$3 AND version=$4 AND enabled FOR SHARE',
     [scope.tenant_id, scope.property_id, s.user_id, scope.property_version],
   );
-  if (held.rowCount !== 1) throw new IdentityError(403, 'STORE_ADMIN_REQUIRED');
+  if (held.rowCount !== 1) throw new IdentityError(403, roles.length===1 && roles[0]==='admin' ? 'STORE_ADMIN_REQUIRED' : 'STORE_ROLE_REQUIRED');
   return { s, scope };
 }
+
+export const requireStoreAdmin=(db:PoolClient,token:unknown,version:number)=>requireStoreRoles(db,token,version,['admin']);

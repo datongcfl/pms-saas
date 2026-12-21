@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import pg from 'pg';
+import { chromium } from 'playwright';
+import { hashPassword } from '../../dist/server/packages/identity/src/secrets.js';
+
+import { api, freePort, migrations, nodeProcess, sandbox } from '../helpers/process.mjs';
+
+test('C06 continuous inventory, real two-instance last-room contention and authoritative disable', async t => {
+  const url = new URL(process.env.PMS_C02_TEST_ADMIN_URL);
+  assert.equal(url.hostname, '127.0.0.1');
+  assert.match(url.pathname, /^\/pms_c0[1234]_[a-z0-9_]+$/);
+  assert.equal(url.search + url.hash, '');
+  const admin = new pg.Client({connectionString:url.href}); await admin.connect();
+  const suffix = process.pid + '_' + Date.now();
+  const db = 'pms_c06_' + suffix;
+  const names = ['owner','web','auth'].map(n => 'c04_' + n + '_' + suffix);
+  const groups = [];
+  const created = [];
+  const pools = [];
+  const beforeDrop = [];
+  let root, made = false;
+  t.after(async () => {
+    for(const stop of beforeDrop.reverse()) await stop();
+    for(const pool of pools) await pool.end();
+    if(root) await root.end();
+    if(made) await admin.query('DROP DATABASE '+db);
+    for(const role of created.reverse()) await admin.query('DROP ROLE '+role);
+    for(const group of groups.reverse()) await admin.query('DROP ROLE '+group);
+    await admin.end();
+  });
+  for(const [file,pair] of [
+    ['c02',['pms_web_runtime','pms_worker_runtime']],
+    ['c03',['pms_identity_runtime','pms_identity_operator']],
+  ]) {
+    const n = await admin.query('SELECT rolname FROM pg_roles WHERE rolname=ANY($1::text[])',[pair]);
+    assert.ok(n.rowCount===0 || n.rowCount===2);
+    if(!n.rowCount) {
+      await admin.query(await readFile(new URL('../../ops/'+file+'-roles.example.sql',import.meta.url),'utf8'));
+      groups.push(...pair);
+    }
+  }
+  for(const role of names) {
+    await admin.query("CREATE ROLE "+role+" LOGIN PASSWORD 'synthetic_c04_fixture'");
+    created.push(role);
+  }
+  await admin.query('GRANT pms_web_runtime TO '+names[1]);
+  await admin.query('GRANT pms_identity_runtime TO '+names[2]);
+  await admin.query('CREATE DATABASE '+db+' OWNER '+names[0]); made=true;
+  function connection(role) {
+    const u = new URL(url); u.pathname='/'+db;
+    if(role) { u.username=role;u.password='synthetic_c04_fixture'; }
+    return u.href;
+  }
+  root = new pg.Client({connectionString:connection()}); await root.connect();
+  const web = new pg.Pool({connectionString:connection(names[1]),max:3});
+  pools.push(web);
+  async function upgrade(version) {
+    const output = await nodeProcess(migrations,{cwd:process.cwd(),args:['up',version],env:{DATABASE_URL:connection(names[0])}}).exited;
+    assert.equal(output.code,0,output.stderr);
+  }
+  await upgrade('0005'); await upgrade('0006');
+  const actorId=randomUUID();
+  const scopeA={tenantId:randomUUID(),propertyId:randomUUID(),actorId,authorizationVersion:1,propertyVersion:1};
+  const scopeB={...scopeA,tenantId:randomUUID(),propertyId:randomUUID()};
+  await root.query("INSERT INTO pms_app.users(id,account_name) VALUES ($1,'synthetic-c04')",[actorId]);
+  for(const {tenantId,propertyId} of [scopeA,scopeB]) {
+    await root.query("INSERT INTO pms_app.tenants VALUES ($1,'fixture tenant')",[tenantId]);
+    await root.query("INSERT INTO pms_app.properties VALUES ($1,$2,'fixture property')",[tenantId,propertyId]);
+    await root.query('INSERT INTO pms_app.tenant_memberships(tenant_id,user_id) VALUES ($1,$2)',[tenantId,actorId]);
+    await root.query("INSERT INTO pms_app.property_roles VALUES ($1,$2,$3,'admin')",[tenantId,propertyId,actorId]);
+    await root.query('INSERT INTO pms_identity.property_access(tenant_id,property_id,user_id) VALUES ($1,$2,$3)',[tenantId,propertyId,actorId]);
+  }
+  const scopeC={...scopeA,propertyId:randomUUID()};
+  const receptionist=randomUUID();
+  await root.query("INSERT INTO pms_app.properties VALUES ($1,$2,'same customer second property')",[scopeC.tenantId,scopeC.propertyId]);
+  await root.query("INSERT INTO pms_app.property_roles VALUES ($1,$2,$3,'admin')",[scopeC.tenantId,scopeC.propertyId,actorId]);
+  await root.query('INSERT INTO pms_identity.property_access(tenant_id,property_id,user_id) VALUES ($1,$2,$3)',[scopeC.tenantId,scopeC.propertyId,actorId]);
+  await root.query("INSERT INTO pms_app.users(id,account_name) VALUES ($1,'synthetic-c05-reception')",[receptionist]);
+  await root.query('INSERT INTO pms_app.tenant_memberships(tenant_id,user_id) VALUES ($1,$2)',[scopeA.tenantId,receptionist]);
+  await root.query("INSERT INTO pms_app.property_roles VALUES ($1,$2,$3,'frontdesk')",[scopeA.tenantId,scopeA.propertyId,receptionist]);
+  await root.query('INSERT INTO pms_identity.property_access(tenant_id,property_id,user_id) VALUES ($1,$2,$3)',[scopeA.tenantId,scopeA.propertyId,receptionist]);
+  const password='test-c05-fixture-password';
+  const digest=await hashPassword(password);
+  for(const who of [actorId,receptionist]) await root.query('INSERT INTO pms_identity.credentials(user_id,password_digest) VALUES ($1,$2)',[who,digest]);
+  const cwd=await sandbox(t);
+  const jobs=[];
+  const browser=await chromium.launch({executablePath:process.env.PMS_C01_CHROMIUM_BINARY||undefined});
+  const ports=[await freePort(),await freePort()];
+  beforeDrop.push(async()=>{await browser.close();for(const job of jobs) {job.child.kill();await job.exited;}});
+  async function open(port) {
+    const origin='http://127.0.0.1:'+port;
+    const job=nodeProcess(api,{cwd,env:{
+      DATABASE_URL:connection(names[1]),PMS_IDENTITY_DATABASE_URL:connection(names[2]),
+      PMS_HOST:'127.0.0.1',PMS_PORT:String(port),PMS_ORIGIN:origin,
+    }});
+    jobs.push(job);await job.waitFor('PMS_API_LISTENING');
+    return origin;
+  }
+  const origins=await Promise.all(ports.map(open));
+  async function client(origin,account,scope) {
+    const page=await browser.newPage();await page.goto(origin);
+    const call=(path,body,op)=>page.evaluate(async ([path,body,op])=>{
+      const result=await fetch('/api/saas/v1'+path,body===null?{}:{
+        method:'POST',headers:{'Content-Type':'application/json',...(op?{'Idempotency-Key':op}:{})},body:JSON.stringify(body),
+      });
+      return {status:result.status,data:result.status===204?null:await result.json()};
+    },[path,body??null,op??null]);
+    assert.equal((await call('/auth/login',{account,password})).status,204);
+    async function select({tenantId,propertyId}) {
+      const result=await call('/me/properties/select',{tenantId,propertyId});
+      assert.equal(result.status,200);
+      return result.data.selectionVersion;
+    }
+    let selected=await select(scope);
+    return {
+      version:()=>selected,
+      switch:async scope=>{selected=await select(scope);},
+      list:(version=selected)=>call('/me/catalog?selectionVersion='+version),
+      write:(action,p={},op=randomUUID())=>call('/me/catalog',{...p,action,selectionVersion:selected,operationId:op}),
+      inventory:(endpoint,p,op=randomUUID())=>call('/properties/'+scope.propertyId+'/'+endpoint,
+        p===undefined?undefined:{...p,selectionVersion:selected},op),
+      getInventory:(endpoint,q={})=>call('/properties/'+scope.propertyId+'/'+endpoint+'?'+new URLSearchParams({
+        ...q,selectionVersion:String(selected),
+      })),
+      call,
+    };
+  }
+  const a=await client(origins[0],'synthetic-c04',scopeA);
+  const a2=await client(origins[1],'synthetic-c04',scopeA);
+  const b=await client(origins[1],'synthetic-c04',scopeB);
+  const c=await client(origins[0],'synthetic-c04',scopeC);
+  const desk=await client(origins[1],'synthetic-c05-reception',scopeA);
+  async function catalog(user,second=false) {
+    const f=await user.write('floor.create',{code:'G1',displayName:'Floor one'});
+    const r=await user.write('room_type.create',{code:'STD',displayName:'Standard'});
+    assert.equal(f.status,200);assert.equal(r.status,200);
+    const typeId=r.data.id;
+    async function room(roomNo) {
+      const w=await user.write('room.create',{roomNo,floorId:f.data.id,roomTypeId:typeId});
+      assert.equal(w.status,200);return w.data.id;
+    }
+    return {typeId,one:await room('101'),...(second?{two:await room('102')}:{ }),room};
+  }
+  const aa=await catalog(a),bb=await catalog(b),cc=await catalog(c);
+  const booking=(roomTypeId,begin,end,add={})=>({roomTypeId,begin,end,kind:'overnight',channel:'FIXTURE',...add});
+  const last=booking(aa.typeId,'2032-04-10','2032-04-12');
+  const contenders=Array.from({length:20},(_,i)=>({user:i%2?a:a2,op:randomUUID()}));
+  const results=await Promise.all(contenders.map(({user,op})=>user.inventory('reservations',last,op)));
+  assert.equal(results.filter(r=>r.status===201).length,1,JSON.stringify(results));
+  assert.equal(results.filter(r=>r.status===409).length,19,JSON.stringify(results));
+  const winner=results.findIndex(r=>r.status===201), held=results[winner].data;
+  assert.equal(held.assignedRoomId,null);
+  assert.deepEqual((await contenders[winner].user.inventory('reservations',last,contenders[winner].op)).data,held);
+  const heldView=(await a.getInventory('reservations/'+held.id)).data;
+  assert.equal(heldView.assigned_room_id,null);
+  assert.equal(Object.hasOwn(heldView,'held_room_id'),false);
+  assert.equal((await b.getInventory('reservations/'+held.id)).status,404);
+  assert.equal((await desk.getInventory('availability',last)).data.available,0);
+  assert.equal((await b.inventory('reservations',booking(bb.typeId,'2032-04-10','2032-04-12',{channelOrderNo:'OTA 01 '}))).status,201);
+  assert.equal((await c.inventory('reservations',booking(cc.typeId,'2032-04-10','2032-04-12',{channelOrderNo:'OTA 01 '}))).status,201);
+  assert.equal((await c.inventory('reservations',booking(cc.typeId,'2032-04-12','2032-04-13',{channelOrderNo:'OTA 01 '}))).status,409);
+  assert.equal((await b.getInventory('reservations')).data.reservations[0].channel_order_no,'OTA 01 ');
+  assert.equal((await a.write('room.enabled',{roomId:aa.one,revision:1,enabled:false})).data.code,'ROOM_HAS_OCCUPANCY');
+  const two=await aa.room('102');
+  assert.equal((await a.inventory('reservations/'+held.id+'/assign',{roomId:aa.one,revision:1})).status,200);
+  assert.equal((await desk.inventory('reservations/'+held.id+'/assign',{roomId:two,revision:2})).status,200);
+  assert.equal((await a.getInventory('reservations/'+held.id)).data.assigned_room_id,two);
+  // Whole-stay continuity: available 101 on night two only, 102 on night one only.
+  assert.equal((await a.inventory('reservations',booking(aa.typeId,'2032-05-10','2032-05-11',{roomId:aa.one}))).status,201);
+  assert.equal((await a.inventory('reservations',booking(aa.typeId,'2032-05-11','2032-05-12',{roomId:two}))).status,201);
+  assert.equal((await a.getInventory('availability',booking(aa.typeId,'2032-05-10','2032-05-11'))).data.available,1);
+  assert.equal((await a.getInventory('availability',booking(aa.typeId,'2032-05-11','2032-05-12'))).data.available,1);
+  assert.equal((await a.inventory('reservations',booking(aa.typeId,'2032-05-10','2032-05-12'))).status,409);
+
+  assert.equal((await a.inventory('maintenance',{roomId:aa.one,begin:'2032-06-10T00:00',end:'2032-06-11T00:00'})).status,201);
+  assert.equal((await desk.inventory('maintenance',{roomId:aa.one,begin:'2032-06-11T00:00',end:'2032-06-12T00:00'})).status,403);
+  assert.equal((await desk.inventory('reservations',booking(aa.typeId,'2032-06-10','2032-06-11',{roomId:aa.one}))).status,409);
+  assert.equal((await desk.inventory('reservations',booking(aa.typeId,'2032-06-11','2032-06-12',{roomId:aa.one}))).status,201);
+  const hourly=(begin,end)=>({roomTypeId:aa.typeId,roomId:aa.one,kind:'hourly',channel:'FIXTURE',begin,end});
+  assert.equal((await desk.inventory('reservations',hourly('2032-07-10T23:30','2032-07-11T00:30'))).status,201);
+  assert.equal((await desk.inventory('reservations',hourly('2032-07-11T00:59','2032-07-11T01:30'))).status,409);
+  assert.equal((await desk.inventory('reservations',hourly('2032-07-11T01:00','2032-07-11T02:00'))).status,201);
+
+  const vacant=await aa.room('103');
+  const inRace=await desk.inventory('reservations',booking(aa.typeId,'2032-08-10','2032-08-11',{roomId:aa.one}));
+  assert.equal(inRace.status,201);
+  const [assignment,disabled]=await Promise.all([
+    a2.inventory('reservations/'+inRace.data.id+'/assign',{roomId:vacant,revision:1}),
+    a.write('room.enabled',{roomId:vacant,revision:1,enabled:false}),
+  ]);
+  assert.deepEqual([assignment.status,disabled.status].sort(),[200,409]);
+  if(assignment.status===200) assert.equal(disabled.data.code,'ROOM_HAS_OCCUPANCY');
+  const after=(await a.list()).data.rooms.find(r=>r.id===vacant);
+  assert.equal(after.enabled,assignment.status===200);
+  const freeRoom=await aa.room('104');
+  assert.equal((await a.write('room.enabled',{roomId:freeRoom,revision:1,enabled:false})).status,200);
+  assert.equal((await a.list()).data.rooms.find(r=>r.id===freeRoom).enabled,false);
+  assert.equal((await desk.inventory('reservations',booking(aa.typeId,'2032-08-12','2032-08-13',{roomId:freeRoom}))).status,409);
+});

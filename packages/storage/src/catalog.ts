@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { uid } from '../../identity/src/types.js';
+import { lockRoomType,requireUnoccupiedRoom } from './inventory-locks.js';
 import type { Database } from './postgres.js';
 import { runPropertyCommand } from './command.js';
 import { withEmployeeScope } from './scope.js';
@@ -50,7 +51,7 @@ export async function listCatalog(db: Database, scope: Scope) {
   });
 }
 
-export async function catalogCommand(db: Database, scope: Scope, data: Record<string,unknown>) {
+export async function catalogCommand(db: Database, scope: Scope, data: Record<string,unknown>, inventoryReady = false) {
   const operationId = uid(data.operationId);
   if (data.action==='floor.create' || data.action==='room_type.create') {
     const table=data.action==='floor.create'?'floors':'room_types';
@@ -87,9 +88,22 @@ export async function catalogCommand(db: Database, scope: Scope, data: Record<st
   const input={id:uid(data.roomId),revision:revision(data.revision),value};
   return runPropertyCommand(db,scope,{
     name:'catalog.'+data.action,roles,async execute(tx, fields) {
-      // C06 must replace this closed gate within the same authoritative
-      // room/inventory transaction; missing occupancy is never proof of absence.
-      if (field==='enabled' && fields.value===false) throw new CatalogError(409,'OCCUPANCY_NOT_VERIFIED');
+      if (field==='enabled' || field==='maintenance_locked') {
+        const protectsAvailability=field==='enabled' ? fields.value===false : fields.value===true;
+        if (!inventoryReady && field==='enabled' && fields.value===false) {
+          throw new CatalogError(409,'OCCUPANCY_NOT_VERIFIED');
+        }
+        if (inventoryReady) {
+          const {rows:[current]}=await tx.query<{room_type_id:string}>(`SELECT room_type_id FROM pms_app.rooms
+            WHERE (tenant_id,property_id,id)=($1,$2,$3)`,[scope.tenantId,scope.propertyId,fields.id]);
+          if (!current) throw new CatalogError(409,'ROOM_NOT_AVAILABLE_OR_CHANGED');
+          if (protectsAvailability) {
+            if (!await requireUnoccupiedRoom(tx,scope,input.id,current.room_type_id)) {
+              throw new CatalogError(409,'ROOM_HAS_OCCUPANCY');
+            }
+          } else await lockRoomType(tx,scope,current.room_type_id,true);
+        }
+      }
       const { rows:[room] }=await tx.query<{revision:number}>(`UPDATE pms_app.rooms
        SET ${field==='manual_rate_cents' ? '' : field+'=$5, '}revision=revision+1 WHERE (tenant_id,property_id,id,revision)=($1,$2,$3,$4)
        RETURNING revision`,[scope.tenantId,scope.propertyId,fields.id,fields.revision,...(field==='manual_rate_cents'?[]:[fields.value])]);
