@@ -23,7 +23,7 @@ async function main(): Promise<void> {
   let identity: Database | undefined;
   try {
     const version = await databaseVersion(database, 'pms_web_runtime');
-    if (!(version === '0003' || (version === '0002' && allowC02) || (version === '0001' && allowC01))) {
+    if (!((version === '0003' || version === '0004') || (version === '0002' && allowC02) || (version === '0001' && allowC01))) {
       await database.end();
       console.error('PMS_DATABASE_NOT_READY: check PostgreSQL and run npm run db:migrate');
       process.exitCode = 1;
@@ -32,10 +32,10 @@ async function main(): Promise<void> {
 
     const app = express().disable('x-powered-by');
     let binding: string | undefined;
-    if (version === '0003') {
+    if ((version === '0003' || version === '0004')) {
       const auth = identityConfig(process.env, config.host, config.port);
       identity = openDatabase(auth.databaseUrl);
-      if (await databaseVersion(identity, 'pms_identity_runtime') !== '0003') {
+      if (await databaseVersion(identity, 'pms_identity_runtime') !== version) {
         throw new Error('IDENTITY_DB_NOT_READY');
       }
       binding = await databaseBinding(database);
@@ -47,7 +47,7 @@ async function main(): Promise<void> {
       let ready = await databaseVersion(database, 'pms_web_runtime') === version;
       if (ready && identity) {
         try {
-          ready = await databaseVersion(identity, 'pms_identity_runtime') === '0003'
+          ready = await databaseVersion(identity, 'pms_identity_runtime') === version
             && binding === await databaseBinding(identity) && binding === await databaseBinding(database);
         } catch { ready = false; }
       }
