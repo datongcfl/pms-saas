@@ -15,7 +15,7 @@ const conflict=()=>new InventoryError(409,'FOLIO_CONFLICT');
 const kinds=['booking_deposit','stay_deposit','room_payment'] as const;
 type Category=typeof kinds[number];
 function category(v:unknown):Category {if(!kinds.includes(v as Category))throw new InventoryError(422,'INVALID_CATEGORY');return v as Category;}
-function method(v:unknown) {if(!['cash','wechat','alipay','card','company'].includes(v as string))throw new InventoryError(422,'INVALID_METHOD');return v as string;}
+function method(v:unknown) {if(!['cash','wechat','alipay','card'].includes(v as string))throw new InventoryError(422,'INVALID_METHOD');return v as string;}
 async function entry(tx:PoolClient,s:Scope,r:string,cat:Category,amount:number,m:string|null,original:string|null=null,transfer:string|null=null) {
  const id=randomUUID();
  await tx.query(`INSERT INTO pms_app.folio_entries(tenant_id,property_id,id,reservation_id,category,cents,method,original_id,transfer_id,actor_id,room_id,room_type_id)

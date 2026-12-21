@@ -2,7 +2,7 @@ CREATE TABLE pms_app.folio_entries (
  tenant_id uuid NOT NULL,property_id uuid NOT NULL,id uuid NOT NULL,reservation_id uuid NOT NULL,room_id uuid NOT NULL,room_type_id uuid NOT NULL,
  category text NOT NULL CHECK(category IN ('booking_deposit','stay_deposit','room_payment')),
  cents bigint NOT NULL CHECK(cents BETWEEN -9007199254740991 AND 9007199254740991 AND cents<>0),
- method text CHECK(method IN ('cash','wechat','alipay','card','company')),
+ method text CHECK(method IN ('cash','wechat','alipay','card')),
  original_id uuid,transfer_id uuid,actor_id uuid NOT NULL REFERENCES pms_app.users(id),
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  external_payment_ref text,expected_settlement_cents bigint,actual_settlement_ref text,
