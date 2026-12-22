@@ -116,7 +116,7 @@ async function activate(page, origin, code, password) {
   assert.equal(response.status(),204,'official browser invitation activation');
   await page.getByRole('alert').getByText('邀请已领取，可登录或重新选店。',{exact:true}).waitFor();
 }
-export async function seed(t,{days=[DAY,DAY,DAY], bootstrapEvidence='B02-bootstrap.json'}={}) {
+export async function seed(t,{days=[DAY,DAY,DAY], bootstrapEvidence='B02-bootstrap.json', migrateBeyondB02}={}) {
   const local = new URL(process.env.PMS_C02_TEST_ADMIN_URL);
   assert.ok(['postgres:', 'postgresql:'].includes(local.protocol));
   assert.equal(local.hostname,'127.0.0.1','B02 requires disposable loopback PG');
@@ -191,10 +191,13 @@ export async function seed(t,{days=[DAY,DAY,DAY], bootstrapEvidence='B02-bootstr
   const pgVersion=(await root.query('SHOW server_version')).rows[0].server_version;
   assert.match(pgVersion,/^17\./);
   assert.equal((await root.query("SELECT to_regnamespace('pms_app') AS ns")).rows[0].ns,null,'must start with an empty application database');
-  const migration=await nodeProcess(migrations,{cwd,args:['up'],env:{DATABASE_URL:dbUrls.owner}}).exited;
+  const migration=await nodeProcess(migrations,{cwd,args:['up','0016'],env:{DATABASE_URL:dbUrls.owner}}).exited;
   assert.equal(migration.code,0,'documented migration failed: '+migration.stderr);
   const versions=(await root.query('SELECT version FROM pms_meta.schema_migrations ORDER BY version')).rows.map(r=>r.version);
   assert.deepEqual(versions,Array.from({length:16},(_,i)=>String(i+1).padStart(4,'0')));
+  // Keep the B02 fixture on its original 0016 contract. Later suites can explicitly
+  // upgrade the same synthetic store before starting either API or the worker.
+  if(migrateBeyondB02) await migrateBeyondB02({root,ownerUrl:dbUrls.owner,cwd});
   const stores = [
     {label:'甲一店',owner:'b02-owner-a',first:12050,second:12050,cash:10000,alipay:14100},
     {label:'甲二店',owner:'b02-owner-a',first:11000,second:13001,cash:8000,alipay:16001},

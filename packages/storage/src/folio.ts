@@ -1,3 +1,4 @@
+import {requireFaultFree} from './b03-room-care.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { Database } from './postgres.js';
@@ -100,8 +101,9 @@ export function checkIn(db:Database,s:Scope,op:string,r:string,input:Record<stri
  }
  const {rows:[room]}=await tx.query(`SELECT id FROM pms_app.rooms WHERE (tenant_id,property_id,id)=($1,$2,$3) AND enabled AND NOT maintenance_locked`,[s.tenantId,s.propertyId,data.roomId]);
  if(!room)throw conflict();
+ if(s.b03Ready)await requireFaultFree(tx,s,data.roomId);
  if(settlementReady&&(await tx.query('SELECT 1 FROM pms_app.cleaning_orders WHERE (tenant_id,property_id,room_id)=($1,$2,$3) AND completed_at IS NULL',[s.tenantId,s.propertyId,data.roomId])).rowCount)throw new InventoryError(409,'ROOM_DIRTY');
- const {rows:[blocked]}=await tx.query(`SELECT EXISTS(SELECT FROM pms_app.reservations WHERE tenant_id=$1 AND property_id=$2 AND held_room_id=$3 AND id<>$4 AND (status='checked_in' OR pms_app.reservation_blocks(status,begin_at,blocked_until,$5,$6))) OR EXISTS(SELECT FROM pms_app.room_maintenance_periods WHERE tenant_id=$1 AND property_id=$2 AND room_id=$3 AND begin_at<$6 AND end_at>$5) AS value`,[s.tenantId,s.propertyId,data.roomId,data.id,res.begin_at,res.blocked_until]);
+ const {rows:[blocked]}=await tx.query(`SELECT EXISTS(SELECT FROM pms_app.reservations WHERE tenant_id=$1 AND property_id=$2 AND held_room_id=$3 AND id<>$4 AND (status='checked_in' OR pms_app.reservation_blocks(status,begin_at,blocked_until,$5,$6))) OR EXISTS(SELECT FROM pms_app.room_maintenance_periods WHERE tenant_id=$1 AND property_id=$2 AND room_id=$3 ${s.b03Ready?'AND released_at IS NULL':''} AND begin_at<$6 AND end_at>$5) AS value`,[s.tenantId,s.propertyId,data.roomId,data.id,res.begin_at,res.blocked_until]);
  if(blocked.value)throw conflict();
  const {rows:[total]}=await tx.query(`SELECT COALESCE(sum(cents),0)::text value FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id,category)=($1,$2,$3,'booking_deposit')`,key);
  const held=BigInt(total.value);if(held>BigInt(Number.MAX_SAFE_INTEGER)||held<0n)throw conflict();

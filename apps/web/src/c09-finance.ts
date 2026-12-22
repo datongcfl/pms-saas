@@ -11,6 +11,17 @@ export function operationMessage(error: unknown): string {
     INVENTORY_ROLE_REQUIRED: '当前岗位无权办理库存或原单变更。',
     CLEAN_TASK_NOT_PENDING: '该清扫任务已完成或不再待扫，请刷新待办。',
     CLEAN_CONFIRM_PERMISSION_REQUIRED: '当前员工未获确认清扫权限，请联系本店授权负责人。',
+    ROOM_FAULT_BLOCKED: '房间有影响入住的故障，请先处理故障；仅确认清扫不能放行入住。',
+    INVALID_FAULT_INPUT: '请核对故障等级及简短说明，不要填写住客电话、证件号或邮箱。',
+    FAULT_NOT_OPEN: '故障已处理或不属于当前门店，请刷新。',
+    CLEAN_ASSIGNEE_UNAVAILABLE: '该员工不在本店有效人员目录，请重新选择。',
+    CLEAN_TASK_ASSIGNED_ELSEWHERE: '该任务已指派给其他员工，不可由当前员工确认。',
+    MAINTENANCE_NOT_ACTIVE: '该维修时段已解除或不属于本店，请刷新。',
+    ROOM_HAS_OCCUPANCY: '房间有预订或实际在住，不能开启维修锁。',
+    ROOM_NOT_AVAILABLE_OR_CHANGED: '房态或版本已变化，请刷新后重新核对。',
+    INVALID_INVENTORY_INPUT: '房态或时段参数无效，请核对房间、日期与时间。',
+    INVALID_CATALOG_INPUT: '房间或版本无效，请重新读取房态。',
+    SCOPE_DENIED: '当前岗位或门店无权办理此操作。',
     B02_REQUIRED: '当前数据库版本不支持在住变更，请联系系统管理员。',
     INVALID_STAY_CHANGE: '请核对变更类型、目标房间、日期及报价参数。',
     RESERVATION_TERMINAL: '本单已终结，不可再次入住、变更或收退款。',
@@ -71,10 +82,10 @@ export function operationMessage(error: unknown): string {
 
 export type C09CommandName = 'inventory.book' | 'inventory.assign' | 'folio.check_in' | 'folio.post' |
   'stay.checkout' | 'linked.create' | 'linked.post' | 'linked.checkout' | 'day.audit' |
-  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert' | 'b02.move' | 'b02.reschedule' | 'b02.extend' | 'b02.cancel' | 'b02.no_show';
+  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert' | 'b02.move' | 'b02.reschedule' | 'b02.extend' | 'b02.cancel' | 'b02.no_show' | 'b03.cleaning_assign' | 'b03.fault_report' | 'b03.fault_resolve' | 'inventory.maintenance' | 'b03.maintenance_release' | 'catalog.room.maintenance';
 export type C09Pending = { id: string; command: C09CommandName };
 const commandNames: readonly C09CommandName[] = ['inventory.book','inventory.assign','folio.check_in','folio.post','stay.checkout',
-  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert','b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show'];
+  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert','b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show','b03.cleaning_assign','b03.fault_report','b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance'];
 const storageEvent = 'pms:c09:pending';
 export const c09CommitEvent = 'pms:c09:committed';
 function invalidate(view: IdentityView) {
@@ -87,7 +98,8 @@ export function c09OperationStorageKey(view: IdentityView): string { return 'pms
 const key = c09OperationStorageKey;
 function authorized(view: IdentityView, command: C09CommandName): boolean {
   const roles = view.selected?.roles ?? [];
-  if (command === 'cleaning.confirm') return roles.some(r => ['housekeeping','frontdesk','manager','admin'].includes(r));
+  if (['b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance'].includes(command)) return roles.some(r=>r==='admin'||r==='manager');
+  if (command === 'cleaning.confirm'||command === 'b03.fault_report') return roles.some(r => ['housekeeping','frontdesk','manager','admin'].includes(r));
   if (['day.initialize','cleaning.permission','b01.hourly_rule','b01.price_limit','b01.daily_range'].includes(command)) return roles.includes('admin');
   if (command === 'day.audit' || command === 'night.price_lock') return roles.some(r => ['admin','manager'].includes(r));
   return roles.some(r => ['admin','manager','frontdesk'].includes(r));
@@ -209,7 +221,7 @@ export async function checkC09Pending(view: IdentityView, value: C09Pending): Pr
   return navigator.locks.request(key(view), async () => {
     if (readPending(view)?.id !== value.id) return 'changed';
     const response = await c09Request<{status: 'unknown' | 'completed'}>(view,
-      '/operations/' + encodeURIComponent(value.id) + '?command=' + encodeURIComponent(value.command),
+      '/operations/' + encodeURIComponent(value.id) + '?command=' + encodeURIComponent(value.command)+'&role='+encodeURIComponent(view.selected?.roles?.[0]??''),
       { signal: AbortSignal.timeout(10000) });
     if (response.status === 'completed') {
       invalidate(view);

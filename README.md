@@ -2,7 +2,9 @@
 
 独立云版开发仓库，M0 已归档，云端第一项工程底座为 C01。不是可营业产品，不是单机版的远程部署。
 
-- [用户确认的 V1.0 方案原文](docs/PMS-SaaS-V1.0-开发方案.md)
+- [用户提供的 V1.1 产品与技术总纲原文](docs/PMS-SaaS-V1.1-产品与技术总纲.md)（整体产品目标）
+- [用户确认的 V1.0 方案原文](docs/PMS-SaaS-V1.0-开发方案.md)（开发任务与验收）
+- [V1.1 已批准研发排期变更](docs/PMS-SaaS-V1.1-roadmap.md)（只调整明确批准的子项）
 - [P00 两条产品线、决定与字段字典](docs/P00-boundaries.md)
 - [基线来源及复跑清单](docs/P00-source-inventory.md)
 - [P01 固定基线复验](docs/P01-baseline.md)

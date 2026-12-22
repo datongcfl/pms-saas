@@ -55,7 +55,7 @@ function lockInput(value:unknown, assigned:boolean):boolean {
 async function enableReservationWrites(tx:PoolClient,stateReady:boolean) {
   if(stateReady) await tx.query("SELECT set_config('pms.reservation_write_version','0008',true)");
 }
-export async function candidates(tx:PoolClient, scope:Store, typeId:string, begin:string, until:string,
+export async function candidates(tx:PoolClient, scope:Store & {b03Ready?:boolean}, typeId:string, begin:string, until:string,
   roomId:string|null=null, currentReservation:string|null=null,stateReady=false) {
   return (await tx.query<{id:string;room_no:string}>(`SELECT r.id,r.room_no FROM pms_app.rooms r
      WHERE (r.tenant_id,r.property_id,r.room_type_id)=($1,$2,$3) AND r.enabled AND NOT r.maintenance_locked
@@ -65,7 +65,7 @@ export async function candidates(tx:PoolClient, scope:Store, typeId:string, begi
          AND ($7::uuid IS NULL OR v.id<>$7) AND ${stateReady ? "pms_app.reservation_blocks(v.status,v.begin_at,v.blocked_until,$4,$5)" : "v.begin_at<$5::timestamptz AND v.blocked_until>$4::timestamptz"})
        AND NOT EXISTS(SELECT 1 FROM pms_app.room_maintenance_periods m
          WHERE (m.tenant_id,m.property_id,m.room_id)=(r.tenant_id,r.property_id,r.id)
-         AND m.begin_at<$5::timestamptz AND m.end_at>$4::timestamptz)
+         ${scope.b03Ready?'AND m.released_at IS NULL':''} AND m.begin_at<$5::timestamptz AND m.end_at>$4::timestamptz)
      ORDER BY r.room_no,r.id`,[scope.tenantId,scope.propertyId,typeId,begin,until,roomId,currentReservation])).rows;
 }
 
@@ -134,7 +134,7 @@ export function addMaintenance(db:Database,scope:Scope,operationId:string,input:
   const begin=local(input.begin,true),end=local(input.end,true);
   if(end<=begin||end-begin>31*day)throw invalid();
   const data={roomId:uid(input.roomId),begin:new Date(begin).toISOString(),end:new Date(end).toISOString()};
-  return runPropertyCommand(db,scope,{name:'inventory.maintenance',roles:['admin'],async execute(tx) {
+  return runPropertyCommand(db,scope,{name:'inventory.maintenance',roles:scope.b03Ready?['admin','manager']:['admin'],async execute(tx) {
     const key=[scope.tenantId,scope.propertyId,data.roomId];
     const {rows:[room]}=await tx.query<{room_type_id:string}>(`SELECT room_type_id FROM pms_app.rooms
       WHERE (tenant_id,property_id,id)=($1,$2,$3)`,key);

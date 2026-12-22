@@ -1,3 +1,4 @@
+import {requireFaultFree} from './b03-room-care.js';
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import type {Database} from './postgres.js';
@@ -85,6 +86,7 @@ async function plan(tx:PoolClient,s:Scope,id:string,input:Input,forCommit=false)
   const target=await candidates(tx,s,roomTypeId,availabilityBegin,until,input.action==='extend'?hint.held_room_id:assigned,id,true);
   const valid=[];
   for(const r of target){
+   if(s.b03Ready&&hint.status==='checked_in'&&input.action==='move'&&r.id!==hint.held_room_id)await requireFaultFree(tx,s,r.id);
    if(hint.status==='checked_in'){
     const dirty=(await tx.query('SELECT 1 FROM pms_app.cleaning_orders WHERE (tenant_id,property_id,room_id)=($1,$2,$3) AND completed_at IS NULL',[...k(s),r.id])).rowCount;
     if(dirty){if(input.roomId===r.id)throw fail('ROOM_DIRTY');continue;}

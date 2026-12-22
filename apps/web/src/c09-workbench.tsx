@@ -5,11 +5,12 @@ import { C09Operations, C09PendingRecovery } from './c09-operations.js';
 import { useC09Command } from './c09-finance.js';
 import {hotelMinute} from './b01-time.js';
 import { B01Settings } from './b01-settings.js';
+import { B03RoomServices,type B03Fault,type B03Cleaning } from './b03-room-services.js';
 import { yuan } from './c09-math.js';
 
 interface Room {
   id: string; room_no: string; floor_id: string; room_type_id: string; enabled: boolean;
-  maintenance_locked: boolean; status: 'occupied'|'dirty'|'maintenance'|'available'; overduePhysicalHold: boolean;
+  maintenance_locked: boolean; revision?:number; status: 'occupied'|'dirty'|'maintenance'|'available'; overduePhysicalHold: boolean;
 }
 interface Order {
   id: string; room_type_id: string; held_room_id: string|null; assigned_room_id: string|null; kind: string;
@@ -20,20 +21,20 @@ type Role = 'frontdesk'|'manager'|'admin'|'housekeeping';
 type Block = {roomId:string;begin:string;end:string;kind:'reserved'|'occupied'|'maintenance'|'cleaning';reservationId?:string};
 interface Board {
   tenantId:string;propertyId:string;businessDay:string|null;begin:string|null;days:number;role:Role;
-  canConfirmClean:boolean;version:string;b01?:true;b02?:true;
+  canConfirmClean:boolean;version:string;b01?:true;b02?:true;b03?:true;faults?:B03Fault[];
   floors:{id:string;code:string;display_name:string}[];
   roomTypes:{id:string;code:string;display_name:string}[];
   rooms:Room[];reservations?:Order[];
-  cleaningOrders:{id:string;roomId:string;roomNo:string}[];
+  cleaningOrders:B03Cleaning[];
   rates?:{room_type_id:string;stay_date:string;cents:number}[];
   blocks:Block[];
 }
 interface History {reservations:Order[];nextCursor:string|null}
-type Drawer = {kind:'room'; roomId:string|null; reservationId:string|null; day:string} | {kind:'tasks'|'audit'|'pricing'};
+type Drawer = {kind:'room'; roomId:string|null; reservationId:string|null; day:string} | {kind:'service';roomId:string} | {kind:'tasks'|'audit'|'pricing'};
 type Tab = 'today'|'calendar'|'history'|'summary';
 type Density = 'large'|'normal'|'compact';
 const roles:Record<Role,string>={frontdesk:'前台',manager:'值班经理',admin:'老板 / 管理员',housekeeping:'清扫岗'};
-const tags={stay:'在住',clean:'空净',arrive:'预抵',dirty:'空脏',maint:'维修'};
+const tags={stay:'在住',clean:'空净',arrive:'预抵',dirty:'空脏',maint:'维修',blocked:'故障待修'};
 const scopedRoles = (view:IdentityView) => {
   const granted = view.selected?.roles ?? [];
   return (Object.keys(roles) as Role[]).filter(role=>granted.includes(role));
@@ -51,7 +52,8 @@ const intervalAt = (v:string) => Date.parse(v.length===10?v+'T00:00:00+08:00':v)
 const overlapsDay = (b:Block,day:string) => intervalAt(b.begin)<intervalAt(plusDay(day,1))&&intervalAt(b.end)>intervalAt(day);
 const isDate = (day:unknown):day is string => typeof day==='string' && /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day+'T00:00:00Z'));
 const plainError = '暂时无法确认数据，请重试。';
-function classify(room:Room,orders:Order[],day:string|null):keyof typeof tags {
+function classify(room:Room,orders:Order[],day:string|null,blocked=false):keyof typeof tags {
+  if (room.status==='maintenance'&&blocked&&!room.maintenance_locked&&room.enabled) return 'blocked';
   if (room.status==='maintenance' || room.maintenance_locked || !room.enabled) return 'maint';
   if (room.status==='occupied') return 'stay';
   if (room.status==='dirty') return 'dirty';
@@ -68,6 +70,8 @@ function validateBoard(b:Board,view:IdentityView,role:Role,days:number):Board {
         ||typeof r.maintenance_locked!=='boolean'||typeof r.overduePhysicalHold!=='boolean'||!['occupied','dirty','maintenance','available'].includes(r.status))
       || b.blocks.some(x=>!x||!isDate(x.begin)||!isDate(x.end)||x.begin>=x.end)
       || b.cleaningOrders.some(t=>!t||typeof t.id!=='string'||typeof t.roomNo!=='string')
+      || (b.b03&&(!Array.isArray(b.faults)||b.faults.some(f=>!f||typeof f.id!=='string'||typeof f.roomId!=='string'||!['blocking','advisory'].includes(f.impact)||f.status!=='open'||typeof f.summary!=='string')
+        ||b.cleaningOrders.some(t=>(t.assignedTo!==null&&typeof t.assignedTo!=='string')||(t.assignedLabel!==null&&typeof t.assignedLabel!=='string'))))
       || (role==='housekeeping'&&(b.reservations!==undefined||b.rates!==undefined||b.blocks.some(x=>x.reservationId!==undefined)))
       || (role!=='housekeeping'&&(!Array.isArray(b.reservations)||!Array.isArray(b.rates)))) throw new Error('INVALID_WORKBENCH');
   return b;
@@ -185,7 +189,10 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
   for(const order of orders){const id=orderRoom(order);if(!id)continue;const rows=byRoom.get(id);if(rows)rows.push(order);else byRoom.set(id,[order]);}
   const forRoom=(id:string)=>byRoom.get(id)??[];
   const current=(id:string)=>forRoom(id).find(o=>o.status==='checked_in') ?? forRoom(id).find(o=>o.status==='confirmed'&&dayOf(o.begin_at)===day);
-  const roomStatus=(r:Room)=>classify(r,forRoom(r.id),day);
+  const faultByRoom=new Map<string,B03Fault[]>();
+  for(const f of latest?.faults??[]){const existing=faultByRoom.get(f.roomId);if(existing)existing.push(f);else faultByRoom.set(f.roomId,[f]);}
+  const hasBlocking=(roomId:string)=>faultByRoom.get(roomId)?.some(f=>f.impact==='blocking')??false;
+  const roomStatus=(r:Room)=>classify(r,forRoom(r.id),day,hasBlocking(r.id));
   const list=rooms.filter(r=>(filter==='all'||filter===roomStatus(r))&&(!searchKey || [r.room_no,typeName(r.room_type_id)].some(v=>v.toLowerCase().includes(searchKey))||forRoom(r.id).some(orderSearch)));
   const tasks=latest?.cleaningOrders??[];
   const arrivals=orders.filter(o=>o.status==='confirmed'&&dayOf(o.begin_at)===day);
@@ -194,7 +201,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
   const pickedOrder=roomDrawer?.reservationId?orders.find(o=>o.id===roomDrawer.reservationId):undefined;
   // After a B02 move the same original-order drawer follows its actual room;
   // the old room's cleaning task remains independently available in Today's tasks.
-  const pickedId=latest?.b02&&pickedOrder&&['confirmed','checked_in'].includes(pickedOrder.status)?orderRoom(pickedOrder):roomDrawer?.roomId;
+  const pickedId=drawer?.kind==='service'?drawer.roomId:latest?.b02&&pickedOrder&&['confirmed','checked_in'].includes(pickedOrder.status)?orderRoom(pickedOrder):roomDrawer?.roomId;
   const picked=pickedId?board?.rooms.find(r=>r.id===pickedId):undefined;
   const selectedTask=picked?tasks.find(t=>t.roomId===picked.id):undefined;
   const safeScope=boundary().stamp===stamp.current;
@@ -208,7 +215,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         </button></li>)}</ul>
         {(entries as Order[]).length===0&&<small>暂无</small>}
       </section>)}
-      <section><h3>待扫客房</h3><ul className="c09-list">{tasks.map(t=><li key={t.id}><button type="button" data-testid={'c09-task-'+t.id} onClick={()=>day&&openRoom(t.roomId,null,day)}>{t.roomNo} · 待清扫</button></li>)}</ul>
+      <section><h3>待扫客房</h3><ul className="c09-list">{tasks.map(t=><li key={t.id}><button type="button" data-testid={'c09-task-'+t.id} onClick={()=>day&&openRoom(t.roomId,null,day)}>{t.roomNo} · 待清扫{latest?.b03&&<small>{t.assignedTo?(t.assignedLabel||'已指派'):'未指派'}</small>}</button></li>)}</ul>
       {tasks.length===0&&<small>暂无</small>}</section>
     </div>;
   }
@@ -261,7 +268,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
             <button type="button" aria-pressed={group==='type'} onClick={()=>setGroup('type')}>按房型</button></div>
             <div className="c09-row" aria-label="房卡密度">{([['large','大号'],['normal','标准'],['compact','紧凑']] as const).map(([d,label])=><button type="button" key={d} data-testid={'c09-density-'+d} aria-pressed={density===d} onClick={()=>setDensity(d)}>{label}</button>)}</div>
           </div>
-          <div className="c09-row c09-legend">{(['all',...Object.keys(tags)] as (keyof typeof tags|'all')[]).map(k=><button type="button" key={k} aria-pressed={k===filter} onClick={()=>setFilter(k)}>{k==='all'?'全部':tags[k]} {k==='all'?rooms.length:rooms.filter(r=>roomStatus(r)===k).length}</button>)}</div>
+          <div className="c09-row c09-legend">{(['all',...Object.keys(tags).filter(k=>k!=='blocked'||latest.b03)] as (keyof typeof tags|'all')[]).map(k=><button type="button" key={k} aria-pressed={k===filter} onClick={()=>setFilter(k)}>{k==='all'?'全部':tags[k]} {k==='all'?rooms.length:rooms.filter(r=>roomStatus(r)===k).length}</button>)}</div>
           {list.length===0&&<p className="c09-note">没有符合条件的客房。</p>}
           {[...new Set(list.map(r=>group==='floor'?r.floor_id:r.room_type_id))].map(g=>{
             const groupRooms=list.filter(r=>(group==='floor'?r.floor_id:r.room_type_id)===g);
@@ -271,6 +278,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
                 return <button type="button" key={r.id} data-testid={'c09-room-'+r.room_no} data-kind={kind} onClick={()=>openRoom(r.id,order?.id??null,day)}>
                   <span className="c09-row c09-cardhead"><b className="c09-roomno">{r.room_no}</b><span className="c09-status" data-kind={kind}>{tags[kind]}</span></span>
                   <span>{typeName(r.room_type_id)}</span>
+                  {latest.b03&&faultByRoom.has(r.id)&&<small data-testid="b03-card-fault">{hasBlocking(r.id)?'故障 · 影响入住':'故障 · 仅提醒'}</small>}
                   {canOperate&&(order?<small>{latest.b01&&order.kind==='hourly'?'钟点 '+hotelMinute(order.status==='checked_in'?order.end_at:order.begin_at).slice(11):order.channel_order_no??(order.status==='checked_in'?'预离 '+displayDate(dayOf(order.end_at)):'预抵 '+displayDate(dayOf(order.begin_at)))}</small>:
                     <small>{rate ? '门市 '+yuan(rate.cents) : '门市价未设置'}</small>)}
                 </button>;
@@ -300,17 +308,18 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
       </main>
       <aside className="c09-queue" aria-label="今日前台待办"><h2>今日待办</h2>{drawer?.kind==='tasks'?null:latest?taskList():<p><small>等待房态确认</small></p>}</aside>
     </div>
-    {drawer&&<Dialog title={drawer.kind==='tasks'?'今日待办':drawer.kind==='audit'?'夜审与日核对':drawer.kind==='pricing'?'房价与钟点设置':picked?picked.room_no+' · '+typeName(picked.room_type_id):roomDrawer?.reservationId?'办理原单':'新建预订'}
+    {drawer&&<Dialog title={drawer.kind==='tasks'?'今日待办':drawer.kind==='audit'?'夜审与日核对':drawer.kind==='pricing'?'房价与钟点设置':drawer.kind==='service'?(picked?.room_no??'客房')+' · 房务处理':picked?picked.room_no+' · '+typeName(picked.room_type_id):roomDrawer?.reservationId?'办理原单':'新建预订'}
       scope={property.display_name+' · 营业日 '+(day??'未确认')+' · '+roles[role]+' · '+connection} onClose={closeDrawer}
       switcher={<>{view.properties.filter(p=>p.property_id!==property.property_id||p.tenant_id!==property.tenant_id).map(p=><button key={p.tenant_id+':'+p.property_id} type="button" title="切换门店" onClick={()=>onSelect(p.tenant_id,p.property_id)}>{p.display_name}</button>)}
       {available.length>1&&<label>岗位 <select aria-label="切换岗位" value={role} onChange={e=>onRole(e.target.value as Role)}>{available.map(r=><option key={r} value={r}>{roles[r]}</option>)}</select></label>}
       <button type="button" onClick={onSignOut}>退出登录</button></>}>
       <C09PendingRecovery view={opsView} onChange={reload}/>
-      {drawer.kind==='tasks'?(latest?taskList():<p>等待房态确认</p>):drawer.kind==='pricing'?(latest?.b01?<B01Settings view={opsView} roomTypes={latest.roomTypes} onDirty={markDirty} onChange={reload}/>:<p>配置未确认，暂不可保存。</p>):<>
+      {drawer.kind==='service'?(latest?.b03&&picked?<B03RoomServices key={picked.id} view={opsView} role={role} room={picked} task={selectedTask} faults={(latest.faults??[]).filter(f=>f.roomId===picked.id)} onDirty={markDirty} onChange={reload}/>:<p>房态未确认，暂不能办理。</p>):drawer.kind==='tasks'?(latest?taskList():<p>等待房态确认</p>):drawer.kind==='pricing'?(latest?.b01?<B01Settings view={opsView} roomTypes={latest.roomTypes} onDirty={markDirty} onChange={reload}/>:<p>配置未确认，暂不可保存。</p>):<>
         {(!latest||!day)&&<p className="c09-note">房态未确认，暂不能办理。连接恢复后请核对原单。</p>}
         {day&&<div inert={!latest}>
+        {roomDrawer&&picked&&latest?.b03&&<button type="button" data-testid="b03-open" onClick={()=>choose({kind:'service',roomId:picked.id})}>房务处理</button>}
         {selectedTask&&arrivals.filter(o=>orderRoom(o)===selectedTask.roomId).map(o=><p key={o.id} className="c09-note" data-warn="true">清扫后可从此房预抵原单接续办理。</p>)}
-        {selectedTask&&<Cleaning view={opsView} task={selectedTask} allowed={latest?.canConfirmClean??false} onChange={reload} />}
+        {selectedTask&&<Cleaning view={opsView} task={selectedTask} b03={latest?.b03===true} allowed={latest?.canConfirmClean??false} onChange={reload} />}
         {canOperate&&(drawer.kind==='audit'||roomDrawer)&&(!picked||picked.enabled)&&<C09Operations
           // The audit preview owns its date/version lifecycle. An updated board day
           // must not discard a fresh preview that already reflects the audit receipt.
@@ -339,12 +348,12 @@ function InitializeDay({view,onChange}:{view:IdentityView;onChange:()=>void}){
     {action.message&&<p role="status">{action.message}</p>}
   </form>;
 }
-function Cleaning({view,task,allowed,onChange}:{view:IdentityView;task:Board['cleaningOrders'][number];allowed:boolean;onChange:()=>void}){
+function Cleaning({view,task,allowed,b03,onChange}:{view:IdentityView;b03:boolean;task:Board['cleaningOrders'][number];allowed:boolean;onChange:()=>void}){
   const action=useC09Command(view,onChange);
   return <section className="c09-note"><h3>清扫确认</h3><p><small>确认只解除空脏限制，不代办入住；接续订单仍需核对房态和占用。</small></p>
     <button type="button" data-testid={'c09-clean-'+task.id} disabled={!allowed||action.busy||!!action.pending}
-      onClick={()=>void action.submit('/cleaning-orders/'+encodeURIComponent(task.id)+'/confirm','cleaning.confirm',{})}>确认已清扫</button>
-    {!allowed&&<p><small>需本店管理员或单独授权员工确认。</small></p>}
+      onClick={()=>void action.submit('/cleaning-orders/'+encodeURIComponent(task.id)+'/confirm','cleaning.confirm',b03?{role:view.selected?.roles[0]}:{})}>确认已清扫</button>
+    {!allowed&&<p><small>当前岗位未获本店清扫确认权限。</small></p>}
     {action.message&&<p role="status">{action.message}</p>}
   </section>;
 }

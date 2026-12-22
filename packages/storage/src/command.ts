@@ -41,6 +41,7 @@ export function runPropertyCommand(
   return withEmployeeScope(database, scope, async (tx, roles) => {
     if (!definition.roles.some(role => roles.includes(role))) throw new CommandError('FORBIDDEN');
     await definition.authorize?.(tx,roles);
+    if (scope.b03Ready) await tx.query("SELECT set_config('pms.b03_write_version','0017',true)");
     if (scope.b02Ready) await tx.query("SELECT set_config('pms.b02_write_version','0016',true)");
     await tx.query("SELECT set_config('pms.business_write_version','0013',true)");
     // One scoped financial coordination gate precedes operation, day, room and
@@ -87,6 +88,7 @@ export function findPropertyCommandResult(
   return withEmployeeScope(database, scope, async (tx, roles) => {
     if (!definition.roles.some(role => roles.includes(role))) throw new CommandError('FORBIDDEN');
     await definition.authorize?.(tx,roles);
+    if (scope.b03Ready) await tx.query("SELECT set_config('pms.b03_write_version','0017',true)");
     if (scope.b02Ready) await tx.query("SELECT set_config('pms.b02_write_version','0016',true)");
     const response = await tx.query<{ result: Receipt }>(`SELECT result FROM pms_app.operations
       WHERE (tenant_id,property_id,actor_id,command,operation_id)=($1,$2,$3,$4,$5)`,

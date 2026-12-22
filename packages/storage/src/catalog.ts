@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { uid } from '../../identity/src/types.js';
-import { lockRoomType,requireUnoccupiedRoom } from './inventory-locks.js';
+import { lockRoomType,lockRoomNights,requireUnoccupiedRoom } from './inventory-locks.js';
 import type { Database } from './postgres.js';
 import { runPropertyCommand } from './command.js';
 import { withEmployeeScope } from './scope.js';
@@ -87,7 +87,7 @@ export async function catalogCommand(db: Database, scope: Scope, data: Record<st
   }
   const input={id:uid(data.roomId),revision:revision(data.revision),value};
   return runPropertyCommand(db,scope,{
-    name:'catalog.'+data.action,roles,async execute(tx, fields) {
+    name:'catalog.'+data.action,roles:scope.b03Ready&&field==='maintenance_locked'?['admin','manager']:roles,async execute(tx, fields) {
       if (field==='enabled' || field==='maintenance_locked') {
         const protectsAvailability=field==='enabled' ? fields.value===false : fields.value===true;
         if (!inventoryReady && field==='enabled' && fields.value===false) {
@@ -97,7 +97,18 @@ export async function catalogCommand(db: Database, scope: Scope, data: Record<st
           const {rows:[current]}=await tx.query<{room_type_id:string}>(`SELECT room_type_id FROM pms_app.rooms
             WHERE (tenant_id,property_id,id)=($1,$2,$3)`,[scope.tenantId,scope.propertyId,fields.id]);
           if (!current) throw new CatalogError(409,'ROOM_NOT_AVAILABLE_OR_CHANGED');
-          if (protectsAvailability) {
+          if(scope.b03Ready && field==='maintenance_locked' && fields.value===true){
+            // An indefinite static lock cannot enumerate the future. Exclude all room-type operations,
+            // anchor the current store night and inspect every still-protected occupancy under that gate.
+            const {rows:[bounds]}=await tx.query(`SELECT
+              COALESCE((SELECT business_day FROM pms_app.business_days),(clock_timestamp() AT TIME ZONE 'Asia/Shanghai')::date)::timestamp AT TIME ZONE 'Asia/Shanghai' AS begin,
+              (COALESCE((SELECT business_day FROM pms_app.business_days),(clock_timestamp() AT TIME ZONE 'Asia/Shanghai')::date)+1)::timestamp AT TIME ZONE 'Asia/Shanghai' AS until`);
+            await lockRoomType(tx,scope,current.room_type_id,true);
+            await lockRoomNights(tx,scope,current.room_type_id,bounds.begin.toISOString(),bounds.until.toISOString());
+            const protectedRoom=await tx.query(`SELECT 1 FROM pms_app.reservations WHERE (tenant_id,property_id,held_room_id)=($1,$2,$3)
+              AND (status='checked_in' OR (status='confirmed' AND blocked_until>$4)) LIMIT 1`,[scope.tenantId,scope.propertyId,input.id,bounds.begin]);
+            if(protectedRoom.rowCount)throw new CatalogError(409,'ROOM_HAS_OCCUPANCY');
+          } else if (protectsAvailability) {
             if (!await requireUnoccupiedRoom(tx,scope,input.id,current.room_type_id,stateReady)) {
               throw new CatalogError(409,'ROOM_HAS_OCCUPANCY');
             }
