@@ -8,16 +8,39 @@ const oversize = '超出单次退房上限，请减少勾选房间，逐批预�
 export function operationMessage(error: unknown): string {
   if (!(error instanceof ClientIdentityError)) return '连接或回执未确认，请先查原操作号，勿重新收款。';
   const messages: Record<string, string> = {
+    HOURLY_RULE_VERSION_CONFLICT: '钟点房规则已变更，请重新读取配置或重新核价。',
+    PRICE_LIMIT_VERSION_CONFLICT: '免批额度已被修改，请重新读取后办理。',
+    PRICE_ADJUSTMENT_NOT_AVAILABLE: '当前订单状态不允许手工改价，请核对原单。',
+    INVALID_B01_INPUT: '请核对钟点规则、金额、日期或版本。',
+    HOURLY_RATE_NOT_CONFIGURED: '本店此房型未设置钟点房规则，请联系本店管理员。',
+    PRICE_APPROVAL_REQUIRED: '累计手工改价超过免批额度，请本店有权限的负责人核对后办理。',
+    UNSETTLED_HOURLY_STAYS: '还有未结账且未转全天的钟点单，不能推进营业日。',
+    HOURLY_CONVERSION_NOT_DUE: '未达到本单冻结的超时转全天时点。',
+    LINKED_HOURLY_NOT_SUPPORTED: '钟点房不可建立联房组，请单独办理钟点房。',
+    HOURLY_STAY_NOT_ACTIVE: '该单不再是有效在住钟点单，请重新读取原单。',
+    PRICE_ALLOCATION_WEIGHTS_MISSING: '请核对所有原冻结房晚；仅在房晚原价全部为零且明确确认后才可均分。',
+    INVALID_ZERO_WEIGHT_CONFIRMATION: '本单不适用零权重均分确认，请重新核价。',
+    INVALID_PRICING_INPUT: '价格或房晚日期无效，请核对输入。',
+    PRICE_TOTAL_OUT_OF_RANGE: '价格合计超出有效金额范围，请核对输入。',
+    AMOUNT_OUT_OF_RANGE: '金额超出有效范围，请核对后重试。',
+    B01_REQUIRED: '当前数据库版本不支持此钟点房操作，请联系系统管理员。',
+    ROOM_TYPE_NOT_FOUND: '本店未找到该房型，请重新选择。',
+    RESERVATION_NOT_AVAILABLE: '当前订单不可用，请重新读取本店原单。',
+    RESERVATION_NOT_FOUND: '本店未找到该订单，请重新读取原单。',
+    STORE_ROLE_REQUIRED: '当前岗位无权办理该业务。',
+    ROOM_UNAVAILABLE: '当前房间不可用，请重新核对房态。',
+    DATABASE_WRITE_VERSION_MISMATCH: '系统正在升级，写入未执行，请核对后重试。',
+
     BODY_TOO_LARGE: oversize, INVALID_COMMAND: '命令参数不正确，请核对后重新预览。',
     INVALID_LINKED_MEMBERS: '请核对所选成员，不可重复选择。', INVALID_REFUNDS: '请核对退款的原流水、金额和渠道。',
     INVALID_EARLY_FEE: '请核对每间早退房的违约金（可为 0 元）。', INVALID_CENTS: '金额须为有效整数分。',
     CHECKOUT_RECONCILIATION_REQUIRED: '请核对已审房晚、应收、原路退款及押金抵扣后再退房。',
     FOLIO_CONFLICT: '房态、金额或原交易额度已变化，请核对原单。',
     QUOTE_CHANGED: '价格或订单已变更，请重新查询后再确认。', RATE_VERSION_CONFLICT: '门市价已变化，请重新核价。',
-    RATE_NOT_CONFIGURED: '有房晚未配置门市价，不能确认预订。', INVENTORY_CONFLICT: '房间已被占用或锁定，请重新核对可售。', STALE_CHECKOUT_QUOTE: '报价已失效，请重新预览。',
+    RATE_NOT_CONFIGURED: '有房晚未配置门市价，请先补齐配置后重新办理。', INVENTORY_CONFLICT: '房间已被占用或锁定，请重新核对可售。', STALE_CHECKOUT_QUOTE: '报价已失效，请重新预览。',
     STALE_AUDIT: '夜审内容已变化，请重新预览。', NIGHT_PRICE_FROZEN_MISSING: '仍有房晚缺价，补锁后才能日结。',
     ROOM_DIRTY: '房间尚未确认清扫，无法办理入住。', ROOM_OCCUPANCY_CONFLICT: '该房已有其他占用或维修，未完成操作。',
-    ARRIVAL_BUSINESS_DAY_MISMATCH: '订单到店日与当前营业日不一致，未办理入住。',
+    ARRIVAL_BUSINESS_DAY_MISMATCH: '订单到店日与当前营业日不一致，本次操作未执行。',
     DEPOSIT_WAIVER_CONFLICT: '免押不能与新收押金或可转定金同时选用。',
     STORE_SELECTION_CHANGED: '门店或岗位已切换，旧操作结果未覆盖当前页面。',
     BUSINESS_DAY_UNSET: '该店尚未设置营业日。', DEPOSIT_REQUIRED: '请收押金或显式选择免押。',
@@ -28,10 +51,10 @@ export function operationMessage(error: unknown): string {
 
 export type C09CommandName = 'inventory.book' | 'inventory.assign' | 'folio.check_in' | 'folio.post' |
   'stay.checkout' | 'linked.create' | 'linked.post' | 'linked.checkout' | 'day.audit' |
-  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize';
+  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert';
 export type C09Pending = { id: string; command: C09CommandName };
 const commandNames: readonly C09CommandName[] = ['inventory.book','inventory.assign','folio.check_in','folio.post','stay.checkout',
-  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize'];
+  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert'];
 const storageEvent = 'pms:c09:pending';
 export const c09CommitEvent = 'pms:c09:committed';
 function invalidate(view: IdentityView) {
@@ -45,7 +68,7 @@ const key = c09OperationStorageKey;
 function authorized(view: IdentityView, command: C09CommandName): boolean {
   const roles = view.selected?.roles ?? [];
   if (command === 'cleaning.confirm') return roles.some(r => ['housekeeping','frontdesk','manager','admin'].includes(r));
-  if (command === 'day.initialize' || command === 'cleaning.permission') return roles.includes('admin');
+  if (['day.initialize','cleaning.permission','b01.hourly_rule','b01.price_limit','b01.daily_range'].includes(command)) return roles.includes('admin');
   if (command === 'day.audit' || command === 'night.price_lock') return roles.some(r => ['admin','manager'].includes(r));
   return roles.some(r => ['admin','manager','frontdesk'].includes(r));
 }

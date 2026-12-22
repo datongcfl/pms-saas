@@ -45,7 +45,7 @@ export function runPropertyCommand(
     // One scoped financial coordination gate precedes operation, day, room and
     // ledger locks for both single-room and group commands. No guest-level data
     // or configurable lock identifiers are accepted from callers.
-    if (definition.name.startsWith('folio.') || definition.name.startsWith('linked.') || definition.name==='stay.checkout' || definition.name==='day.audit' || definition.name==='night.price_lock') {
+    if (definition.name.startsWith('folio.') || definition.name.startsWith('linked.') || definition.name==='stay.checkout' || definition.name==='day.audit' || definition.name==='night.price_lock' || definition.name==='b01.price_adjust' || definition.name==='hourly.convert') {
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['2a-money/'+scope.tenantId+'/'+scope.propertyId]);
       await tx.query("SELECT set_config('pms.linked_write_version','0012',true)");
     }
@@ -60,6 +60,7 @@ export function runPropertyCommand(
       if (!previous?.same || !previous.result) throw new CommandError('OPERATION_CONFLICT');
       return previous.result;
     }
+    if (scope.b01Ready) await tx.query("SELECT set_config('pms.b01_write_version','0015',true)");
     const { receipt, event } = await definition.execute(tx, JSON.parse(encoded) as Fields);
     if (!name.test(event.topic) || !uuid.test(event.subjectId)) throw new CommandError('INVALID_COMMAND');
     const auditId = randomUUID();

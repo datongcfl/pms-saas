@@ -1,3 +1,4 @@
+import {hourlyWindow,readHourlyRule} from './b01-pricing.js';
 import { insertNightlyPrices, quoteStoredRates } from '../../pricing/src/persistence.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
@@ -25,14 +26,14 @@ function local(value:unknown,minute:boolean):number {
   if(!Number.isFinite(n)||new Date(n+8*3600000).toISOString().slice(0,16)!==civil)throw invalid();
   return n;
 }
-function period(input:Record<string,unknown>) {
+function period(input:Record<string,unknown>,b01Ready=false) {
   const kind=input.kind;
   if(kind!=='overnight'&&kind!=='hourly')throw invalid();
   const hourly=kind==='hourly';
   const start=local(input.begin,hourly),finish=local(input.end,hourly);
-  if(finish<=start||finish-start>(hourly?day:31*day))throw invalid();
+  if(finish<=start||finish-start>(hourly?(b01Ready?Number.MAX_SAFE_INTEGER:day):31*day))throw invalid();
   const begin=new Date(start).toISOString(),end=new Date(finish).toISOString();
-  return {kind,begin,end,until:new Date(finish+(hourly?cleanMinutes*60000:0)).toISOString()};
+  return {kind,begin,end,until:new Date(finish+(hourly&&!b01Ready?cleanMinutes*60000:0)).toISOString()};
 }
 function channel(value:unknown) {
   if(typeof value!=='string'||! /^[A-Z0-9][A-Z0-9_-]{0,31}$/.test(value))throw invalid();
@@ -54,7 +55,7 @@ function lockInput(value:unknown, assigned:boolean):boolean {
 async function enableReservationWrites(tx:PoolClient,stateReady:boolean) {
   if(stateReady) await tx.query("SELECT set_config('pms.reservation_write_version','0008',true)");
 }
-async function candidates(tx:PoolClient, scope:Store, typeId:string, begin:string, until:string,
+export async function candidates(tx:PoolClient, scope:Store, typeId:string, begin:string, until:string,
   roomId:string|null=null, currentReservation:string|null=null,stateReady=false) {
   return (await tx.query<{id:string;room_no:string}>(`SELECT r.id,r.room_no FROM pms_app.rooms r
      WHERE (r.tenant_id,r.property_id,r.room_type_id)=($1,$2,$3) AND r.enabled AND NOT r.maintenance_locked
@@ -69,33 +70,39 @@ async function candidates(tx:PoolClient, scope:Store, typeId:string, begin:strin
 }
 
 export function book(db:Database,scope:Scope,operationId:string,input:Record<string,unknown>,stateReady=false,pricingReady=false) {
-  const range=period(input);
+  const range=period(input,scope.b01Ready);
   const businessDates={begin:input.begin as string,end:input.end as string};
   if(input.expectedPriceCents!==undefined&&(typeof input.expectedPriceCents!=='number'||!Number.isSafeInteger(input.expectedPriceCents)||input.expectedPriceCents<0))throw invalid();
-  const data={...range,typeId:uid(input.roomTypeId),roomId:input.roomId==null?null:uid(input.roomId),
+  const expectedHourlyRuleRevision=input.expectedHourlyRuleRevision===undefined?undefined:revision(input.expectedHourlyRuleRevision);
+  if(expectedHourlyRuleRevision!==undefined&&(!scope.b01Ready||range.kind!=='hourly'))throw invalid();
+  const data={...range,...(expectedHourlyRuleRevision===undefined?{}:{expectedHourlyRuleRevision}),typeId:uid(input.roomTypeId),roomId:input.roomId==null?null:uid(input.roomId),
     channel:channel(input.channel),channelOrderNo:external(input.channelOrderNo),
     ...(input.expectedPriceCents===undefined?{}:{expectedPriceCents:input.expectedPriceCents as number}),
     ...(stateReady && input.roomLocked !== undefined ? {roomLocked: lockInput(input.roomLocked,input.roomId != null)} : {})};
   if (!stateReady && input.roomLocked !== undefined) throw invalid();
   return runPropertyCommand(db,scope,{name:'inventory.book',roles:bookingRoles,async execute(tx) {
     await lockRoomType(tx,scope,data.typeId);
-    await lockRoomNights(tx,scope,data.typeId,data.begin,data.until);
-    const [free]=await candidates(tx,scope,data.typeId,data.begin,data.until,data.roomId,null,stateReady);
+    const rule=scope.b01Ready&&data.kind==='hourly'?await readHourlyRule(tx,scope,data.typeId):null;
+    const window=rule?hourlyWindow(input.begin,rule):null;
+    if(window&&(window.end!==data.end||(expectedHourlyRuleRevision!==undefined&&rule?.revision!==expectedHourlyRuleRevision)))throw new InventoryError(409,'HOURLY_RULE_VERSION_CONFLICT');
+    const until=window?.blockedUntil??data.until;
+    await lockRoomNights(tx,scope,data.typeId,data.begin,until);
+    const [free]=await candidates(tx,scope,data.typeId,data.begin,until,data.roomId,null,stateReady);
     if(!free)throw conflict();
     const id=randomUUID();
     const priced=pricingReady && data.kind==='overnight'
       ? await quoteStoredRates(tx,{tenantId:scope.tenantId,propertyId:scope.propertyId,
           roomTypeId:data.typeId,...businessDates}) : null;
-    if(data.expectedPriceCents!==undefined&&(!priced||priced.totalCents!==data.expectedPriceCents))throw new InventoryError(409,'RATE_VERSION_CONFLICT');
+    if(data.expectedPriceCents!==undefined&&(priced?.totalCents??rule?.cents)!==data.expectedPriceCents)throw new InventoryError(409,'RATE_VERSION_CONFLICT');
     if(priced) await tx.query("SELECT set_config('pms.pricing_write_version','0009',true)");
     await enableReservationWrites(tx,stateReady);
     await tx.query(`INSERT INTO pms_app.reservations
-      (tenant_id,property_id,id,room_type_id,held_room_id,assigned_room_id,begin_at,end_at,blocked_until,kind,channel,channel_order_no${stateReady ? ",room_locked" : ""})
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${stateReady ? ",$13" : ""})`,
-    [scope.tenantId,scope.propertyId,id,data.typeId,free.id,data.roomId,data.begin,data.end,data.until,
-      data.kind,data.channel,data.channelOrderNo,...(stateReady?[data.roomLocked??false]:[])]);
+      (tenant_id,property_id,id,room_type_id,held_room_id,assigned_room_id,begin_at,end_at,blocked_until,kind,channel,channel_order_no${stateReady ? ",room_locked" : ""}${rule?",hourly_base_minutes,hourly_buffer_minutes,hourly_grace_minutes,hourly_base_cents":""})
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${stateReady ? ",$13" : ""}${rule?",$14,$15,$16,$17":""})`,
+    [scope.tenantId,scope.propertyId,id,data.typeId,free.id,data.roomId,data.begin,data.end,until,
+      data.kind,data.channel,data.channelOrderNo,...(stateReady?[data.roomLocked??false]:[]),...(rule?[rule.baseMinutes,rule.bufferMinutes,rule.graceMinutes,rule.cents]:[])]);
     if(priced) await insertNightlyPrices(tx,id,priced);
-    return {receipt:{id,revision:1,assignedRoomId:data.roomId,...(priced?{priceTotalCents:priced.totalCents}:{})},event:{topic:'inventory.changed',subjectId:id}};
+    return {receipt:{id,revision:1,assignedRoomId:data.roomId,...(priced||rule?{priceTotalCents:priced?.totalCents??rule!.cents}:{}),...(window?{blockedUntil:window.blockedUntil,overstayAt:window.overstayAt}:{})},event:{topic:'inventory.changed',subjectId:id}};
   }},operationId,data);
 }
 type ReservationKey={room_type_id:string;begin_at:Date;blocked_until:Date};
@@ -160,10 +167,13 @@ export function reservations(db:Database,scope:Scope,id?:string, cursor?:string,
   });
 }
 export function availability(db:Database,scope:Scope,input:Record<string,unknown>,stateReady=false) {
-  const range=period(input),typeId=uid(input.roomTypeId);
+  const range=period(input,scope.b01Ready),typeId=uid(input.roomTypeId);
   return withEmployeeScope(db,scope,async(tx,roles)=>{
     if(!roles.some(role=>bookingRoles.some(allowed=>allowed===role)))throw new InventoryError(403,'INVENTORY_ROLE_REQUIRED');
-    const rooms=await candidates(tx,scope,typeId,range.begin,range.until,null,null,stateReady);
+    const rule=scope.b01Ready&&range.kind==='hourly'?await readHourlyRule(tx,scope,typeId):null;
+    const window=rule?hourlyWindow(input.begin,rule):null;
+    if(window&&window.end!==range.end)throw new InventoryError(409,'HOURLY_RULE_VERSION_CONFLICT');
+    const rooms=await candidates(tx,scope,typeId,range.begin,window?.blockedUntil??range.until,null,null,stateReady);
     return {available:rooms.length,rooms};
   });
 }

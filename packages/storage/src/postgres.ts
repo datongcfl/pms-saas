@@ -18,7 +18,7 @@ export function openDatabase(databaseUrl: string): Database {
   return pool;
 }
 
-export async function databaseVersion(database: Database, group: RuntimeGroup = 'pms_web_runtime'): Promise<'0001' | '0002' | '0003' | '0004' | '0005' | '0006' | '0007' | '0008' | '0009' | '0010' | '0011' | '0012' | '0013' | '0014' | null> {
+export async function databaseVersion(database: Database, group: RuntimeGroup = 'pms_web_runtime'): Promise<'0001' | '0002' | '0003' | '0004' | '0005' | '0006' | '0007' | '0008' | '0009' | '0010' | '0011' | '0012' | '0013' | '0014' | '0015' | null> {
   try {
     const result = await database.query<{ version: string }>(
       'SELECT version FROM pms_meta.schema_migrations ORDER BY version',
@@ -49,7 +49,9 @@ export async function databaseVersion(database: Database, group: RuntimeGroup = 
     if(result.rowCount===12)return '0012';
     if(result.rows[12]?.version!=='0013')return null;
     if(result.rowCount===13)return '0013';
-    return result.rowCount===14&&result.rows[13]?.version==='0014'?'0014':null;
+    if(result.rows[13]?.version!=='0014')return null;
+    if(result.rowCount===14)return '0014';
+    return result.rowCount===15&&result.rows[14]?.version==='0015'?'0015':null;
   } catch {
     return null;
   }
@@ -57,5 +59,5 @@ export async function databaseVersion(database: Database, group: RuntimeGroup = 
 
 export async function databaseReady(database: Database, group: RuntimeGroup = 'pms_web_runtime', allowC01 = false): Promise<boolean> {
   const version = await databaseVersion(database, group);
-  return version === '0002' || version === '0003' || version === '0004' || version === '0005' || version === '0006' || version === '0007' || version === '0008' || version === '0009' || (version === '0010' || version === '0011' || (version === '0012' || (version === '0013' || version === '0014'))) || (allowC01 && version === '0001');
+  return version === '0002' || version === '0003' || version === '0004' || version === '0005' || version === '0006' || version === '0007' || version === '0008' || version === '0009' || (version === '0010' || version === '0011' || (version === '0012' || (version === '0013' || (version === '0014' || version === '0015')))) || (allowC01 && version === '0001');
 }

@@ -31,8 +31,9 @@ export function createLinkedGroup(db:Database,s:Scope,op:string,input:Record<str
  if(!ids.includes(payer))throw fail('PAYER_NOT_MEMBER',422);
  return runPropertyCommand(db,s,{name:'linked.create',roles:bookingRoles,async execute(tx){
   // The financial gate serializes with check-in, single folio and checkout.
-  const rows=(await tx.query(`SELECT id,status FROM pms_app.reservations WHERE tenant_id=$1 AND property_id=$2 AND id=ANY($3::uuid[]) ORDER BY id FOR UPDATE`,[...key(s),ids])).rows;
+  const rows=(await tx.query(`SELECT id,status,kind FROM pms_app.reservations WHERE tenant_id=$1 AND property_id=$2 AND id=ANY($3::uuid[]) ORDER BY id FOR UPDATE`,[...key(s),ids])).rows;
   if(rows.length!==ids.length||rows.some(r=>!['confirmed','checked_in'].includes(r.status)))throw fail();
+  if(s.b01Ready&&rows.some(r=>r.kind==='hourly'))throw fail('LINKED_HOURLY_NOT_SUPPORTED');
   const id=randomUUID();await tx.query('INSERT INTO pms_app.linked_groups(tenant_id,property_id,id,payer_reservation_id) VALUES($1,$2,$3,$4)',[...key(s),id,payer]);
   for(const r of ids)await tx.query('INSERT INTO pms_app.linked_group_members VALUES($1,$2,$3,$4)',[...key(s),id,r]);
   return {receipt:{id,payerReservationId:payer,memberCount:ids.length},event:{topic:'linked.created',subjectId:id}};

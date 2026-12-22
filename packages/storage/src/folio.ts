@@ -6,6 +6,7 @@ import { runPropertyCommand } from './command.js';
 import { uid } from '../../identity/src/types.js';
 import { bookingRoles, InventoryError } from './inventory.js';
 import { lockRoomType, lockRoomNights } from './inventory-locks.js';
+import { effectiveContract } from './b01-finance.js';
 type Scope=Parameters<typeof withEmployeeScope>[1];
 export function cents(value:unknown):number {
  if(typeof value!=='number'||!Number.isSafeInteger(value)||value<=0)throw new InventoryError(422,'INVALID_CENTS');
@@ -80,7 +81,11 @@ export function checkIn(db:Database,s:Scope,op:string,r:string,input:Record<stri
  await lockRoomNights(tx,s,hint.room_type_id,hint.begin_at.toISOString(),hint.blocked_until.toISOString());
  const {rows:[res]}=await tx.query(`SELECT * FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) FOR UPDATE`,key);
  if(!res||res.status!=='confirmed'||res.revision!==data.revision||res.held_room_id!==data.roomId)throw conflict();
- if(settlementReady) {
+ const hourly=s.b01Ready===true&&res.kind==='hourly';
+ if(hourly){
+  const {rows:[arrival]}=await tx.query("SELECT (begin_at AT TIME ZONE 'Asia/Shanghai')::date=$4::date matches FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3)",[...key,bday]);
+  if(!arrival.matches)throw new InventoryError(409,'ARRIVAL_BUSINESS_DAY_MISMATCH');
+ } else if(settlementReady) {
   const {rows:[eligible]}=await tx.query(`WITH bounds AS (
    SELECT (begin_at AT TIME ZONE 'Asia/Shanghai')::date arrival,(end_at AT TIME ZONE 'Asia/Shanghai')::date departure
    FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) AND kind='overnight'
@@ -103,7 +108,9 @@ export function checkIn(db:Database,s:Scope,op:string,r:string,input:Record<stri
  await tx.query("SELECT set_config('pms.reservation_write_version','0008',true)");
  await tx.query(`UPDATE pms_app.reservations SET status='checked_in',assigned_room_id=held_room_id,revision=revision+1 WHERE (tenant_id,property_id,id)=($1,$2,$3)`,key);
  const {rows:[price]}=await tx.query(`SELECT COALESCE(sum(cents),0)::text value,count(*)::int nights FROM pms_app.reservation_nightly_prices WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)`,key);
- if(!price.nights||BigInt(price.value)!==BigInt(data.quotedCents))throw new InventoryError(409,'QUOTE_CHANGED');
+ if(hourly||s.b01Ready){
+  if(!hourly&&!price.nights||await effectiveContract(tx,s,data.id,res.kind,res.hourly_base_cents,price.value)!==data.quotedCents)throw new InventoryError(409,'QUOTE_CHANGED');
+ }else if(!price.nights||BigInt(price.value)!==BigInt(data.quotedCents))throw new InventoryError(409,'QUOTE_CHANGED');
  if(input.depositWaived===true&&(held>0n||data.depositCents>0))throw new InventoryError(422,'DEPOSIT_WAIVER_CONFLICT');
  if(held+BigInt(data.depositCents)<=0n&&input.depositWaived!==true||held+BigInt(data.depositCents)>BigInt(Number.MAX_SAFE_INTEGER))throw conflict();
  if(input.depositWaived===true)await tx.query('UPDATE pms_app.reservations SET deposit_waived=true,deposit_waived_by=$4 WHERE (tenant_id,property_id,id)=($1,$2,$3)',[...key,s.actorId]);
