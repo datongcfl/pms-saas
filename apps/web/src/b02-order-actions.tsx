@@ -16,13 +16,16 @@ type Preview = {id:string;action:B02Action;revision:number;businessDay:string;qu
 const titles:Record<B02Action,string>={move:'换房',reschedule:'改期',extend:'续住',cancel:'取消预订',no_show:'标记未到'};
 const dateOf=(stamp:string)=>new Date(Date.parse(stamp)+8*3600000).toISOString().slice(0,10);
 const validDate=(day:string)=>/^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(Date.parse(day+'T00:00:00Z'))&&new Date(day+'T00:00:00Z').toISOString().slice(0,10)===day;
-function plusDay(day:string):string {
-  if(!validDate(day))return '';
-  const next=new Date(Date.parse(day+'T00:00:00Z')+86400000);
+function addDays(day:string,count:number):string {
+  if(!validDate(day)||!Number.isSafeInteger(count))return '';
+  const next=new Date(Date.parse(day+'T00:00:00Z')+count*86400000);
   // An empty/native-invalid date or the upper year boundary is not an
   // input constraint; keep the form rendered and let validation block preview.
   return next.getUTCFullYear()>=0&&next.getUTCFullYear()<=9999?next.toISOString().slice(0,10):'';
 }
+const plusDay=(day:string)=>addDays(day,1);
+const nightsBetween=(begin:string,end:string)=>validDate(begin)&&validDate(end)?
+  (Date.parse(end+'T00:00:00Z')-Date.parse(begin+'T00:00:00Z'))/86400000:NaN;
 function validPreview(value:Preview,id:string,action:B02Action,businessDay:string):boolean {
   const unknownPrice=!!value&&['cancel','no_show'].includes(action)&&value.pricingUnavailable===true&&
     value.expectedTotalCents===null&&value.beforeTotalCents===null&&value.deltaCents===null;
@@ -84,9 +87,19 @@ function StayChange({view,res,rooms,businessDay,boardVersion,action,onDirty,onCh
   const body:Record<string,unknown>={action,...(roomId?{roomId}:{}),...(move?{priceMode:mode}:{newBegin:begin,newEnd:end}),
     ...(needsUnlock?{unlockConfirmed:unlock,roomLocked}:{} )};
   const quote=usePreview(view,res.id,action,businessDay,body,boardVersion);
+  const originalBegin=dateOf(res.begin_at),currentEnd=dateOf(res.end_at);
   const dated=validDate(begin)&&validDate(end)&&end>begin;
+  const extensionWithinLimits=nightsBetween(currentEnd,end)<=31&&nightsBetween(businessDay,end)<=31&&nightsBetween(originalBegin,end)<=366;
+  const extensionMin=[plusDay(currentEnd),plusDay(businessDay)].sort().at(-1)??'';
+  // These are bounded-request safety limits, not a hotel's pricing policy.
+  // The server's accepted date range ends before 9999-12-31.
+  const extensionMax=[addDays(currentEnd,31)||'9999-12-30',addDays(businessDay,31)||'9999-12-30',
+    addDays(originalBegin,366)||'9999-12-30','9999-12-30'].sort()[0];
+  const departureMin=extend?extensionMin:plusDay(begin);
+  const departureMax=extend?extensionMax:undefined;
   const valid=move?!!roomId&&roomId!==currentRoom:dated&&(extend?
-    begin===dateOf(res.begin_at)&&end>dateOf(res.end_at)&&end>businessDay:begin>=businessDay&&Date.parse(end)-Date.parse(begin)<=31*86400000);
+    begin===originalBegin&&end>currentEnd&&end>businessDay&&extensionWithinLimits&&end<='9999-12-30':
+    begin>=businessDay&&Date.parse(end)-Date.parse(begin)<=31*86400000);
   const accepted=consent===quote.intent,identityChecked=identity===quote.intent;
   const canConfirm=valid&&!!quote.data&&accepted&&(!inHouse||identityChecked)&&(!needsUnlock||unlock)&&!cmd.busy&&!cmd.pending;
   function dirty(){setConsent(null);setIdentity(null);onDirty(true);}
@@ -103,12 +116,12 @@ function StayChange({view,res,rooms,businessDay,boardVersion,action,onDirty,onCh
         <p>免费平换或系统核价都不占用手工改价额度，原已用额度保留。</p></>:<>
         <label>新入住日期<input type="date" aria-label="新入住日期" value={begin} min={businessDay} disabled={extend} required
           onChange={e=>{setBegin(e.target.value);changed();}}/></label>
-        <label>新离店日期<input type="date" aria-label="新离店日期" value={end} min={plusDay(extend?dateOf(res.end_at):begin)} required
+        <label>新离店日期<input type="date" aria-label="新离店日期" value={end} min={departureMin} max={departureMax} required
           onChange={e=>{setEnd(e.target.value);changed();}}/></label>
         {!extend&&<label>改期排房<select aria-label="改期排房" value={roomId} onChange={e=>{setRoomId(e.target.value);changed();}}>
           <option value="">保留原排房 / 核对连续房</option>{rooms.map(r=><option key={r.id} value={r.id}>{r.number} 房</option>)}</select></label>}
-        <p>{extend?'只为新增房晚冻结日历价；在住缩期请走提前退房。':'新区间按房型日历价重新核价；没有全程连住房将拒绝，不挪动他单。'}</p>
-        {!valid&&<p role="alert" data-testid="b02-invalid-dates">{extend?'请填写有效的离店日期；续住只能延后离店日。':'请填写有效的入住及离店日期；离店须晚于入住，改期不得早于营业日且最多 31 晚。'}</p>}
+        <p>{extend?'只为新增房晚冻结日历价；在住缩期请走提前退房。技术上限：单次续住最多 31 晚，距当前营业日最多 31 晚，总住期最多 366 晚。':'新区间按房型日历价重新核价；没有全程连住房将拒绝，不挪动他单。'}</p>
+        {!valid&&<p role="alert" data-testid="b02-invalid-dates">{extend?'请填写有效的离店日期并延后离店日。单次续住不得超过 31 晚，距当前营业日不得超过 31 晚，总住期不得超过 366 晚。':'请填写有效的入住及离店日期；离店须晚于入住，改期不得早于营业日且最多 31 晚。'}</p>}
       </>}
       {needsUnlock&&<fieldset><legend>原单已锁房</legend><label className="c09-op-check"><input type="checkbox" checked={unlock}
         onChange={e=>{setUnlock(e.target.checked);changed();}}/> 明确确认解除原房锁定并改排</label>

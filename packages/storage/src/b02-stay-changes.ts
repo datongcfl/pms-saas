@@ -46,6 +46,14 @@ async function plan(tx:PoolClient,s:Scope,id:string,input:Input,forCommit=false)
  if(['reschedule','extend'].includes(input.action)&&hint.kind==='hourly')throw fail('HOURLY_RESCHEDULE_NOT_SUPPORTED');
  if(input.action==='reschedule'&&hint.status!=='confirmed'||input.action==='extend'&&hint.status!=='checked_in')throw fail('STAY_CHANGE_NOT_AVAILABLE');
  if(input.action==='move'&&hint.kind==='hourly'&&input.priceMode==='recalculate')throw fail('HOURLY_RECALCULATE_NOT_SUPPORTED');
+ if(input.action==='extend'){
+  const arrival=civil(hint.begin_at),departure=civil(hint.end_at),newEnd=input.newEnd!;
+  if(input.newBegin&&input.newBegin!==arrival||newEnd<=departure||newEnd<=businessDay)throw fail('EXTENSION_MUST_LENGTHEN');
+  // Resource bounds, not hotel pricing policy: reject before any type/night
+  // locks or per-date rate lookup, including syntactically valid remote years.
+  const endDay=Date.parse(newEnd);
+  if(endDay-Date.parse(departure)>31*86400000||endDay-Date.parse(businessDay)>31*86400000||endDay-Date.parse(arrival)>366*86400000)throw fail('INVALID_STAY_DATES',422);
+ }
  const room=input.roomId?(await tx.query('SELECT * FROM pms_app.rooms WHERE (tenant_id,property_id,id)=($1,$2,$3)',[...k(s),input.roomId])).rows[0]:null;
  if(input.roomId&&!room)throw fail('ROOM_UNAVAILABLE');
  let roomTypeId=room?.room_type_id??hint.room_type_id;
@@ -59,7 +67,6 @@ async function plan(tx:PoolClient,s:Scope,id:string,input:Input,forCommit=false)
  }
  if(input.action==='extend'){
   if(input.roomId&&input.roomId!==hint.held_room_id)throw invalid();
-  if(input.newBegin&&input.newBegin!==civil(hint.begin_at)||input.newEnd!<=civil(hint.end_at)||input.newEnd!<=businessDay)throw fail('EXTENSION_MUST_LENGTHEN');
   end=until=midnight(input.newEnd!);
  }
  // The contract arrival stays unchanged. A room acquired by an already
@@ -78,8 +85,10 @@ async function plan(tx:PoolClient,s:Scope,id:string,input:Input,forCommit=false)
   const target=await candidates(tx,s,roomTypeId,availabilityBegin,until,input.action==='extend'?hint.held_room_id:assigned,id,true);
   const valid=[];
   for(const r of target){
-   const dirty=(await tx.query('SELECT 1 FROM pms_app.cleaning_orders WHERE (tenant_id,property_id,room_id)=($1,$2,$3) AND completed_at IS NULL',[...k(s),r.id])).rowCount;
-   if(dirty){if(input.roomId===r.id)throw fail('ROOM_DIRTY');continue;}
+   if(hint.status==='checked_in'){
+    const dirty=(await tx.query('SELECT 1 FROM pms_app.cleaning_orders WHERE (tenant_id,property_id,room_id)=($1,$2,$3) AND completed_at IS NULL',[...k(s),r.id])).rowCount;
+    if(dirty){if(input.roomId===r.id)throw fail('ROOM_DIRTY');continue;}
+   }
    if(hint.status==='checked_in'&&(await tx.query("SELECT 1 FROM pms_app.reservations WHERE tenant_id=$1 AND property_id=$2 AND held_room_id=$3 AND id<>$4 AND status='checked_in'",[...k(s),r.id,id])).rowCount)continue;
    valid.push(r);
   }
