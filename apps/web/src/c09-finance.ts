@@ -8,6 +8,26 @@ const oversize = '超出单次退房上限，请减少勾选房间，逐批预�
 export function operationMessage(error: unknown): string {
   if (!(error instanceof ClientIdentityError)) return '连接或回执未确认，请先查原操作号，勿重新收款。';
   const messages: Record<string, string> = {
+    INVENTORY_ROLE_REQUIRED: '当前岗位无权办理库存或原单变更。',
+    CLEAN_TASK_NOT_PENDING: '该清扫任务已完成或不再待扫，请刷新待办。',
+    CLEAN_CONFIRM_PERMISSION_REQUIRED: '当前员工未获确认清扫权限，请联系本店授权负责人。',
+    B02_REQUIRED: '当前数据库版本不支持在住变更，请联系系统管理员。',
+    INVALID_STAY_CHANGE: '请核对变更类型、目标房间、日期及报价参数。',
+    RESERVATION_TERMINAL: '本单已终结，不可再次入住、变更或收退款。',
+    CANCELLATION_NOT_AVAILABLE: '仅已确认且未入住的预订可取消或标记未到。',
+    NO_SHOW_BEFORE_ARRIVAL: '尚未到订单到店营业日，不能标记未到。',
+    HOURLY_RESCHEDULE_NOT_SUPPORTED: '钟点单不办理跨天改期或续住，请核对转全天或退房重开。',
+    STAY_CHANGE_NOT_AVAILABLE: '当前订单状态不允许此变更，请重新读取原单。',
+    HOURLY_RECALCULATE_NOT_SUPPORTED: '钟点换房仅保留原冻结钟点价，不办理过夜房价重算。',
+    INVALID_STAY_DATES: '请核对到离店日期，过夜住期须有效且不超过允许范围。',
+    EXTENSION_MUST_LENGTHEN: '在住续住只能延后离店日；提前离店请走提前退房。',
+    STAY_CHANGE_CONFLICT: '原单或房态已变化，请重新预览后办理。',
+    ROOM_LOCK_CONFIRMATION_REQUIRED: '原单已锁房，须明确确认解锁改排及目标锁房状态。',
+    STAY_CHANGE_QUOTE_CHANGED: '变更报价或订单已失效，请重新预览并核对金额。',
+    BOOKING_DEPOSIT_DISPOSITION_MISMATCH: '原路退款与扣留合计必须恰好等于原单在押预订定金。',
+    BOOKING_DEPOSIT_REFUND_MISMATCH: '请核对预订定金原流水、原渠道及剩余可退金额。',
+    NIGHT_PRICE_VERSION_CONFLICT: '房晚价格版本已变化，请重新预览。',
+    POSTED_NIGHT_IMMUTABLE: '已夜审房晚不可失效或重算，请保留历史账并重新核对变更。',
     HOURLY_RULE_VERSION_CONFLICT: '钟点房规则已变更，请重新读取配置或重新核价。',
     PRICE_LIMIT_VERSION_CONFLICT: '免批额度已被修改，请重新读取后办理。',
     PRICE_ADJUSTMENT_NOT_AVAILABLE: '当前订单状态不允许手工改价，请核对原单。',
@@ -25,7 +45,7 @@ export function operationMessage(error: unknown): string {
     AMOUNT_OUT_OF_RANGE: '金额超出有效范围，请核对后重试。',
     B01_REQUIRED: '当前数据库版本不支持此钟点房操作，请联系系统管理员。',
     ROOM_TYPE_NOT_FOUND: '本店未找到该房型，请重新选择。',
-    RESERVATION_NOT_AVAILABLE: '当前订单不可用，请重新读取本店原单。',
+    RESERVATION_NOT_AVAILABLE: '原单不存在或不属于当前门店，请刷新后核对。',
     RESERVATION_NOT_FOUND: '本店未找到该订单，请重新读取原单。',
     STORE_ROLE_REQUIRED: '当前岗位无权办理该业务。',
     ROOM_UNAVAILABLE: '当前房间不可用，请重新核对房态。',
@@ -51,10 +71,10 @@ export function operationMessage(error: unknown): string {
 
 export type C09CommandName = 'inventory.book' | 'inventory.assign' | 'folio.check_in' | 'folio.post' |
   'stay.checkout' | 'linked.create' | 'linked.post' | 'linked.checkout' | 'day.audit' |
-  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert';
+  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert' | 'b02.move' | 'b02.reschedule' | 'b02.extend' | 'b02.cancel' | 'b02.no_show';
 export type C09Pending = { id: string; command: C09CommandName };
 const commandNames: readonly C09CommandName[] = ['inventory.book','inventory.assign','folio.check_in','folio.post','stay.checkout',
-  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert'];
+  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert','b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show'];
 const storageEvent = 'pms:c09:pending';
 export const c09CommitEvent = 'pms:c09:committed';
 function invalidate(view: IdentityView) {

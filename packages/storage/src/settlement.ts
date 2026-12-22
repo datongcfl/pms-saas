@@ -168,7 +168,8 @@ async function accountingCut(tx:PoolClient,s:Scope,d:string){
  WHEN NOT r.enabled OR r.maintenance_locked THEN 'unavailable' ELSE 'unoccupied' END AS state
  FROM pms_app.rooms r WHERE (r.tenant_id,r.property_id)=($1,$2)) s GROUP BY state ORDER BY state`,key(s))).rows;
  const dailyFees=hasFees?safe((await tx.query('SELECT COALESCE(sum(cents),0)::text cents FROM pms_app.early_checkout_fees WHERE (tenant_id,property_id,business_day)=($1,$2,$3)',k)).rows[0].cents):0;
- return {...(s.b01Ready?await postedHourly(tx,s,d):{} as Partial<Awaited<ReturnType<typeof postedHourly>>>),...(hasFees?{earlyCheckoutFeeCents:dailyFees}:{}),external,postedReceivableCents:safe(balances.owed),postedCreditCents:safe(balances.credit),bookingDepositHeldCents:safe(r.booking),stayDepositHeldCents:safe(r.stay),depositAppliedCents:safe(r.applied),legacyUnattributedReceiptCount:r.legacy,rooms};
+ const disposition=s.b02Ready?safe((await tx.query('SELECT COALESCE(sum(forfeited_cents),0)::text cents FROM pms_app.booking_deposit_dispositions WHERE (tenant_id,property_id,business_day)=($1,$2,$3)',k)).rows[0].cents):null;
+ return {...(disposition===null?{}:{bookingDepositForfeitedCents:disposition}),...(s.b01Ready?await postedHourly(tx,s,d):{} as Partial<Awaited<ReturnType<typeof postedHourly>>>),...(hasFees?{earlyCheckoutFeeCents:dailyFees}:{}),external,postedReceivableCents:safe(balances.owed),postedCreditCents:safe(balances.credit),bookingDepositHeldCents:safe(r.booking),stayDepositHeldCents:safe(r.stay),depositAppliedCents:safe(r.applied),legacyUnattributedReceiptCount:r.legacy,rooms};
 }
 export function reconciliation(db:Database,s:Scope,value:unknown){return checkedScope(db,s,managers,async tx=>{
  const d=date(value),current=await day(tx,s,'FOR UPDATE'),k=[...key(s),d];

@@ -1,3 +1,4 @@
+import {effectiveContract,latestPriceBaseline,baselineNightAmounts} from './b01-finance.js';
 import {randomUUID,createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {uid} from '../../identity/src/types.js';
@@ -124,6 +125,10 @@ async function priceState(tx:PoolClient,s:Scope,id:string){
       WHERE (p.tenant_id,p.property_id,p.reservation_id)=(r.tenant_id,r.property_id,r.id) AND source='public_calendar') original
       WHERE (r.tenant_id,r.property_id,r.id)=($1,$2,$3)`,args);
   if(!v)throw new B01Error(404,'RESERVATION_NOT_AVAILABLE');
+  if(s.b02Ready){const r=(await tx.query('SELECT kind,hourly_base_cents::text hourly FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3)',args)).rows[0];
+   v.current=String(await effectiveContract(tx,s,id,r.kind,r.hourly,v.originalNightlyCents??'0'));
+   if(await latestPriceBaseline(tx,s,id))v.originalNightlyCents=(await tx.query(`SELECT sum(p.cents)::text cents FROM pms_app.reservation_nightly_prices p JOIN pms_app.reservations r ON (r.tenant_id,r.property_id,r.id)=(p.tenant_id,p.property_id,p.reservation_id) WHERE (p.tenant_id,p.property_id,p.reservation_id)=($1,$2,$3) AND p.stay_date>=(r.begin_at AT TIME ZONE 'Asia/Shanghai')::date AND p.stay_date<(r.end_at AT TIME ZONE 'Asia/Shanghai')::date`,args)).rows[0].cents;
+  }
   return v;
 }
 async function scopeLimit(tx:PoolClient,s:Scope,actual:readonly string[]){
@@ -170,6 +175,10 @@ export function adjustPrice(db:Database,s:Scope,op:string,id:string,input:Record
       throw new B01Error(409,'PRICE_ALLOCATION_WEIGHTS_MISSING');
     if(confirmZeroWeightSplit&&(v.kind!=='overnight'||v.originalNightlyCents!=='0'))throw new B01Error(422,'INVALID_ZERO_WEIGHT_CONFIRMATION');
     const beforeCents=parsePostgresCents(v.current),afterCents=int(beforeCents+deltaCents),absDeltaCents=Math.abs(deltaCents);
+    if(s.b02Ready){const baseline=await latestPriceBaseline(tx,s,id);if(baseline){
+      const raw=(await tx.query(`SELECT p.stay_date::text date,p.cents::text FROM pms_app.reservation_nightly_prices p JOIN pms_app.reservations r ON (r.tenant_id,r.property_id,r.id)=(p.tenant_id,p.property_id,p.reservation_id) WHERE (p.tenant_id,p.property_id,p.reservation_id)=($1,$2,$3) AND p.stay_date>=(r.begin_at AT TIME ZONE 'Asia/Shanghai')::date AND p.stay_date<(r.end_at AT TIME ZONE 'Asia/Shanghai')::date ORDER BY p.stay_date`,[...key(s),id])).rows;
+      baselineNightAmounts(raw,baseline,BigInt(baseline.delta)+BigInt(deltaCents),confirmZeroWeightSplit&&(baseline.manual_count===0||baseline.equal_approved===true));
+    }}
     const accumulatedAbsCents=int(parsePostgresCents(v.used)+absDeltaCents);
     const limit=await scopeLimit(tx,s,actualRoles);
     if(limit!==null&&accumulatedAbsCents>limit)throw new B01Error(403,'PRICE_APPROVAL_REQUIRED');

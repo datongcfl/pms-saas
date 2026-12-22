@@ -18,6 +18,7 @@ type Member = { reservationId:string; status:string; roomId:string|null; typeId:
 type Group = { group:{id:string;payer_reservation_id:string}; members:Member[]; transactions:Txn[] };
 const rpath=(id:string)=>'/reservations/'+encodeURIComponent(id);
 const gpath=(id:string)=>'/linked-groups/'+encodeURIComponent(id);
+const memberStatus:Record<string,string>={confirmed:'已预订',checked_in:'在住',checked_out:'已退房',cancelled:'已取消',no_show:'未到'};
 const sum=(values:number[])=>values.reduce((acc,value)=>acc+BigInt(value),0n);
 type Entries=Record<string, Entry[]>;
 
@@ -271,8 +272,8 @@ export function C09Linked({view,orderId,groupId,rooms,boardVersion,reservationOp
     </form>}
     {displayedGroup&&<><section className="c09-op-card"><h4>成员与原交易</h4>
       <p>主付房 {labels[displayedGroup.group.payer_reservation_id]} · 组号 {displayedGroup.group.id}</p>
-      {displayedGroup.members.map(m=><div key={m.reservationId}><Pair label={labels[m.reservationId]+' 房'} value={
-        m.status==='checked_in'?'在住':m.status==='checked_out'?'已退房':'已预订'}/>
+      {displayedGroup.members.map(m=><div key={m.reservationId} data-testid={'c09-linked-member-'+m.reservationId}><Pair label={labels[m.reservationId]+' 房'} value={
+        memberStatus[m.status]??'状态未确认'}/>
         {group&&<MemberAccounts view={view} member={m} generation={generation} onFailed={()=>setMemberFailure(group)} onLoaded={(id,a,e)=>{setMemberData(current=>{
           const matching=current?.group===group&&current.scopeToken===scopeToken?current:null;
           return {group,scopeToken,accounts:{...matching?.accounts,[id]:a},entries:{...matching?.entries,[id]:e}};
