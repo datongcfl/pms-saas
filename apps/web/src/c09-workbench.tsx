@@ -20,7 +20,7 @@ type Role = 'frontdesk'|'manager'|'admin'|'housekeeping';
 type Block = {roomId:string;begin:string;end:string;kind:'reserved'|'occupied'|'maintenance'|'cleaning';reservationId?:string};
 interface Board {
   tenantId:string;propertyId:string;businessDay:string|null;begin:string|null;days:number;role:Role;
-  canConfirmClean:boolean;version:string;b01?:true;
+  canConfirmClean:boolean;version:string;b01?:true;b02?:true;
   floors:{id:string;code:string;display_name:string}[];
   roomTypes:{id:string;code:string;display_name:string}[];
   rooms:Room[];reservations?:Order[];
@@ -191,8 +191,11 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
   const arrivals=orders.filter(o=>o.status==='confirmed'&&dayOf(o.begin_at)===day);
   const departures=orders.filter(o=>o.status==='checked_in'&&day&&dayOf(o.end_at)<=day);
   const roomDrawer=drawer?.kind==='room'?drawer:null;
-  const picked=roomDrawer?.roomId?board?.rooms.find(r=>r.id===roomDrawer.roomId):undefined;
   const pickedOrder=roomDrawer?.reservationId?orders.find(o=>o.id===roomDrawer.reservationId):undefined;
+  // After a B02 move the same original-order drawer follows its actual room;
+  // the old room's cleaning task remains independently available in Today's tasks.
+  const pickedId=latest?.b02&&pickedOrder&&['confirmed','checked_in'].includes(pickedOrder.status)?orderRoom(pickedOrder):roomDrawer?.roomId;
+  const picked=pickedId?board?.rooms.find(r=>r.id===pickedId):undefined;
   const selectedTask=picked?tasks.find(t=>t.roomId===picked.id):undefined;
   const safeScope=boundary().stamp===stamp.current;
   if(!safeScope) return null;
@@ -312,7 +315,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
           // The audit preview owns its date/version lifecycle. An updated board day
           // must not discard a fresh preview that already reflects the audit receipt.
           key={roomDrawer ? 'room:'+(roomDrawer.reservationId??'')+':'+(roomDrawer.roomId??'')+':'+roomDrawer.day : 'audit'}
-          view={opsView} b01={latest?.b01===true} businessDay={day} room={picked?{id:picked.id,number:picked.room_no,typeId:picked.room_type_id}:null}
+          view={opsView} b01={latest?.b01===true} b02={latest?.b02===true} businessDay={day} room={picked?{id:picked.id,number:picked.room_no,typeId:picked.room_type_id}:null}
           rooms={(board?.rooms??[]).filter(r=>r.enabled&&!r.maintenance_locked).map(r=>({id:r.id,number:r.room_no,typeId:r.room_type_id}))}
           reservationOptions={orders.filter(o=>['confirmed','checked_in'].includes(o.status)&&(!latest?.b01||o.kind==='overnight')).map(o=>({id:o.id,label:(roomById.get(roomIdFor(o))?.room_no??'未排房')+' · '+orderRef(o),status:o.status}))}
           boardVersion={latest?.version??null} reservationId={roomDrawer?.reservationId??null} hourlyThreshold={hourlyThreshold(pickedOrder)} linkedGroupId={pickedOrder?.linked_group_id??null}

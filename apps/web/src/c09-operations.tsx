@@ -6,10 +6,11 @@ import { C09Linked, C09Checkout, type C09MemberOption } from './c09-linked.js';
 import './c09-actions.css';
 import {B01PriceAdjustment,B01Convert} from './b01-order-actions.js';
 import {hotelMinute,hotelInput} from './b01-time.js';
+import {B02OrderAction,type B02Action} from './b02-order-actions.js';
 
 type Room = { id: string; number: string; typeId: string };
 export type OperationsProps = {
-  view: IdentityView; b01?: boolean; businessDay: string; room: Room | null; reservationId: string | null; day: string;
+  view: IdentityView; b01?: boolean; b02?: boolean; businessDay: string; room: Room | null; reservationId: string | null; day: string;
   mode: 'room' | 'audit'; onChange: () => void; onDirty: (dirty: boolean) => void; onClose: () => void;
   rooms?: Room[]; boardVersion?:string|null; hourlyThreshold?:string; linkedGroupId?: string | null; reservationOptions?: C09MemberOption[]; canCheckInRoom?:boolean;
 };
@@ -20,7 +21,7 @@ export type Entry = { id: string; category: Category; cents: string; method: Met
 type Night = { date: string; cents: number; source?: string };
 type Reservation = { id: string; kind?:string; status: string; revision: number; room_type_id: string; assigned_room_id: string | null;
   begin_at: string; end_at: string; room_locked: boolean; linked_group_id?: string | null; channel: string; channel_order_no: string | null };
-type TaskPanel = 'price-adjust' | 'convert' | 'check-in' | 'assign' | 'folio' | 'checkout' | 'linked' | 'receipt';
+type TaskPanel = B02Action | 'price-adjust' | 'convert' | 'check-in' | 'assign' | 'folio' | 'checkout' | 'linked' | 'receipt';
 const reservationPath = (id: string) => '/reservations/' + encodeURIComponent(id);
 const plusDay = (date: string) => date ? new Date(Date.parse(date + 'T00:00:00Z') + 86400000).toISOString().slice(0,10) : '';
 function businessDate(iso: string): string { return new Date(Date.parse(iso) + 28800000).toISOString().slice(0, 10); }
@@ -338,6 +339,9 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
     markDirty(false);setPanel(next);
   };
   const hourly=props.b01&&res?.kind==='hourly';
+  const b02Panel=panel!==null&&['move','reschedule','extend','cancel','no_show'].includes(panel);
+  const b02Available=!!res&&(panel==='move'?['confirmed','checked_in'].includes(res.status):
+    panel==='extend'?res.status==='checked_in'&&res.kind!=='hourly':res.status==='confirmed'&&(panel!=='reschedule'||res.kind!=='hourly'));
   const showLink = res && (props.linkedGroupId || res.linked_group_id || (!hourly && ['confirmed','checked_in'].includes(res.status)));
   return <section className="c09-op-stack" aria-label="原单办理">
     <Load results={[order,account,nights,folio]} />
@@ -351,12 +355,23 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
           <button type="button" onClick={()=>switchPanel('check-in')}>原单办理入住</button></>}
         {['confirmed','checked_in'].includes(res.status) && <button type="button" onClick={()=>switchPanel('folio')}>客账收退款</button>}
         {res.status==='checked_in' && <button type="button" onClick={()=>switchPanel('checkout')}>退房预览</button>}
+        {props.b02&&['confirmed','checked_in'].includes(res.status)&&<button type="button" data-testid="b02-move-open" onClick={()=>switchPanel('move')}>换房</button>}
+        {props.b02&&res.kind!=='hourly'&&res.status==='confirmed'&&<button type="button" data-testid="b02-reschedule-open" onClick={()=>switchPanel('reschedule')}>改期</button>}
+        {props.b02&&res.kind!=='hourly'&&res.status==='checked_in'&&<button type="button" data-testid="b02-extend-open" onClick={()=>switchPanel('extend')}>续住</button>}
+        {props.b02&&res.status==='confirmed'&&<><button type="button" data-testid="b02-cancel-open" onClick={()=>switchPanel('cancel')}>取消预订</button>
+          <button type="button" data-testid="b02-no-show-open" onClick={()=>switchPanel('no_show')}>标记未到</button></>}
         {props.b01&&['confirmed','checked_in'].includes(res.status)&&<button type="button" data-testid="b01-price-adjust-open" onClick={()=>switchPanel('price-adjust')}>手工改价</button>}
         {hourly&&res.status==='checked_in'&&<button type="button" data-testid="b01-convert-open" onClick={()=>switchPanel('convert')}>超时转全天</button>}
         {showLink && <button type="button" onClick={()=>switchPanel('linked')}>联房办理</button>}
         <button type="button" onClick={()=>switchPanel('receipt')}>打印与凭证</button>
       </div>
     </header>}
+    {props.b02&&b02Panel&&!b02Available&&<p role="status">原单状态已变化，当前步骤不可办理，请重新核对。</p>}
+    {props.b02&&res&&b02Panel&&b02Available&&panel&&
+      <B02OrderAction key={res.id+':'+panel} view={view} res={res} rooms={props.rooms??[]} businessDay={props.businessDay} boardVersion={props.boardVersion}
+        action={panel as B02Action} onDirty={markDirty} onChange={refreshed}/>}
+    {props.b02&&res?.kind==='hourly'&&['confirmed','checked_in'].includes(res.status)&&!panel&&<p>钟点单不办理跨天改期；超时请核对转全天或退房重开。</p>}
+    {props.b02&&res&&['cancelled','no_show'].includes(res.status)&&<p role="status">本单已终结，原占用已释放，不可再次入住或修改。</p>}
     {acct && !panel && <section className="c09-op-card"><h3>冻结价与客账</h3>
       {acct.legacyHourly&&<p role="alert">旧钟点单没有冻结价格，请核对原始凭证。</p>}
       {props.b01&&!acct.legacyHourly&&<Pair label={hourly?'本单钟点应收':'本单应收（含有效改价）'} value={yuan(acct.plannedCents)}/>}

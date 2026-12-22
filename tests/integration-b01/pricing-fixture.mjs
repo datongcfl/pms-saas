@@ -190,7 +190,7 @@ export async function seed(t,{days=[DAY,DAY,DAY], bootstrapEvidence='B01-bootstr
   const pgVersion=(await root.query('SHOW server_version')).rows[0].server_version;
   assert.match(pgVersion,/^17\./);
   assert.equal((await root.query("SELECT to_regnamespace('pms_app') AS ns")).rows[0].ns,null,'must start with an empty application database');
-  const migration=await nodeProcess(migrations,{cwd,args:['up'],env:{DATABASE_URL:dbUrls.owner}}).exited;
+  const migration=await nodeProcess(migrations,{cwd,args:['up','0015'],env:{DATABASE_URL:dbUrls.owner}}).exited;
   assert.equal(migration.code,0,'documented migration failed: '+migration.stderr);
   const versions=(await root.query('SELECT version FROM pms_meta.schema_migrations ORDER BY version')).rows.map(r=>r.version);
   assert.deepEqual(versions,Array.from({length:15},(_,i)=>String(i+1).padStart(4,'0')));

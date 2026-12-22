@@ -20,8 +20,17 @@ export async function lockRoomNights(tx: PoolClient, scope: Store, typeId:string
   // the unlikely event different advisory lock namespaces hash identically.
   const keys=Array.from({length:end-first+1},(_,i)=>
     ['c06-night',scope.tenantId,scope.propertyId,typeId,first+i].join('/'));
+  await lockKeys(tx,keys);
+}
+export async function lockRoomNightsUnion(tx:PoolClient,scope:Store,ranges:{typeId:string;begin:string;until:string}[]){
+ const keys:string[]=[];
+ for(const r of ranges){const first=Math.floor((Date.parse(r.begin)+china)/day),end=Math.floor((Date.parse(r.until)+china-1)/day);
+ for(let n=first;n<=end;n++)keys.push(['c06-night',scope.tenantId,scope.propertyId,r.typeId,n].join('/'));}
+ await lockKeys(tx,keys);
+}
+async function lockKeys(tx:PoolClient,keys:string[]){
   const hashes=await tx.query<{ id:string }>(
-    'SELECT DISTINCT hashtextextended(key,0)::text id FROM unnest($1::text[]) AS key ORDER BY id',[keys]);
+    'SELECT id::text FROM (SELECT DISTINCT hashtextextended(key,0) AS id FROM unnest($1::text[]) AS key) q ORDER BY q.id',[keys]);
   for(const row of hashes.rows) await tx.query('SELECT pg_advisory_xact_lock($1::bigint)',[row.id]);
 }
 export async function requireUnoccupiedRoom(tx:PoolClient,scope:Store,roomId:string,typeId:string,stateReady=false) {

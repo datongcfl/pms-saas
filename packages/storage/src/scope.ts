@@ -3,7 +3,7 @@ import type { Database } from './postgres.js';
 import { runtimeRoleEligible, type RuntimeGroup } from './scope-role.js';
 
 type PropertyScope = { tenantId: string; propertyId: string };
-type EmployeeScope = PropertyScope & { actorId: string; authorizationVersion: number; propertyVersion?: number; b01Ready?: boolean };
+type EmployeeScope = PropertyScope & { actorId: string; authorizationVersion: number; propertyVersion?: number; b01Ready?: boolean; b02Ready?: boolean };
 type PropertyRole = 'admin' | 'manager' | 'frontdesk' | 'housekeeping';
 
 export class PropertyScopeError extends Error {
@@ -29,7 +29,7 @@ async function clean(connection: PoolClient): Promise<void> {
         AND coalesce(current_setting('pms.property_version', true), '') = ''
         AND coalesce(current_setting('pms.inventory_write_version', true), '') = ''
         AND coalesce(current_setting('pms.linked_write_version', true), '') = '' AND coalesce(current_setting('pms.business_write_version', true), '') = ''
-        AND coalesce(current_setting('pms.b01_write_version', true), '') = '' AS clean`,
+        AND coalesce(current_setting('pms.b01_write_version', true), '') = '' AND coalesce(current_setting('pms.b02_write_version', true), '') = '' AS clean`,
   );
   if (result.rows[0]?.clean !== true) throw new PropertyScopeError('UNCLEAN_CONNECTION');
 }
