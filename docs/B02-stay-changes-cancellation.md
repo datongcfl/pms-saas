@@ -37,7 +37,7 @@
 - `quoteVersion` 是 64 位十六进制版本指纹，不是授权令牌；绑定动作、租户、门店、员工、权限/选店版本、营业日、订单修订、目标房与核价内容。写事务重新计算并同时比对指纹和预期金额，变化即拒绝，不沿用浏览器旧核价。
 - 换房/改期/续住成功回执包含 `id`、新 `revision`、`roomId`、`oldRoomId`、`priceTotalCents`、`deltaCents`、`cleaningTaskId`（不需要清扫时为 `null`）、`begin`、`end`、`roomLocked`。取消/未到回执包含终态、修订、`refundedCents`、`forfeitedCents`，并明确三个结清值 `bookingDepositHeldCents`、`stayDepositHeldCents`、`postedBalanceCents` 为 0。
 - `refunds` 为最多 30 笔的数组，每笔 `{originalId,method,cents}`；`originalId` 不可重复，`method` 只取 `cash` / `wechat` / `alipay` / `card` 且必须等于原流水，`cents` 为正安全整数分。`forfeitedCents` 为显式非负安全整数分，允许 0；不得使用布尔、数组或浮点强制转换。
-- **技术边界而非统一店规**：单次取消/未到退款数组最多 30 条，且全部安全命令输入仍受 4096 字节上限约束。已有独立原流水退定金入口 `POST /folio`（`category:booking_deposit`、`originalId`、原 `method`、正整数分 `cents`，独立操作号），可在订单仍为 `confirmed` 时逐笔退还并减少剩余在押，再重新预览取消/未到；若已全部退还，提交 `refunds:[]`、`forfeitedCents:0`。这不是扩大退款政策或自动分批执行授权，原渠道/原额度门禁仍在；**31 笔付款的完整退订链尚未实测**，不写成已验通过。
+- **技术边界而非统一店规**：单次取消/未到退款数组最多 30 条，且全部安全命令输入仍受 4096 字节上限约束。已有独立原流水退定金入口 `POST /folio`（`category:booking_deposit`、`originalId`、原 `method`、正整数分 `cents`，独立操作号），可在订单仍为 `confirmed` 时逐笔退还并减少剩余在押，再重新预览取消/未到；若已全部退还，提交 `refunds:[]`、`forfeitedCents:0`。这不是扩大退款政策或自动分批执行授权，原渠道/原额度门禁仍在；六号在 PR #22 受审候选 `472d5d8` 独立实测：一次提交 31 笔退款取消返回 422；先经既有入口原路退还 1 笔、重新预览后，剩余 30 笔取消成功，62 条资金账净额为 0。该证据证明批准范围内的分步路径，**不是 31 笔原子单命令**，不改变退款数组或命令大小协议。Windows CI 当前仍有测试夹具 graceful-stop 清理问题，最终 CI 待修订新 SHA 复跑，不标绿。
 
 ### 计价、状态与账务口径
 

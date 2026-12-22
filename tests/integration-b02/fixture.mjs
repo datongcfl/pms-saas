@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import pg from 'pg';
 import { chromium } from 'playwright';
 import { api, freePort, migrations, nodeProcess, repo, worker } from '../helpers/process.mjs';
+import {gracefulWorker} from './worker-process.mjs';
 
 export const DAY = '2027-04-10', NIGHT2 = '2027-04-11', DEPARTURE = '2027-04-12', NEXT = '2027-04-13';
 export const NS = '/api/saas/v1';
@@ -56,7 +57,7 @@ async function stop(job, label) {
   try {
     const result = await job.stop();
     assert.equal(forced, false, label + ' needed forced stop');
-    if (process.platform !== 'win32') assert.equal(result.code, 0, label + ' did not exit naturally');
+    if (job.strictNatural || process.platform !== 'win32') {assert.equal(result.code, 0, label + ' did not exit naturally');assert.equal(result.signal,null,label+' was signal-terminated');}
     else assert.ok(result.code === 0 || result.signal === 'SIGTERM', label + ' unexpected Windows process exit');
   } finally { clearTimeout(timer); }
 }
@@ -219,12 +220,26 @@ export async function seed(t,{days=[DAY,DAY,DAY], bootstrapEvidence='B02-bootstr
   }
   const firstApi=await open(),secondApi=await open();
   assert.notEqual(firstApi,secondApi);
-  const workerProcess=nodeProcess(worker,{cwd,env:{
+  const workerProcess=gracefulWorker(worker,{cwd,env:{
     DATABASE_URL:dbUrls.worker,
     PMS_WORKER_PROPERTY_SCOPES:stores.map(({scope:s})=>s.tenantId+'/'+s.propertyId).join(','),
   }});
   resources.jobs.push([workerProcess,'worker']);
   await workerProcess.waitFor('PMS_WORKER_READY');
+  const stopRealWorker=workerProcess.stop;let workerStopEvidence;
+  workerProcess.stop=()=>{
+    if(!workerStopEvidence)workerStopEvidence=(async()=>{
+      const deadline=Date.now()+4000;
+      const connectionCount=()=>root.query('SELECT count(*)::int n FROM pg_stat_activity WHERE datname=current_database() AND usename=$1',[accounts.worker]).then(r=>r.rows[0].n);
+      const before=await connectionCount();assert.ok(before>0,'ready worker must have an actual PostgreSQL connection');
+      const result=await stopRealWorker();let after;
+      do {after=await connectionCount();if(after===0)break;await new Promise(resolve=>setTimeout(resolve,25));} while(Date.now()<deadline);
+      assert.equal(after,0,'graceful worker stop must close its actual PostgreSQL connections');
+      await artifact('B02-worker-graceful-'+workerProcess.child.pid+'.json',{pid:workerProcess.child.pid,postgres:pgVersion,code:result.code,signal:result.signal,...result.graceful,connectionsBefore:before,connectionsAfter:after,markers:result.stdout.split(/\r?\n/).filter(line=>line.startsWith('PMS_B02_TEST_'))});
+      return result;
+    })();
+    return workerStopEvidence;
+  };
   browser=await chromium.launch({executablePath:process.env.PMS_C01_CHROMIUM_BINARY||undefined});
   const enrolled=[];
   const count=(table)=>root.query('select count(*)::int n from '+table).then(r=>r.rows[0].n);
