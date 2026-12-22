@@ -4,12 +4,12 @@ import {
   type Account, Amount, type Entry, Load, MethodPicker, Pair, refundableEntries, useC09Read,
 } from './c09-operations.js';
 import {
-  categories, centsText, c09BatchWarning, groupCheckoutOversize, methods, splitCents, useC09Command, yuan, yuanToCents,
+  categories, centsText, c09BatchWarning, c09ScopeKey, groupCheckoutOversize, methods, splitCents, useC09Command, yuan, yuanToCents,
   type Category, type GroupCheckoutInput, type Method, type Refund,
 } from './c09-finance.js';
 
 export type C09MemberOption = { id:string; label:string };
-type Quote = { id:string; businessDay:string; departure:string; chargedCents:number; roomCents:number; depositCents:number;
+type Quote = { id:string; kind?:'overnight'|'hourly'; businessDay:string; departure:string; chargedCents:number; roomCents:number; depositCents:number;
   balanceCents:number; quoteVersion:string; missingNights:boolean };
 type GroupQuote = { quoteVersion:string; quotes:Quote[] };
 type Txn = { id:string; category:Category; cents:string; method:Method; originalTransactionId:string|null; businessDay:string|null;
@@ -46,7 +46,8 @@ function CheckoutForm({view,ids,entries,roomLabels,groupId,hourly,quotes,quoteVe
   const [confirmed,setConfirmed]=useState(false);
   const command=useC09Command(view,()=>{onDirty(false);onChange();});
   const rowInputs=quotes.map(q=>{
-    const early=!hourly&&q.businessDay<q.departure;
+    const isHourly=q.kind===undefined?!!hourly:q.kind==='hourly';
+    const early=!isHourly&&q.businessDay<q.departure;
     const fee=early?yuanToCents(fees[q.id]??''):0;
     const refundable=refundableEntries(entries[q.id]??[],['room_payment','stay_deposit']);
     const choices=refundable.map(f=>({source:f, chosen:refundEnabled[f.id]===true, amount:yuanToCents(amounts[f.id]??'')}));
@@ -58,7 +59,7 @@ function CheckoutForm({view,ids,entries,roomLabels,groupId,hourly,quotes,quoteVe
     const netDeposit=BigInt(q.depositCents)-sum(refunds.filter(f=>f.category==='stay_deposit').map(f=>f.cents));
     const outstanding=BigInt(q.chargedCents)+BigInt(fee??0)-netRoom;
     const after=outstanding-netDeposit;
-    return {q,early,fee,choices,valid,refunds,netRoom,netDeposit,outstanding,after};
+    return {q,isHourly,early,fee,choices,valid,refunds,netRoom,netDeposit,outstanding,after};
   });
   const linedRefunds=rowInputs.flatMap(r=>r.refunds.map(f=>({...f,reservationId:r.q.id})));
   const earlyCheckoutFees=rowInputs.flatMap(r=>r.early&&r.fee!==null?[{reservationId:r.q.id,cents:r.fee}]:[]);
@@ -83,8 +84,8 @@ function CheckoutForm({view,ids,entries,roomLabels,groupId,hourly,quotes,quoteVe
     {groupId && <p className="c09-op-notice">{c09BatchWarning}</p>}
     <p>这里只登记退款，请在原渠道实际退还后再确认。</p>
     <button type="button" onClick={refresh}>重新预览结账</button>
-    {rowInputs.map(({q,early,fee,choices,refunds,netRoom,netDeposit,outstanding,after})=><section key={q.id} className="c09-op-card">
-      <h4>{roomLabels[q.id]} 房 · {hourly?'钟点退房':early?'提前离店':'到期退房'}</h4>
+    {rowInputs.map(({q,isHourly,early,fee,choices,refunds,netRoom,netDeposit,outstanding,after})=><section key={q.id} className="c09-op-card">
+      <h4>{roomLabels[q.id]} 房 · {isHourly?'钟点退房':early?'提前离店':'到期退房'}</h4>
       <p>营业日 {q.businessDay} · 原计划离店 {q.departure}</p>
       {q.missingNights&&<p className="c09-op-notice" role="alert">有已住房晚未完成夜审，暂不退房。</p>}
       <Pair label="已审房费" value={yuan(q.chargedCents)} /><Pair label="预收房款" value={yuan(q.roomCents)} />
@@ -113,22 +114,27 @@ function CheckoutForm({view,ids,entries,roomLabels,groupId,hourly,quotes,quoteVe
   </form>;
 }
 
-function MemberAccounts({view,member,onLoaded}:{view:IdentityView;member:Member;onLoaded:(id:string,account:Account,entries:Entry[])=>void}) {
-  const account=useC09Read<Account>(view,rpath(member.reservationId)+'/account');
-  const folio=useC09Read<{entries:Entry[]}>(view,rpath(member.reservationId)+'/folio');
-  React.useEffect(()=>{if(account.data&&folio.data)onLoaded(member.reservationId,account.data,folio.data.entries);},
-    [account.data,folio.data,member.reservationId]);
+function MemberAccounts({view,member,generation,onLoaded,onFailed}:{view:IdentityView;member:Member;generation:string;onLoaded:(id:string,account:Account,entries:Entry[])=>void;onFailed:()=>void}) {
+  const account=useC09Read<Account>(view,rpath(member.reservationId)+'/account',generation);
+  const folio=useC09Read<{entries:Entry[]}>(view,rpath(member.reservationId)+'/folio',generation);
+  React.useEffect(()=>{
+    if(account.error||folio.error)onFailed();
+    else if(account.data&&folio.data)onLoaded(member.reservationId,account.data,folio.data.entries);
+  },[account.data,folio.data,account.error,folio.error,member.reservationId,generation]);
   return <Load results={[account,folio]} />;
 }
 
-function GroupFolio({view,group,accounts,entries,roomLabels,onDirty,onChange}:{
-  view:IdentityView;group:Group;accounts:Record<string,Account>;entries:Entries;roomLabels:Record<string,string>;
+function GroupFolio({view,group,accounts,entries,roomLabels,ready,onDirty,onChange}:{
+  view:IdentityView;group:Group;accounts:Record<string,Account>;entries:Entries;roomLabels:Record<string,string>;ready:boolean;
   onDirty:(dirty:boolean)=>void;onChange:()=>void;
 }) {
   const [category,setCategory]=useState<Category>('room_payment');
   const [amount,setAmount]=useState(''),[method,setMethod]=useState<Method|''>(''),[original,setOriginal]=useState('');
   const [parts,setParts]=useState<Record<string,string>>({}),[mode,setMode]=useState<'collect'|'refund'>('collect');
-  const command=useC09Command(view,()=>{setAmount('');setParts({});onDirty(false);onChange();});
+  const [draftVersion,setDraftVersion]=useState<string|null>(null);
+  const dataVersion=JSON.stringify([group.members.map(m=>[m.reservationId,m.status,accounts[m.reservationId],entries[m.reservationId]]),group.transactions]);
+  const dataChanged=!!amount&&draftVersion!==dataVersion;
+  const command=useC09Command(view,()=>{setAmount('');setParts({});setDraftVersion(null);onDirty(false);onChange();});
   const total=yuanToCents(amount);
   const transaction=group.transactions.find(t=>t.id===original);
   const transferred=transaction?.category==='booking_deposit'
@@ -143,6 +149,8 @@ function GroupFolio({view,group,accounts,entries,roomLabels,onDirty,onChange}:{
     return a?Math.max(0,a.plannedCents-a.roomPaymentCents):0;
   };
   function proportional(value:string,equal=false) {
+    if(!ready)return;
+    setDraftVersion(dataVersion);
     const n=yuanToCents(value);
     const split=n===null||mode==='refund'&&!equal?null:splitCents(n,eligible.map(m=>({reservationId:m.reservationId,dueCents:weight(m.reservationId)})),equal);
     setParts(split?Object.fromEntries(Object.entries(split).map(([key,cents])=>[key,centsText(cents)])):{});
@@ -156,7 +164,7 @@ function GroupFolio({view,group,accounts,entries,roomLabels,onDirty,onChange}:{
     return cents!==null&&cents>0?[{reservationId,cents}]:[];
   });
   const allocated=sum(allocations.map(a=>a.cents));
-  const valid=total!==null&&total>0&&eligible.length>0&&eligible.every(m=>yuanToCents(parts[m.reservationId]??'')!==null)
+  const valid=ready&&!dataChanged&&total!==null&&total>0&&eligible.length>0&&eligible.every(m=>yuanToCents(parts[m.reservationId]??'')!==null)
     && allocated===BigInt(total) && (mode==='collect' ? !!method : !!transaction&&allocations.every(a=>a.cents<=refundLeft(a.reservationId)));
   return <form className="c09-op-card" data-testid="c09-group-folio" onChange={()=>onDirty(true)}
     onSubmit={e=>{e.preventDefault();if(valid)void command.submit(gpath(group.group.id)+'/folio','linked.post',{
@@ -164,6 +172,8 @@ function GroupFolio({view,group,accounts,entries,roomLabels,onDirty,onChange}:{
       ...(mode==='refund'?{originalTransactionId:transaction!.id}:{}),
     });}}>
     <h4>联房账务分摊</h4>
+    {!ready&&<p role="status">正在更新联房账务，确认后才可提交或重新分摊。</p>}
+    {ready&&dataChanged&&<p className="c09-op-notice">联房成员账务已变化，原分摊未覆盖。请重新分摊或核对当前分摊。 <button type="button" onClick={()=>{onDirty(true);setDraftVersion(dataVersion);}}>确认沿用当前分摊</button></p>}
     <div className="c09-op-inline">
       <button type="button" aria-pressed={mode==='collect'} onClick={()=>{setMode('collect');setParts({});setAmount('');}}>联房收款</button>
       <button type="button" aria-pressed={mode==='refund'} onClick={()=>{setMode('refund');setParts({});setAmount('');}}>联房原路退款</button>
@@ -188,15 +198,15 @@ function GroupFolio({view,group,accounts,entries,roomLabels,onDirty,onChange}:{
     </select></label>}
     <Amount label={mode==='collect'?'实收总额（元）':'原路退款总额（元）'} value={amount} set={v=>{setAmount(v);proportional(v);}} />
     {mode==='collect'&&<div className="c09-op-inline">
-      <button type="button" onClick={()=>{onDirty(true);proportional(amount,true);}}>一键均分</button>
-      <button type="button" onClick={()=>{onDirty(true);proportional(amount);}}>按待收比例</button>
+      <button type="button" disabled={!ready} onClick={()=>{onDirty(true);proportional(amount,true);}}>一键均分</button>
+      <button type="button" disabled={!ready} onClick={()=>{onDirty(true);proportional(amount);}}>按待收比例</button>
     </div>}
     {mode==='collect'&&eligible.length>0&&!eligible.some(m=>weight(m.reservationId)>0)&&
       <p>没有可用的待收比例。请手工填分摊或显式点击“一键均分”。</p>}
     {eligible.map(m=><div key={m.reservationId}>
       <Pair label={mode==='collect'?'当前房款待收':'原交易剩余可退'} value={yuan(mode==='collect'?weight(m.reservationId):refundLeft(m.reservationId))}/>
       <Amount label={roomLabels[m.reservationId]+' 房分摊（元）'} value={parts[m.reservationId]??''}
-        set={value=>setParts({...parts,[m.reservationId]:value})}/>
+        set={value=>{if(ready)setDraftVersion(dataVersion);setParts({...parts,[m.reservationId]:value});}}/>
     </div>)}
     <Pair label="已填写分摊合计" value={yuan(allocated.toString())} />
     <p>这里只登记实际发生的收退款，不代为向渠道发起交易。</p>
@@ -205,23 +215,43 @@ function GroupFolio({view,group,accounts,entries,roomLabels,onDirty,onChange}:{
   </form>;
 }
 
-export function C09Linked({view,orderId,groupId,rooms,reservationOptions,onDirty,onChange}:{
-  view:IdentityView;orderId:string;groupId:string|null;rooms:{id:string;number:string}[];reservationOptions:C09MemberOption[];
+export function C09Linked({view,orderId,groupId,rooms,boardVersion,reservationOptions,onDirty,onChange}:{
+  view:IdentityView;orderId:string;groupId:string|null;boardVersion?:string|null;rooms:{id:string;number:string}[];reservationOptions:C09MemberOption[];
   onDirty:(dirty:boolean)=>void;onChange:()=>void;
 }) {
   const [chosenGroup,setChosenGroup]=useState(groupId??'');
   const [revision,bump]=useState(0);
-  const read=useC09Read<Group>(view,chosenGroup?gpath(chosenGroup):null,revision);
+  const generation=revision+':'+(boardVersion??'');
+  const read=useC09Read<Group>(view,chosenGroup?gpath(chosenGroup):null,generation);
   const [members,setMembers]=useState([orderId]),[payer,setPayer]=useState(orderId);
   const [selection,setSelection]=useState<string[]>([]),[prepared,setPrepared]=useState<string[]>([]);
-  const [accounts,setAccounts]=useState<Record<string,Account>>({}),[entries,setEntries]=useState<Entries>({});
-  const refresh=()=>{setPrepared([]);setSelection([]);setAccounts({});setEntries({});bump(v=>v+1);onChange();};
+  const scopeToken=c09ScopeKey(view)+':'+view.selectionVersion+':'+(view.selected?.roles??[]).join(',');
+  type GroupData={group:Group;scopeToken:string;accounts:Record<string,Account>;entries:Entries};
+  const [memberData,setMemberData]=useState<GroupData|null>(null);
+  const [lastComplete,setLastComplete]=useState<GroupData|null>(null);
+  const [memberFailure,setMemberFailure]=useState<Group|null>(null);
+  const refresh=()=>{setPrepared([]);setSelection([]);setMemberData(null);bump(v=>v+1);onChange();};
   const command=useC09Command(view,()=>{onDirty(false);refresh();});
   const group=read.data;
+  // A fresh group read invalidates every old member total; otherwise a
+  // reprice in another drawer/tab can leave stale default allocations live
+  // while the member accounts are still being fetched.
+  const accounts=memberData&&memberData.group===group&&memberData.scopeToken===scopeToken?memberData.accounts:{};
+  const entries=memberData&&memberData.group===group&&memberData.scopeToken===scopeToken?memberData.entries:{};
+  const permittedDisplay=boardVersion!==null&&!read.error&&(!group||memberFailure!==group);
+  React.useEffect(()=>{
+    if(!permittedDisplay||lastComplete&&lastComplete.scopeToken!==scopeToken)setLastComplete(null);
+  },[permittedDisplay,scopeToken,lastComplete]);
+  const complete=permittedDisplay&&!!group&&!!memberData&&memberData.group===group&&memberData.scopeToken===scopeToken&&group.members.every(m=>accounts[m.reservationId]&&entries[m.reservationId]);
+  React.useEffect(()=>{if(complete)setLastComplete(memberData);},[complete,memberData]);
+  const displayed=complete?memberData:permittedDisplay&&lastComplete?.group.group.id===chosenGroup&&lastComplete.scopeToken===scopeToken?lastComplete:null;
+  const displayedGroup=permittedDisplay?(group??displayed?.group??null):null;
   const eligible=group?.members.filter(m=>m.status==='checked_in')??[];
-  const labels=Object.fromEntries((group?.members??[]).map(m=>[m.reservationId,rooms.find(r=>r.id===m.roomId)?.number??m.reservationId.slice(0,8)]));
+  const labels=Object.fromEntries((displayedGroup?.members??[]).map(m=>[m.reservationId,rooms.find(r=>r.id===m.roomId)?.number??m.reservationId.slice(0,8)]));
   return <section className="c09-op-stack" aria-label="联房办理">
     <h3>联房办理</h3><Load results={[read]} />
+    {(read.error||(group&&memberFailure===group))&&<div role="alert"><p>联房账务未确认，暂不显示旧账务。</p>
+      <button type="button" onClick={refresh}>重新读取联房</button></div>}
     {!groupId&&<form className="c09-op-card" onChange={()=>onDirty(true)} onSubmit={e=>{e.preventDefault();
       if(members.length>=2&&members.includes(payer))void command.submit('/linked-groups','linked.create',{reservationIds:members,payerReservationId:payer});}}>
       <h4>建立同店联房组</h4><label>选择联房订单<select aria-label="选择联房订单" multiple value={members}
@@ -236,20 +266,23 @@ export function C09Linked({view,orderId,groupId,rooms,reservationOptions,onDirty
       <button disabled={members.length<2||members.length>30||command.busy||!!command.pending}>确认建立联房组</button><p role="status">{command.message}</p>
     </form>}
     {!groupId&&<form className="c09-op-card" onSubmit={e=>{e.preventDefault();if(!e.currentTarget.groupCode.value)return;
-      setPrepared([]);setSelection([]);setAccounts({});setEntries({});setChosenGroup(e.currentTarget.groupCode.value.trim());}}>
+      setPrepared([]);setSelection([]);setMemberData(null);setLastComplete(null);setChosenGroup(e.currentTarget.groupCode.value.trim());}}>
       <label>按联房组编号查找<input name="groupCode" pattern="[a-fA-F0-9-]{36}" required /></label><button>打开本店联房组</button>
     </form>}
-    {group&&<><section className="c09-op-card"><h4>成员与原交易</h4>
-      <p>主付房 {labels[group.group.payer_reservation_id]} · 组号 {group.group.id}</p>
-      {group.members.map(m=><div key={m.reservationId}><Pair label={labels[m.reservationId]+' 房'} value={
+    {displayedGroup&&<><section className="c09-op-card"><h4>成员与原交易</h4>
+      <p>主付房 {labels[displayedGroup.group.payer_reservation_id]} · 组号 {displayedGroup.group.id}</p>
+      {displayedGroup.members.map(m=><div key={m.reservationId}><Pair label={labels[m.reservationId]+' 房'} value={
         m.status==='checked_in'?'在住':m.status==='checked_out'?'已退房':'已预订'}/>
-        <MemberAccounts view={view} member={m} onLoaded={(id,a,e)=>{setAccounts(current=>({...current,[id]:a}));setEntries(current=>({...current,[id]:e}));}} />
+        {group&&<MemberAccounts view={view} member={m} generation={generation} onFailed={()=>setMemberFailure(group)} onLoaded={(id,a,e)=>{setMemberData(current=>{
+          const matching=current?.group===group&&current.scopeToken===scopeToken?current:null;
+          return {group,scopeToken,accounts:{...matching?.accounts,[id]:a},entries:{...matching?.entries,[id]:e}};
+        });}} />}
       </div>)}
-      {group.transactions.map(t=><Pair key={t.id} label={categories[t.category]+' · '+methods[t.method]} value={yuan(t.cents)} />)}
+      {displayedGroup.transactions.map(t=><Pair key={t.id} label={categories[t.category]+' · '+methods[t.method]} value={yuan(t.cents)} />)}
     </section>
-    {group.members.every(m=>accounts[m.reservationId]&&entries[m.reservationId])&&<GroupFolio view={view} group={group} accounts={accounts}
-      entries={entries} roomLabels={labels} onDirty={onDirty} onChange={refresh} />}
-    {eligible.length>0&&<section className="c09-op-card"><h4>手动选择本批退房</h4><p>{c09BatchWarning}</p>
+    {displayed&&<GroupFolio key={displayed.group.group.id} ready={complete} view={view} group={displayed.group} accounts={displayed.accounts}
+      entries={displayed.entries} roomLabels={labels} onDirty={onDirty} onChange={refresh} />}
+    {group&&eligible.length>0&&<section className="c09-op-card"><h4>手动选择本批退房</h4><p>{c09BatchWarning}</p>
       {eligible.map(m=><label key={m.reservationId} className="c09-op-check"><input type="checkbox" checked={selection.includes(m.reservationId)}
         onChange={e=>{if(prepared.length&&!window.confirm('改选房间会清除本批预览和已填退款。继续？'))return;
           setPrepared([]);onDirty(true);setSelection(e.target.checked?[...selection,m.reservationId]:selection.filter(id=>id!==m.reservationId));}} />
@@ -258,7 +291,7 @@ export function C09Linked({view,orderId,groupId,rooms,reservationOptions,onDirty
       <button type="button" disabled={!selection.length||selection.length>30||selection.some(id=>!entries[id])}
         onClick={()=>setPrepared([...selection].sort())}>合并退房预览</button>
     </section>}
-    {prepared.length>0&&<C09Checkout key={prepared.join(',')} view={view} ids={prepared} entries={entries} roomLabels={labels} groupId={group.group.id}
+    {group&&prepared.length>0&&<C09Checkout key={prepared.join(',')} view={view} ids={prepared} entries={entries} roomLabels={labels} groupId={group.group.id}
       onDirty={onDirty} onChange={refresh} />}
     </>}
   </section>;

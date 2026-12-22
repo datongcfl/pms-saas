@@ -44,6 +44,16 @@
 | 0015 原联房两晚完整账、合退、重放、各房清扫，无重复钟点费用 | `B01-0015-linked-regression.json` |
 | 真 Chromium 管理员配置及前台权限、预订/入住/退房；非静态截图 | `B01-browser-configuration.json` 和本次浏览器截图 |
 
+## 第一轮主控退回与本轮裁定
+评审原文：[PR #21 第一次终审](https://github.com/datongcfl/pms-saas/pull/21#issuecomment-7934928626)，受审旧 SHA `3adab676f49fb603b8f2b6bbf727a80e451de723`。店主确认：现阶段 0015 新建财务联房组仅限过夜单；钟点房独立结账，转换为过夜单后才可加入。联房成员可在原权限、累计额度和未夜审等原门禁下单独改价，新的待收分摊和结账预览重新核对，原流水和历史分摊不可回写。历史版本保留原读口，未新增拆组/改单或混合联房功能。此为本产品当前范围，不是行业强制规定。
+
+- **P0**：转换前的钟点手工调整仍参与累计净价与原权限审计，但不得要求它授权过夜零权重分摊；按已提交的转换流水区分计价阶段。转换后的每笔适用手工调整仍需显式确认。旧记录不改删。复现与回归覆盖 5000+500 → 转 0 元全天 → 确认 +1000 → 当晚夜审 → 原路退多收金额并结账。
+- **P1**：联房入口前后端一致；退房表单按每笔 quote.kind 判断早退，防止跨午夜钟点误收违约金。独立成员改价仍保留原限额和夜审限制；刷新联房成员账务后再计算新收款分摊，不调整已经落账的旧交易。
+- **P2**：核对实际后端错误码及中文映射；未到钟点宽限时间不能转换，店员能看到具体原因。旧错误码、回执恢复和待办流程保持。
+- 行业参照：[订单来了联房调价](https://www.dingdandao.com/document/68c3f719e4b06963d9ecbcc4)、[Oracle OPERA 独立预订关联](https://docs.oracle.com/en/industries/hospitality/opera-cloud/26.5/ocsuh/t_booking_reservations_managing_linked_reservations.htm)、[Mews 小时服务组合](https://help.mews.com/s/article/Promote-other-bookable-services-along-with-stay?language=en_US)。后者的小时服务和住宿同组不等于已证明混合客房合并退房。
+
+- 本轮新增证据：`B01-converted-zero-weight-phase.json`、`B01-linked-quote-per-member.json`（标明仅 UI 的逐单 quote/403 防线测试，无伪造业务写入）、`B01-linked-reprice-actual.json`（真实双 API 及 Chromium）、`B01-P2-conversion-message.json` 和对应截图。旧用例不删不弱化；回归验收仍绑定新候选及实际 CI。
+
 ## 未开放和待实机验收
 - B02、B03、B04–B09 与 S01+ 不启动；会员价/协议价、企业挂账不开放。
 - 真实门店 Windows 实机、实体小票机、真实历史 SQLite 迁移、真实支付、生产部署及对客试点未验。

@@ -29,11 +29,15 @@ export async function effectiveNights(tx:PoolClient,s:Scope,ids:string[],date:st
  const result=new Map<string,string>();
  if(!s.b01Ready||!ids.length)return result;
  const {rows}=await tx.query<{reservationId:string;date:string;cents:string;origin:string|null;delta:string;explicitEqual:boolean}>(`
- WITH adjustments AS (
-   SELECT reservation_id,sum(delta_cents)::text delta,
-   bool_and(confirm_zero_weight_split) FILTER (WHERE source='manual') AS equal_approved
+ WITH ledger AS (
+   SELECT reservation_id,sequence,delta_cents,source,confirm_zero_weight_split,
+   max(sequence) FILTER (WHERE source='system_auto' AND command='hourly.convert') OVER (PARTITION BY reservation_id) AS conversion_sequence
    FROM pms_app.price_adjustments
-   WHERE (tenant_id,property_id)=($1,$2) AND reservation_id=ANY($3::uuid[]) GROUP BY reservation_id
+   WHERE (tenant_id,property_id)=($1,$2) AND reservation_id=ANY($3::uuid[])
+ ), adjustments AS (
+   SELECT reservation_id,sum(delta_cents)::text delta,
+   bool_and(confirm_zero_weight_split) FILTER (WHERE source='manual' AND (conversion_sequence IS NULL OR sequence>conversion_sequence)) AS equal_approved
+   FROM ledger GROUP BY reservation_id
  ) SELECT p.reservation_id AS "reservationId",p.stay_date::text AS date,p.cents::text,r.hourly_base_cents::text origin,COALESCE(a.delta,'0') delta,COALESCE(a.equal_approved,false) AS "explicitEqual"
  FROM pms_app.reservation_nightly_prices p
  JOIN pms_app.reservations r ON (r.tenant_id,r.property_id,r.id)=(p.tenant_id,p.property_id,p.reservation_id)
@@ -52,8 +56,10 @@ export async function effectiveNights(tx:PoolClient,s:Scope,ids:string[],date:st
   b01Money(total);
   if(weight===0n&&total===0n){result.set(id,'0');continue;}
   const equal=weight===0n;
-  // Authorization is an immutable field on every applicable manual ledger
-  // row. Source labels, reasons and a read-time UI choice cannot authorize it.
+  // Consent applies to the active overnight pricing phase only. The earlier
+  // hourly authorization remains immutable and contributes to the net total,
+  // but hourly adjustments cannot (and need not) authorize overnight splitting.
+  // Source labels, reasons and a read-time UI choice cannot authorize it.
   if(equal&&!stay[0].explicitEqual)throw new InventoryError(409,'PRICE_ALLOCATION_WEIGHTS_MISSING');
   const denominator=equal?BigInt(stay.length):weight;
   const parts=stay.map(n=>{

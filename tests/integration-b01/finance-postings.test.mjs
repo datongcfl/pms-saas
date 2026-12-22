@@ -158,3 +158,59 @@ test('B01 crossing midnight: overnight conversion preserves frozen occupancy tai
  await artifact('B01-cross-midnight-conversion.json',{original,converted,blocked:blocked.status,stillBlocked:stillBlocked.status,
   closed,nextOrder,nextOrderStatus:(await account(other,nextOrder)).status,postings});
 });
+
+test('B01 zero-weight consent belongs to overnight phase after conversion; hourly history remains immutable', {timeout:120000},async t=>{
+ const day='2024-04-10';
+ const f=await seed(t,{days:[day,day,day],bootstrapEvidence:false}),[s]=f.stores;
+ const a=s.admin,b=await f.client(f.secondApi,s.scope,s.owner);
+ ok(await a.post('daily-rates',{roomTypeId:s.type,date:day,cents:0,revision:1}));
+ ok(await a.post('hourly-rules',{roomTypeId:s.type,baseMinutes:90,bufferMinutes:17,graceMinutes:0,cents:5000,revision:null}));
+ const id=ok(await a.post('reservations',{kind:'hourly',roomTypeId:s.type,roomId:s.room,
+  begin:day+'T09:00',end:day+'T10:30',channel:'DIRECT'})).id;
+ const path=p(id,'price-adjustments'),hourly={deltaCents:500,reason:'合成钟点差额',role:'admin'};
+ reject(await b.post(path,{...hourly,confirmZeroWeightSplit:true}),422,'INVALID_ZERO_WEIGHT_CONFIRMATION');
+ ok(await a.post(path,hourly));
+ ok(await a.post(p(id,'check-in'),inRoom(s.room,5500,0,5500)));
+ const original=(await f.root.query('SELECT id,cents::int,method FROM pms_app.folio_entries WHERE reservation_id=$1',[id])).rows;
+ assert.equal(original.length,1);assert.equal(original[0].cents,5500);
+ const before=ok(await a.get(path,{role:'admin'})).adjustments;
+ assert.equal(before.length,1);assert.equal(before[0].confirmZeroWeightSplit,false);
+ const convertKey=randomUUID();
+ const conversion=ok(await b.post(p(id,'convert-overnight'),{},convertKey));
+ assert.equal(conversion.plannedCents,0);
+ assert.deepEqual(ok(await a.post(p(id,'convert-overnight'),{},convertKey)),conversion);
+ const zeroPreview=ok(await a.get('night-audit/preview'));assert.equal(zeroPreview.ready,true);
+ const overnight={deltaCents:1000,reason:'合成转全天后零权重均分',role:'admin'};
+ reject(await a.post(path,overnight),409,'PRICE_ALLOCATION_WEIGHTS_MISSING');
+ reject(await b.post(path,{...overnight,confirmZeroWeightSplit:false}),409,'PRICE_ALLOCATION_WEIGHTS_MISSING');
+ const approved={...overnight,confirmZeroWeightSplit:true},op=randomUUID();
+ const adjusted=ok(await b.post(path,approved,op));
+ assert.deepEqual(ok(await a.post(path,approved,op)),adjusted);
+ reject(await a.post(path,{...overnight,confirmZeroWeightSplit:false},op),409,'OPERATION_CONFLICT');
+ const history=ok(await b.get(path,{role:'admin'}));
+ assert.deepEqual(history.adjustments.slice(0,1),before);
+ assert.equal(history.accumulatedAbsCents,1500);
+ assert.deepEqual(history.adjustments.map(x=>[x.source,x.beforeCents,x.afterCents,x.confirmZeroWeightSplit]),[
+  ['manual',5000,5500,false],['system_auto',5500,0,false],['manual',0,1000,true]]);
+ reject(await b.post('night-audit/run',zeroPreview),409,'STALE_AUDIT');
+ const preview=ok(await a.get('night-audit/preview'));assert.equal(preview.ready,true);
+ const auditKey=randomUUID(),posted=ok(await b.post('night-audit/run',preview,auditKey));
+ assert.deepEqual(ok(await a.post('night-audit/run',preview,auditKey)),posted);
+ assert.equal(posted.nightlyPostedCents,1000);assert.equal(posted.hourlyPostedCents,0);
+ const quote=ok(await a.get(p(id,'checkout-preview')));assert.equal(quote.balanceCents,-4500);
+ const refund={category:'room_payment',method:original[0].method,cents:4500,originalId:original[0].id};
+ const payload={quoteVersion:quote.quoteVersion,refunds:[refund]},checkoutKey=randomUUID();
+ const settled=ok(await b.post(p(id,'check-out'),payload,checkoutKey));
+ assert.deepEqual(ok(await a.post(p(id,'check-out'),payload,checkoutKey)),settled);
+ assert.equal(settled.externalCents,1000);
+ const finalAccount=await account(a,id);
+ assert.deepEqual([finalAccount.chargedCents,finalAccount.stayDepositHeldCents,finalAccount.postedBalanceCents],[1000,0,0]);
+ const nights=(await f.root.query('SELECT stay_date::text AS date,cents::int FROM pms_app.nightly_postings WHERE reservation_id=$1',[id])).rows;
+ assert.deepEqual(nights,[{date:day,cents:1000}]);
+ const hourlyPostings=(await f.root.query('SELECT count(*)::int AS n FROM pms_app.hourly_postings WHERE reservation_id=$1',[id])).rows[0].n;
+ assert.equal(hourlyPostings,0);
+ const refunds=(await f.root.query('SELECT cents::int,method,original_id FROM pms_app.folio_entries WHERE reservation_id=$1 AND original_id=$2',[id,original[0].id])).rows;
+ assert.deepEqual(refunds,[{cents:-4500,method:original[0].method,original_id:original[0].id}]);
+ assert.deepEqual(ok(await a.get(path,{role:'admin'})),history);
+ await artifact('B01-converted-zero-weight-phase.json',{id,original,conversion,adjusted,history,preview,posted,quote,settled,finalAccount,nights,hourlyPostings,refunds});
+});

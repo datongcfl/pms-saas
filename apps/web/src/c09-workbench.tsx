@@ -314,8 +314,8 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
           key={roomDrawer ? 'room:'+(roomDrawer.reservationId??'')+':'+(roomDrawer.roomId??'')+':'+roomDrawer.day : 'audit'}
           view={opsView} b01={latest?.b01===true} businessDay={day} room={picked?{id:picked.id,number:picked.room_no,typeId:picked.room_type_id}:null}
           rooms={(board?.rooms??[]).filter(r=>r.enabled&&!r.maintenance_locked).map(r=>({id:r.id,number:r.room_no,typeId:r.room_type_id}))}
-          reservationOptions={orders.filter(o=>['confirmed','checked_in'].includes(o.status)).map(o=>({id:o.id,label:(roomById.get(roomIdFor(o))?.room_no??'未排房')+' · '+orderRef(o),status:o.status}))}
-          reservationId={roomDrawer?.reservationId??null} hourlyThreshold={hourlyThreshold(pickedOrder)} linkedGroupId={pickedOrder?.linked_group_id??null}
+          reservationOptions={orders.filter(o=>['confirmed','checked_in'].includes(o.status)&&(!latest?.b01||o.kind==='overnight')).map(o=>({id:o.id,label:(roomById.get(roomIdFor(o))?.room_no??'未排房')+' · '+orderRef(o),status:o.status}))}
+          boardVersion={latest?.version??null} reservationId={roomDrawer?.reservationId??null} hourlyThreshold={hourlyThreshold(pickedOrder)} linkedGroupId={pickedOrder?.linked_group_id??null}
           canCheckInRoom={!!latest&&!!picked&&picked.enabled&&!picked.maintenance_locked&&picked.status==='available'}
           day={roomDrawer?.day??day} mode={drawer.kind==='audit'?'audit':'room'} onChange={reload} onDirty={markDirty} onClose={closeDrawer}/>}
         </div>}

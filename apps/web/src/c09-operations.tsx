@@ -11,7 +11,7 @@ type Room = { id: string; number: string; typeId: string };
 export type OperationsProps = {
   view: IdentityView; b01?: boolean; businessDay: string; room: Room | null; reservationId: string | null; day: string;
   mode: 'room' | 'audit'; onChange: () => void; onDirty: (dirty: boolean) => void; onClose: () => void;
-  rooms?: Room[]; hourlyThreshold?:string; linkedGroupId?: string | null; reservationOptions?: C09MemberOption[]; canCheckInRoom?:boolean;
+  rooms?: Room[]; boardVersion?:string|null; hourlyThreshold?:string; linkedGroupId?: string | null; reservationOptions?: C09MemberOption[]; canCheckInRoom?:boolean;
 };
 export type Account = { id: string; status: string; roomId: string | null; plannedCents: number; chargedCents: number;
   externalCents: number; roomPaymentCents: number; bookingDepositHeldCents: number; stayDepositHeldCents: number;
@@ -29,7 +29,7 @@ const canAudit = (view: IdentityView) => view.selected?.roles.some(r => ['manage
 const stateTitle: Record<string,string> = { confirmed:'已预订', checked_in:'在住', checked_out:'已退房', cancelled:'已取消', no_show:'未到' };
 
 type Read<T> = { data: T | null; error: string; pending: boolean };
-export function useC09Read<T>(view: IdentityView, path: string | null, refresh = 0): Read<T> {
+export function useC09Read<T>(view: IdentityView, path: string | null, refresh: number|string = 0): Read<T> {
   const scope = c09ScopeKey(view);
   const [mutation, onMutation] = useState(0);
   useEffect(() => {
@@ -338,7 +338,7 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
     markDirty(false);setPanel(next);
   };
   const hourly=props.b01&&res?.kind==='hourly';
-  const showLink = res && !hourly && (['confirmed','checked_in'].includes(res.status) || props.linkedGroupId || res.linked_group_id);
+  const showLink = res && (props.linkedGroupId || res.linked_group_id || (!hourly && ['confirmed','checked_in'].includes(res.status)));
   return <section className="c09-op-stack" aria-label="原单办理">
     <Load results={[order,account,nights,folio]} />
     {(order.error||account.error||nights.error||folio.error) && <button type="button" onClick={()=>setReload(n=>n+1)}>重新读取原单</button>}
@@ -351,7 +351,7 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
           <button type="button" onClick={()=>switchPanel('check-in')}>原单办理入住</button></>}
         {['confirmed','checked_in'].includes(res.status) && <button type="button" onClick={()=>switchPanel('folio')}>客账收退款</button>}
         {res.status==='checked_in' && <button type="button" onClick={()=>switchPanel('checkout')}>退房预览</button>}
-        {props.b01&&!res.linked_group_id&&['confirmed','checked_in'].includes(res.status)&&<button type="button" data-testid="b01-price-adjust-open" onClick={()=>switchPanel('price-adjust')}>手工改价</button>}
+        {props.b01&&['confirmed','checked_in'].includes(res.status)&&<button type="button" data-testid="b01-price-adjust-open" onClick={()=>switchPanel('price-adjust')}>手工改价</button>}
         {hourly&&res.status==='checked_in'&&<button type="button" data-testid="b01-convert-open" onClick={()=>switchPanel('convert')}>超时转全天</button>}
         {showLink && <button type="button" onClick={()=>switchPanel('linked')}>联房办理</button>}
         <button type="button" onClick={()=>switchPanel('receipt')}>打印与凭证</button>
@@ -370,7 +370,7 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
     </section>}
     {res?.status==='checked_out'&&panel&&panel!=='receipt'&&<p className="c09-op-notice" role="status">本单已退房。无需重复结账；原实收可在凭证中核对。</p>}
     {res?.status==='checked_in'&&panel==='check-in'&&<p className="c09-op-notice" role="status">已入住，请勿重复收取押金或房款。</p>}
-    {props.b01&&res&&!res.linked_group_id&&['confirmed','checked_in'].includes(res.status)&&panel==='price-adjust'&&<B01PriceAdjustment view={view} path={path} onDirty={markDirty} onChange={refreshed}/>}
+    {props.b01&&res&&['confirmed','checked_in'].includes(res.status)&&panel==='price-adjust'&&<B01PriceAdjustment view={view} path={path} onDirty={markDirty} onChange={refreshed}/>}
     {hourly&&res?.status==='checked_in'&&panel==='convert'&&<B01Convert view={view} path={path} threshold={props.hourlyThreshold} onDirty={markDirty} onChange={()=>{setPanel(null);refreshed();}}/>}
     {res?.status==='confirmed'&&panel==='assign'&&<Assign view={view} res={res} room={room} rooms={props.rooms??[]} onDirty={markDirty} onChange={refreshed} />}
     {res?.status==='confirmed'&&panel==='check-in'&&acct&&(hourly||nights.data)&&<CheckIn view={view} b01={props.b01} res={res} booked={props.businessDay} account={acct}
@@ -380,7 +380,7 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
     {res?.status==='checked_in'&&panel==='checkout'&&folio.data&&acct&&<C09Checkout view={view} hourly={hourly} ids={[res.id]} entries={{[res.id]:folio.data.entries}}
       roomLabels={{[res.id]:room?.number??res.id.slice(0,8)}} onDirty={markDirty} onChange={refreshed} />}
     {res&&showLink&&panel==='linked'&&<C09Linked view={view} orderId={res.id} groupId={props.linkedGroupId??res.linked_group_id??null}
-      rooms={props.rooms??[]} reservationOptions={props.reservationOptions??[]} onDirty={markDirty} onChange={refreshed} />}
+      rooms={props.rooms??[]} boardVersion={props.b01?props.boardVersion:undefined} reservationOptions={props.reservationOptions??[]} onDirty={markDirty} onChange={refreshed} />}
     {res&&panel==='receipt'&&acct&&folio.data&&<section className="c09-op-card c09-op-print"><h3>客账流水凭证</h3>
       <p>{view.selected?.display_name} · {props.businessDay} · {room?.number??''} 房</p><p>订单号 {res.id}</p>
       <Pair label="外部实收净额" value={yuan(acct.externalCents)} /><Pair label="押金抵扣（不计实收）" value={yuan(acct.depositAppliedCents)} />
