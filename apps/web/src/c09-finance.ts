@@ -8,6 +8,18 @@ const oversize = '超出单次退房上限，请减少勾选房间，逐批预�
 export function operationMessage(error: unknown): string {
   if (!(error instanceof ClientIdentityError)) return '连接或回执未确认，请先查原操作号，勿重新收款。';
   const messages: Record<string, string> = {
+    HOURLY_RULE_VERSION_CONFLICT: '钟点房规则已变更，请重新读取配置或重新核价。',
+    PRICE_LIMIT_VERSION_CONFLICT: '免批额度已被修改，请重新读取后办理。',
+    PRICE_ADJUSTMENT_NOT_AVAILABLE: '当前订单状态不允许手工改价，请核对原单。',
+    INVALID_B01_INPUT: '请核对钟点规则、金额、日期或版本。',
+    HOURLY_RATE_NOT_CONFIGURED: '本店此房型未设置钟点房规则，请联系本店管理员。',
+    PRICE_APPROVAL_REQUIRED: '累计手工改价超过免批额度，请本店有权限的负责人核对后办理。',
+    PRICE_LIMIT_EXCEEDED: '累计手工改价超过免批额度，请本店有权限的负责人核对后办理。',
+    UNSETTLED_HOURLY_STAYS: '还有未结账且未转全天的钟点单，不能推进营业日。',
+    HOURLY_STAY_OPEN: '还有未结账且未转全天的钟点单，不能推进营业日。',
+    HOURLY_CONVERSION_TOO_EARLY: '未达到本单冻结的超时转全天时点。',
+    DATABASE_WRITE_VERSION_MISMATCH: '系统正在升级，写入未执行，请核对后重试。',
+
     BODY_TOO_LARGE: oversize, INVALID_COMMAND: '命令参数不正确，请核对后重新预览。',
     INVALID_LINKED_MEMBERS: '请核对所选成员，不可重复选择。', INVALID_REFUNDS: '请核对退款的原流水、金额和渠道。',
     INVALID_EARLY_FEE: '请核对每间早退房的违约金（可为 0 元）。', INVALID_CENTS: '金额须为有效整数分。',
@@ -28,10 +40,10 @@ export function operationMessage(error: unknown): string {
 
 export type C09CommandName = 'inventory.book' | 'inventory.assign' | 'folio.check_in' | 'folio.post' |
   'stay.checkout' | 'linked.create' | 'linked.post' | 'linked.checkout' | 'day.audit' |
-  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize';
+  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert';
 export type C09Pending = { id: string; command: C09CommandName };
 const commandNames: readonly C09CommandName[] = ['inventory.book','inventory.assign','folio.check_in','folio.post','stay.checkout',
-  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize'];
+  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert'];
 const storageEvent = 'pms:c09:pending';
 export const c09CommitEvent = 'pms:c09:committed';
 function invalidate(view: IdentityView) {
@@ -45,7 +57,7 @@ const key = c09OperationStorageKey;
 function authorized(view: IdentityView, command: C09CommandName): boolean {
   const roles = view.selected?.roles ?? [];
   if (command === 'cleaning.confirm') return roles.some(r => ['housekeeping','frontdesk','manager','admin'].includes(r));
-  if (command === 'day.initialize' || command === 'cleaning.permission') return roles.includes('admin');
+  if (['day.initialize','cleaning.permission','b01.hourly_rule','b01.price_limit','b01.daily_range'].includes(command)) return roles.includes('admin');
   if (command === 'day.audit' || command === 'night.price_lock') return roles.some(r => ['admin','manager'].includes(r));
   return roles.some(r => ['admin','manager','frontdesk'].includes(r));
 }

@@ -1,9 +1,10 @@
+import {B01Error,listHourlyRules,setHourlyRule,listPriceLimits,setPriceLimit,setDailyRange,previewB01,listPriceAdjustments,adjustPrice} from '../../../packages/storage/src/b01-pricing.js';
 import {workbench,history,storeSummary} from '../../../packages/storage/src/workbench.js';
 import {quoteStoredRates} from '../../../packages/pricing/src/persistence.js';
 import {withEmployeeScope} from '../../../packages/storage/src/scope.js';
 import {createLinkedGroup,linkedGroup,postLinkedFolio,linkedCheckoutPreview,linkedCheckout} from '../../../packages/storage/src/linked-folio.js';
 import {cleaningRoles, cleaningAuthorization, confirmClean, setCleaningGrant} from '../../../packages/storage/src/cleaning-confirm.js';
-import { initializeDay,auditPreview,auditRun,reconciliation,stayAccount,checkoutPreview,checkout,lockNightPrice } from '../../../packages/storage/src/settlement.js';
+import { convertHourly, initializeDay,auditPreview,auditRun,reconciliation,stayAccount,checkoutPreview,checkout,lockNightPrice } from '../../../packages/storage/src/settlement.js';
 import { checkIn, postFolio, folio } from '../../../packages/storage/src/folio.js';
 import { setDailyRate, nightlyPrices } from '../../../packages/storage/src/calendar-pricing.js';
 import { PricingError,validatedBusinessDate } from '../../../packages/pricing/src/calendar.js';
@@ -22,7 +23,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -47,7 +48,12 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     }
     next();
   });
-  router.use(express.json({ limit: '8kb' }));
+  const ordinaryJson=express.json({limit:'8kb'});
+  const rateRangeJson=express.json({limit:'16kb'});
+  router.use((req,res,next)=>
+    b01Ready && req.method==='POST' && /^\/properties\/[0-9a-f-]+\/daily-rates\/range\/?$/i.test(req.path)
+      ? rateRangeJson(req,res,next) : ordinaryJson(req,res,next));
+
   const wrap = (fn: Endpoint) => (req: Request, res: Response, next: NextFunction) => {
     void fn(req, res).catch(next);
   };
@@ -105,12 +111,12 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     // Hold the identity selection/access row through the scoped catalog
     // transaction, so switch/logout cannot race the authorized command.
     const inCatalog = <T>(req: Request, version: number, run: (s: {
-      tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number;
+      tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number; b01Ready?: boolean;
     }) => Promise<T>, roles:readonly Role[]=['admin'], expectedProperty?:string) => identityTransaction(db, async tx => {
       const { s, scope } = await requireStoreRoles(tx, cookie(req), version,roles);
       if (expectedProperty && expectedProperty!==scope.property_id) throw new InventoryError(409,'STORE_SELECTION_CHANGED');
       return run({tenantId: scope.tenant_id, propertyId: scope.property_id, actorId:s.user_id,
-        authorizationVersion:scope.membership_version, propertyVersion:scope.property_version});
+        authorizationVersion:scope.membership_version, propertyVersion:scope.property_version,b01Ready});
     });
     router.get('/me/catalog', wrap(async (req,res) => {
       const value = req.query.selectionVersion;
@@ -126,6 +132,35 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         const value=req.query.selectionVersion;
         return choiceVersion(typeof value==='string'&&/^\d+$/.test(value)?Number(value):NaN);
       };
+      if (b01Ready) {
+        const p = '/properties/:p', order = p+'/reservations/:r';
+        router.get(p+'/hourly-rules',wrap(async(req,res)=>{
+          res.json(await inCatalog(req,selectedVersion(req),s=>listHourlyRules(catalogDb,s),bookingRoles,uid(req.params.p)));
+        }));
+        router.get(p+'/price-limits',wrap(async(req,res)=>{
+          res.json(await inCatalog(req,selectedVersion(req),s=>listPriceLimits(catalogDb,s),['admin'],uid(req.params.p)));
+        }));
+        router.get(p+'/price-preview',wrap(async(req,res)=>{
+          res.json(await inCatalog(req,selectedVersion(req),s=>previewB01(catalogDb,s,req.query),bookingRoles,uid(req.params.p)));
+        }));
+        router.get(order+'/price-adjustments',wrap(async(req,res)=>{
+          res.json(await inCatalog(req,selectedVersion(req),s=>listPriceAdjustments(catalogDb,s,uid(req.params.r),req.query.role),bookingRoles,uid(req.params.p)));
+        }));
+        for (const [path,write] of [['/hourly-rules',setHourlyRule],['/price-limits',setPriceLimit],['/daily-rates/range',setDailyRange]] as const) {
+          router.post(p+path,wrap(async(req,res)=>{
+            const input=body(req);
+            res.json(await inCatalog(req,choiceVersion(input.selectionVersion),s=>write(catalogDb,s,uid(req.get('Idempotency-Key')),input),['admin'],uid(req.params.p)));
+          }));
+        }
+        router.post(order+'/price-adjustments',wrap(async(req,res)=>{
+          const input=body(req);
+          res.json(await inCatalog(req,choiceVersion(input.selectionVersion),s=>adjustPrice(catalogDb,s,uid(req.get('Idempotency-Key')),uid(req.params.r),input),bookingRoles,uid(req.params.p)));
+        }));
+        router.post(order+'/convert-overnight',wrap(async(req,res)=>{
+          const input=body(req);
+          res.json(await inCatalog(req,choiceVersion(input.selectionVersion),s=>convertHourly(catalogDb,s,uid(req.get('Idempotency-Key')),uid(req.params.r)),bookingRoles,uid(req.params.p)));
+        }));
+      }
       if(workbenchReady){
         const allRoles=['admin','manager','frontdesk','housekeeping'] as const;
         router.get('/properties/:p/workbench',wrap(async(req,res)=>{
@@ -254,8 +289,10 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
       if(folioReady) {
         router.get('/properties/:p/operations/:op',wrap(async(req,res)=>{
           const command=req.query.command;
-          if(!(workbenchReady&&(command==='inventory.book'||command==='inventory.assign'))&&command!=='folio.check_in'&&command!=='folio.post'&&!(linkedReady&&(command==='linked.create'||command==='linked.post'||command==='linked.checkout'))&&!(settlementReady&&(command==='stay.checkout'||command==='day.audit'||command==='day.initialize'||command==='night.price_lock'||command==='cleaning.confirm'||command==='cleaning.permission')))throw new InventoryError(422,'INVALID_COMMAND');
-          const roles=command==='day.audit'||command==='night.price_lock'?['admin','manager'] as const:command==='day.initialize'||command==='cleaning.permission'?['admin'] as const:command==='cleaning.confirm'?cleaningRoles:bookingRoles;
+          const b01Config=command==='b01.hourly_rule'||command==='b01.price_limit'||command==='b01.daily_range';
+          const b01Operation=b01Ready&&(b01Config||command==='b01.price_adjust'||command==='hourly.convert');
+          if(!b01Operation&&!(workbenchReady&&(command==='inventory.book'||command==='inventory.assign'))&&command!=='folio.check_in'&&command!=='folio.post'&&!(linkedReady&&(command==='linked.create'||command==='linked.post'||command==='linked.checkout'))&&!(settlementReady&&(command==='stay.checkout'||command==='day.audit'||command==='day.initialize'||command==='night.price_lock'||command==='cleaning.confirm'||command==='cleaning.permission')))throw new InventoryError(422,'INVALID_COMMAND');
+          const roles=b01Ready&&b01Config?['admin'] as const:command==='day.audit'||command==='night.price_lock'?['admin','manager'] as const:command==='day.initialize'||command==='cleaning.permission'?['admin'] as const:command==='cleaning.confirm'?cleaningRoles:bookingRoles;
           const result=await inCatalog(req,selectedVersion(req),scope=>findPropertyCommandResult(catalogDb,scope,{name:command,roles,...(command==='cleaning.confirm'?{authorize:cleaningAuthorization(scope)}:{})},uid(req.params.op)),roles,uid(req.params.p));
           res.json(result===null?{status:'unknown'}:{status:'completed',result});
         }));
@@ -302,9 +339,10 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     if (error instanceof PropertyScopeError && error.code==='SCOPE_DENIED') {
       res.status(403).json({code:'SCOPE_DENIED',request_id:res.locals.requestId}); return;
     }
-    if (error instanceof IdentityError || error instanceof CatalogError || error instanceof InventoryError) { res.status(error.status).json({ code: error.code, request_id: res.locals.requestId }); return; }
+    if (error instanceof B01Error || error instanceof IdentityError || error instanceof CatalogError || error instanceof InventoryError) { res.status(error.status).json({ code: error.code, request_id: res.locals.requestId }); return; }
     const kind = error && typeof error === 'object' ? error as { type?: string; code?: string } : {};
     if (kind.code === '42501' && workbenchReady) { res.status(403).json({code:'SCOPE_DENIED',request_id:res.locals.requestId}); return; }
+    if (kind.code === 'P7511') { res.status(409).json({code:'HOURLY_RATE_NOT_CONFIGURED',request_id:res.locals.requestId}); return; }
     if (kind.code === 'P7510') { res.status(409).json({code:'BUSINESS_DAY_UNSET',request_id:res.locals.requestId}); return; }
     if (kind.code === 'P7507') { res.status(503).json({code:'DATABASE_WRITE_VERSION_MISMATCH',request_id:res.locals.requestId}); return; }
     if (kind.type === 'entity.parse.failed') { res.status(400).json({ code: 'INVALID_JSON', request_id: res.locals.requestId }); return; }

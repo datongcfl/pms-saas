@@ -22,10 +22,10 @@ const sum=(values:number[])=>values.reduce((acc,value)=>acc+BigInt(value),0n);
 type Entries=Record<string, Entry[]>;
 
 type CheckoutProps={
-  view:IdentityView; ids:string[]; entries:Entries; roomLabels:Record<string,string>; groupId?:string;
+  view:IdentityView; ids:string[]; entries:Entries; roomLabels:Record<string,string>; groupId?:string; hourly?:boolean;
   onDirty:(dirty:boolean)=>void; onChange:()=>void;
 };
-export function C09Checkout({view,ids,entries,roomLabels,groupId,onDirty,onChange}:CheckoutProps) {
+export function C09Checkout({view,ids,entries,roomLabels,groupId,hourly,onDirty,onChange}:CheckoutProps) {
   const [reload,setReload]=useState(0);
   const pre=useC09Read<GroupQuote|Quote>(view,groupId ?
     gpath(groupId)+'/checkout-preview?reservationIds='+encodeURIComponent(ids.join(',')) : rpath(ids[0])+'/checkout-preview',reload);
@@ -33,11 +33,11 @@ export function C09Checkout({view,ids,entries,roomLabels,groupId,onDirty,onChang
     {pre.error&&<button type="button" onClick={()=>setReload(v=>v+1)}>重新预览</button>}</section>;
   const quotes='quotes' in pre.data?pre.data.quotes:[pre.data];
   return <CheckoutForm key={pre.data.quoteVersion} view={view} ids={ids} entries={entries} roomLabels={roomLabels}
-    quoteVersion={pre.data.quoteVersion} quotes={quotes} groupId={groupId}
+    quoteVersion={pre.data.quoteVersion} quotes={quotes} groupId={groupId} hourly={hourly}
     onDirty={onDirty} onChange={onChange} refresh={()=>{onDirty(false);setReload(v=>v+1);}} />;
 }
 
-function CheckoutForm({view,ids,entries,roomLabels,groupId,quotes,quoteVersion,onDirty,onChange,refresh}:CheckoutProps & {
+function CheckoutForm({view,ids,entries,roomLabels,groupId,hourly,quotes,quoteVersion,onDirty,onChange,refresh}:CheckoutProps & {
   quotes:Quote[];quoteVersion:string;refresh:()=>void;
 }) {
   const [fees,setFees]=useState<Record<string,string>>({});
@@ -46,7 +46,7 @@ function CheckoutForm({view,ids,entries,roomLabels,groupId,quotes,quoteVersion,o
   const [confirmed,setConfirmed]=useState(false);
   const command=useC09Command(view,()=>{onDirty(false);onChange();});
   const rowInputs=quotes.map(q=>{
-    const early=q.businessDay<q.departure;
+    const early=!hourly&&q.businessDay<q.departure;
     const fee=early?yuanToCents(fees[q.id]??''):0;
     const refundable=refundableEntries(entries[q.id]??[],['room_payment','stay_deposit']);
     const choices=refundable.map(f=>({source:f, chosen:refundEnabled[f.id]===true, amount:yuanToCents(amounts[f.id]??'')}));
@@ -84,7 +84,7 @@ function CheckoutForm({view,ids,entries,roomLabels,groupId,quotes,quoteVersion,o
     <p>这里只登记退款，请在原渠道实际退还后再确认。</p>
     <button type="button" onClick={refresh}>重新预览结账</button>
     {rowInputs.map(({q,early,fee,choices,refunds,netRoom,netDeposit,outstanding,after})=><section key={q.id} className="c09-op-card">
-      <h4>{roomLabels[q.id]} 房 · {early?'提前离店':'到期退房'}</h4>
+      <h4>{roomLabels[q.id]} 房 · {hourly?'钟点退房':early?'提前离店':'到期退房'}</h4>
       <p>营业日 {q.businessDay} · 原计划离店 {q.departure}</p>
       {q.missingNights&&<p className="c09-op-notice" role="alert">有已住房晚未完成夜审，暂不退房。</p>}
       <Pair label="已审房费" value={yuan(q.chargedCents)} /><Pair label="预收房款" value={yuan(q.roomCents)} />

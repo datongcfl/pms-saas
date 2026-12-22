@@ -1,12 +1,13 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import type {Database} from './postgres.js';
 import {runPropertyCommand} from './command.js';
 import {withEmployeeScope} from './scope.js';
-import {bookingRoles,InventoryError} from './inventory.js';
+import {bookingRoles,candidates,InventoryError} from './inventory.js';
 import {uid} from '../../identity/src/types.js';
 import {postFolioEntry,cents} from './folio.js';
 import {lockRoomType,lockRoomNights} from './inventory-locks.js';
+import {effectiveContract,b01Money,effectiveNights,pendingHourly,postedHourly} from './b01-finance.js';
 type Scope=Parameters<typeof withEmployeeScope>[1];
 const managers=['manager','admin'] as const;
 const fail=(code:string,status=409)=>new InventoryError(status,code);
@@ -33,7 +34,9 @@ async function checkedScope<T>(db:Database,s:Scope,allowed:readonly string[],fn:
 async function dueNights(tx:PoolClient,s:Scope,d:string){
  const found=await tx.query(`SELECT r.id,r.held_room_id,r.room_type_id,p.cents::text,p.rate_id,p.rate_revision,r.revision
  FROM pms_app.reservations r LEFT JOIN pms_app.reservation_nightly_prices p ON (p.tenant_id,p.property_id,p.reservation_id,p.stay_date)=(r.tenant_id,r.property_id,r.id,$3::date)
- WHERE (r.tenant_id,r.property_id)=($1,$2) AND r.status='checked_in' AND (r.begin_at AT TIME ZONE 'Asia/Shanghai')::date <= $3::date ORDER BY r.id`,[...key(s),d]);
+ WHERE (r.tenant_id,r.property_id)=($1,$2) AND r.status='checked_in' AND (r.begin_at AT TIME ZONE 'Asia/Shanghai')::date <= $3::date ${s.b01Ready?"AND r.kind='overnight'":''} ORDER BY r.id`,[...key(s),d]);
+ const effective=await effectiveNights(tx,s,found.rows.filter(r=>r.cents!==null).map(r=>r.id),d);
+ for(const row of found.rows)row.cents=effective.get(row.id)??row.cents;
  return found.rows;
 }
 export function token(scope:Scope,kind:string,businessDay:string,rows:unknown):string{
@@ -45,28 +48,46 @@ function nightSummary(rows:Awaited<ReturnType<typeof dueNights>>){
 }
 export function auditPreview(db:Database,s:Scope){return checkedScope(db,s,managers,async tx=>{
  const d=await day(tx,s,'FOR UPDATE'),rows=await dueNights(tx,s,d);
- const cut=await accountingCut(tx,s,d);
+ const cut=await accountingCut(tx,s,d),unsettledHourly=await pendingHourly(tx,s);
+ const hourly=s.b01Ready?{hourlyPostedCents:cut.hourlyPostedCents,hourlyPostedCount:cut.hourlyPostedCount}:{};
  const missing=rows.filter(r=>r.cents===null);
- if(missing.length){if(!(await tx.query("SELECT EXISTS(SELECT FROM pms_meta.schema_migrations WHERE version='0013') present")).rows[0].present)throw fail('NIGHT_PRICE_FROZEN_MISSING');const details=[];for(const r of missing){const {rows:[v]}=await tx.query(`SELECT room_no AS no, (SELECT cents::text FROM pms_app.room_type_daily_rates WHERE tenant_id=$1 AND property_id=$2 AND room_type_id=$4 AND stay_date=$5) AS calendar_cents,(SELECT cents::text FROM pms_app.reservation_nightly_prices WHERE tenant_id=$1 AND property_id=$2 AND reservation_id=$3 AND stay_date=$5::date-1) AS previous_cents FROM pms_app.rooms WHERE tenant_id=$1 AND property_id=$2 AND id=$6`,[...key(s),r.id,r.room_type_id,d,r.held_room_id]);details.push({reservationId:r.id,roomId:r.held_room_id,roomNo:v.no,roomTypeId:r.room_type_id,stayDate:d,calendarCents:v.calendar_cents===null?null:safe(v.calendar_cents),previousCents:v.previous_cents===null?null:safe(v.previous_cents)});}return {businessDay:d,ready:false,missingPrices:details,previewVersion:token(s,'day.audit',d,[rows,cut])};}
- return {businessDay:d,ready:true,missingPrices:[],previewVersion:token(s,'day.audit',d,[rows,cut]),...nightSummary(rows)};
+ const details=[];
+ if(missing.length){
+  if(!(await tx.query("SELECT EXISTS(SELECT FROM pms_meta.schema_migrations WHERE version='0013') present")).rows[0].present)throw fail('NIGHT_PRICE_FROZEN_MISSING');
+  for(const r of missing){
+   const {rows:[v]}=await tx.query(`SELECT room_no AS no,
+   (SELECT cents::text FROM pms_app.room_type_daily_rates WHERE tenant_id=$1 AND property_id=$2 AND room_type_id=$4 AND stay_date=$5) AS calendar_cents,
+   (SELECT cents::text FROM pms_app.reservation_nightly_prices WHERE tenant_id=$1 AND property_id=$2 AND reservation_id=$3 AND stay_date=$5::date-1) AS previous_cents
+   FROM pms_app.rooms WHERE tenant_id=$1 AND property_id=$2 AND id=$6`,[...key(s),r.id,r.room_type_id,d,r.held_room_id]);
+   details.push({reservationId:r.id,roomId:r.held_room_id,roomNo:v.no,roomTypeId:r.room_type_id,stayDate:d,
+    calendarCents:v.calendar_cents===null?null:safe(v.calendar_cents),previousCents:v.previous_cents===null?null:safe(v.previous_cents)});
+  }
+ }
+ if(details.length||unsettledHourly.length)return {businessDay:d,ready:false,missingPrices:details,
+  ...(unsettledHourly.length?{unsettledHourly}:{}),...hourly,previewVersion:token(s,'day.audit',d,unsettledHourly.length?[rows,cut,unsettledHourly]:[rows,cut])};
+ return {businessDay:d,ready:true,missingPrices:[],...hourly,previewVersion:token(s,'day.audit',d,[rows,cut]),...nightSummary(rows)};
  });}
 export function auditRun(db:Database,s:Scope,op:string,input:Record<string,unknown>){
  const expected=date(input.businessDay),preview=input.previewVersion;
  if(typeof preview!=='string'||preview.length>3000)throw fail('INVALID_PREVIEW',422);
  return runPropertyCommand(db,s,{name:'day.audit',roles:managers,async execute(tx){
  const d=await day(tx,s,'FOR UPDATE');if(d!==expected)throw fail('STALE_AUDIT');
+ if((await pendingHourly(tx,s)).length)throw fail('UNSETTLED_HOURLY_STAYS');
  const rows=await dueNights(tx,s,d);if(rows.some(r=>r.cents===null))throw fail('NIGHT_PRICE_FROZEN_MISSING');if(token(s,'day.audit',d,[rows,await accountingCut(tx,s,d)])!==preview)throw fail('STALE_AUDIT');
  const summary=nightSummary(rows);
  for(const r of rows)await tx.query('INSERT INTO pms_app.nightly_postings(tenant_id,property_id,reservation_id,stay_date,cents,room_id,room_type_id) VALUES($1,$2,$3,$4,$5,$6,$7)',[...key(s),r.id,d,r.cents,r.held_room_id,r.room_type_id]);
  const accounting=await accountingCut(tx,s,d);
- await tx.query('INSERT INTO pms_app.day_audits VALUES($1,$2,$3,$4,$5,$6)',[...key(s),d,summary.postedCents,summary.count,JSON.stringify(accounting)]);
+ const postedCents=s.b01Ready?b01Money(BigInt(summary.postedCents)+BigInt(accounting.hourlyPostedCents??0)):summary.postedCents;
+ const count=summary.count+(accounting.hourlyPostedCount??0);
+ await tx.query('INSERT INTO pms_app.day_audits VALUES($1,$2,$3,$4,$5,$6)',[...key(s),d,postedCents,count,
+  JSON.stringify(s.b01Ready?{...accounting,nightlyPostedCents:summary.postedCents,nightlyPostedCount:summary.count}:accounting)]);
  const {rows:[next]}=await tx.query("UPDATE pms_app.business_days SET business_day=business_day+1 WHERE (tenant_id,property_id)=($1,$2) RETURNING to_char(business_day,'YYYY-MM-DD') value",key(s));
- return {receipt:{archivedDay:d,businessDay:next.value,...summary},event:{topic:'business_day.closed',subjectId:s.propertyId}};
+ return {receipt:{archivedDay:d,businessDay:next.value,...summary,...(s.b01Ready?{postedCents,count,nightlyPostedCents:summary.postedCents,hourlyPostedCents:accounting.hourlyPostedCents,hourlyPostedCount:accounting.hourlyPostedCount}:{})},event:{topic:'business_day.closed',subjectId:s.propertyId}};
  }},op,{expected,preview});
 }
 export async function getQuote(tx:PoolClient,s:Scope,id:string,d:string,lock=''){
  const k=[...key(s),id];
- const {rows:[r]}=await tx.query(`SELECT status,revision,held_room_id,room_type_id,to_char(end_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') departure
+ const {rows:[r]}=await tx.query(`SELECT status,revision,held_room_id,room_type_id,kind${s.b01Ready?',hourly_base_cents::text':''},to_char(end_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') departure
  FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) `+lock,k);
  if(!r)throw fail('RESERVATION_NOT_FOUND',404);if(r.status!=='checked_in')throw fail('STAY_NOT_ACTIVE');
  const {rows:[v]}=await tx.query(`SELECT
@@ -78,11 +99,13 @@ export async function getQuote(tx:PoolClient,s:Scope,id:string,d:string,lock='')
  EXISTS(SELECT 1 FROM pms_app.reservation_nightly_prices p WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)
  AND stay_date<$4::date AND NOT EXISTS(SELECT 1 FROM pms_app.nightly_postings n WHERE (n.tenant_id,n.property_id,n.reservation_id,n.stay_date)=(p.tenant_id,p.property_id,p.reservation_id,p.stay_date))) missing`,[...k,d]);
  let fee='0';if((await tx.query("SELECT to_regclass('pms_app.early_checkout_fees') IS NOT NULL present")).rows[0].present)fee=(await tx.query('SELECT COALESCE(sum(cents),0)::text cents FROM pms_app.early_checkout_fees WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)',k)).rows[0].cents;
- const chargedValue=(BigInt(v.charged)+BigInt(fee)).toString();
- const plannedCents=safe(v.contract),chargedCents=safe(chargedValue), depositCents=safe(v.deposit),roomCents=safe(v.room),externalCents=safe(v.external);
- const plannedBalanceCents=safe((BigInt(v.contract)-BigInt(v.room)-BigInt(v.deposit)).toString());
+ const hourly=s.b01Ready===true&&r.kind==='hourly';
+ const planned=await effectiveContract(tx,s,id,r.kind,r.hourly_base_cents,v.contract);
+ const chargedValue=(BigInt(hourly?planned:v.charged)+BigInt(fee)).toString();
+ const plannedCents=planned,chargedCents=safe(chargedValue), depositCents=safe(v.deposit),roomCents=safe(v.room),externalCents=safe(v.external);
+ const plannedBalanceCents=safe((BigInt(planned)-BigInt(v.room)-BigInt(v.deposit)).toString());
  const balanceCents=safe((BigInt(chargedValue)-BigInt(v.room)-BigInt(v.deposit)).toString());
- const result={id,revision:r.revision,businessDay:d,departure:r.departure,roomId:r.held_room_id,plannedCents,chargedCents,depositCents,roomCents,externalCents,plannedBalanceCents,balanceCents,...(fee!=='0'?{earlyCheckoutFeeCents:safe(fee)}:{}),missingNights:v.missing as boolean};
+ const result={id,revision:r.revision,...(s.b01Ready?{kind:r.kind as 'hourly'|'overnight'}:{}),businessDay:d,departure:r.departure,roomId:r.held_room_id,plannedCents,chargedCents,depositCents,roomCents,externalCents,plannedBalanceCents,balanceCents,...(fee!=='0'?{earlyCheckoutFeeCents:safe(fee)}:{}),missingNights:v.missing as boolean};
  return {...result,quoteVersion:token(s,'stay.checkout',d,result),typeId:r.room_type_id as string};
 }
 export function checkoutPreview(db:Database,s:Scope,id:string){return checkedScope(db,s,bookingRoles,async tx=>getQuote(tx,s,uid(id),await day(tx,s,'FOR SHARE'),'FOR SHARE'));}
@@ -100,12 +123,15 @@ export async function checkoutInTransaction(tx:PoolClient,s:Scope,r:string,quote
  const {rows:[hint]}=await tx.query('SELECT room_type_id FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3)',k);if(!hint)throw fail('RESERVATION_NOT_FOUND',404);
  await lockRoomType(tx,s,hint.room_type_id,true);
  let q=await getQuote(tx,s,r,d,'FOR UPDATE');if(q.quoteVersion!==quote)throw fail('STALE_CHECKOUT_QUOTE');
- const early=d<q.departure;
+ const hourly=q.kind==='hourly', early=!hourly&&d<q.departure;
  if(q.missingNights||early&&options?.fee===undefined||!early&&options?.fee!==undefined)throw fail('CHECKOUT_RECONCILIATION_REQUIRED');
  if(early&&options!.fee!>0)await tx.query('INSERT INTO pms_app.early_checkout_fees VALUES($1,$2,$3,$4,$5,$6)',[...k,options!.fee,d,s.actorId]);
  if(options)for(const f of options.refunds)await postFolioEntry(tx,s,{id:r,category:f.category,amount:f.cents,method:f.method,originalId:f.originalId},d,{operationId:options.operationId,command:options.command});
  q=await getQuote(tx,s,r,d,'FOR UPDATE');
  if(q.balanceCents!==0||q.depositCents<0)throw fail('CHECKOUT_RECONCILIATION_REQUIRED');
+ if(hourly)await tx.query(`INSERT INTO pms_app.hourly_postings
+  (tenant_id,property_id,reservation_id,room_id,room_type_id,business_day,cents,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+  [...k,q.roomId,q.typeId,d,q.chargedCents,s.actorId]);
  await tx.query('INSERT INTO pms_app.stay_settlements VALUES($1,$2,$3,$4,$5)',[...k,d,q.depositCents]);
  await tx.query("SELECT set_config('pms.reservation_write_version','0008',true),set_config('pms.settlement_write_version','0011',true)");
  await tx.query("UPDATE pms_app.reservations SET status='checked_out',revision=revision+1 WHERE (tenant_id,property_id,id)=($1,$2,$3)",k);
@@ -126,6 +152,10 @@ async function accountingCut(tx:PoolClient,s:Scope,d:string){
  const hasFees=(await tx.query("SELECT to_regclass('pms_app.early_checkout_fees') IS NOT NULL present")).rows[0].present;
  const {rows:[balances]}=await tx.query(`WITH movements AS (
  ${hasFees?'SELECT reservation_id,cents AS amount FROM pms_app.early_checkout_fees WHERE (tenant_id,property_id)=($1,$2) UNION ALL ':''}
+ ${s.b01Ready?`SELECT reservation_id,cents AS amount FROM pms_app.hourly_postings WHERE (tenant_id,property_id)=($1,$2)
+ UNION ALL SELECT r.id, r.hourly_base_cents+COALESCE((SELECT sum(a.delta_cents) FROM pms_app.price_adjustments a
+ WHERE (a.tenant_id,a.property_id,a.reservation_id)=(r.tenant_id,r.property_id,r.id)),0) FROM pms_app.reservations r
+ WHERE (r.tenant_id,r.property_id)=($1,$2) AND r.kind='hourly' AND r.status='checked_in' AND r.hourly_base_cents IS NOT NULL UNION ALL`:''}
  SELECT reservation_id,cents AS amount FROM pms_app.nightly_postings WHERE (tenant_id,property_id)=($1,$2)
  UNION ALL SELECT reservation_id,-cents FROM pms_app.folio_entries WHERE (tenant_id,property_id)=($1,$2) AND category='room_payment'
  UNION ALL SELECT reservation_id,-deposit_applied_cents FROM pms_app.stay_settlements WHERE (tenant_id,property_id)=($1,$2)
@@ -138,7 +168,7 @@ async function accountingCut(tx:PoolClient,s:Scope,d:string){
  WHEN NOT r.enabled OR r.maintenance_locked THEN 'unavailable' ELSE 'unoccupied' END AS state
  FROM pms_app.rooms r WHERE (r.tenant_id,r.property_id)=($1,$2)) s GROUP BY state ORDER BY state`,key(s))).rows;
  const dailyFees=hasFees?safe((await tx.query('SELECT COALESCE(sum(cents),0)::text cents FROM pms_app.early_checkout_fees WHERE (tenant_id,property_id,business_day)=($1,$2,$3)',k)).rows[0].cents):0;
- return {...(hasFees?{earlyCheckoutFeeCents:dailyFees}:{}),external,postedReceivableCents:safe(balances.owed),postedCreditCents:safe(balances.credit),bookingDepositHeldCents:safe(r.booking),stayDepositHeldCents:safe(r.stay),depositAppliedCents:safe(r.applied),legacyUnattributedReceiptCount:r.legacy,rooms};
+ return {...(s.b01Ready?await postedHourly(tx,s,d):{} as Partial<Awaited<ReturnType<typeof postedHourly>>>),...(hasFees?{earlyCheckoutFeeCents:dailyFees}:{}),external,postedReceivableCents:safe(balances.owed),postedCreditCents:safe(balances.credit),bookingDepositHeldCents:safe(r.booking),stayDepositHeldCents:safe(r.stay),depositAppliedCents:safe(r.applied),legacyUnattributedReceiptCount:r.legacy,rooms};
 }
 export function reconciliation(db:Database,s:Scope,value:unknown){return checkedScope(db,s,managers,async tx=>{
  const d=date(value),current=await day(tx,s,'FOR UPDATE'),k=[...key(s),d];
@@ -150,7 +180,7 @@ export function reconciliation(db:Database,s:Scope,value:unknown){return checked
 });}
 export function stayAccount(db:Database,s:Scope,id:string){return checkedScope(db,s,bookingRoles,async tx=>{
  const k=[...key(s),uid(id)];
- const {rows:[r]}=await tx.query(`SELECT status,id,held_room_id,room_type_id FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) FOR SHARE`,k);
+ const {rows:[r]}=await tx.query(`SELECT status,id,held_room_id,room_type_id,kind${s.b01Ready?',hourly_base_cents::text':''} FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) FOR SHARE`,k);
  if(!r)throw fail('RESERVATION_NOT_FOUND',404);
  const {rows:[v]}=await tx.query(`SELECT
  (SELECT COALESCE(sum(cents),0)::text FROM pms_app.reservation_nightly_prices WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND source='public_calendar') planned,
@@ -161,11 +191,22 @@ export function stayAccount(db:Database,s:Scope,id:string){return checkedScope(d
  (SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND method IS NOT NULL) external,
  (SELECT COALESCE(sum(deposit_applied_cents),0)::text FROM pms_app.stay_settlements WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)) applied`,k);
  let fees=0;if((await tx.query("SELECT to_regclass('pms_app.early_checkout_fees') IS NOT NULL present")).rows[0].present)fees=safe((await tx.query('SELECT COALESCE(sum(cents),0)::text cents FROM pms_app.early_checkout_fees WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)',k)).rows[0].cents);
+ const legacyHourly=s.b01Ready===true&&r.kind==='hourly'&&r.hourly_base_cents==null;
+ const planned=legacyHourly?0:await effectiveContract(tx,s,r.id,r.kind,r.hourly_base_cents,v.planned);
+ let hourlyChargeCents:number|null=null;
+ if(s.b01Ready&&r.kind==='hourly'&&!legacyHourly){
+  if(r.status==='checked_in') hourlyChargeCents=planned;
+  if(r.status==='checked_out'){
+   const {rows:[post]}=await tx.query("SELECT cents::text FROM pms_app.hourly_postings WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)",k);
+   if(post)hourlyChargeCents=safe(post.cents);
+  }
+ }
+ const charged=BigInt(v.charged)+BigInt(fees)+BigInt(hourlyChargeCents??0);
  const waiver=(await tx.query(`SELECT to_jsonb(r)->>'deposit_waived' AS waived,to_jsonb(r)->>'deposit_waived_by' AS actor FROM pms_app.reservations r WHERE (tenant_id,property_id,id)=($1,$2,$3)`,k)).rows[0];
- return {depositWaived:waiver.waived==='true',depositWaivedBy:waiver.actor??null,earlyCheckoutFeeCents:fees,id:r.id,status:r.status,roomId:r.held_room_id,roomTypeId:r.room_type_id,plannedCents:safe(v.planned),chargedCents:safe((BigInt(v.charged)+BigInt(fees)).toString()),
+ return {...(s.b01Ready?{kind:r.kind,hourlyChargeCents,legacyHourly,plannedBalanceCents:legacyHourly?null:safe((BigInt(planned)-BigInt(v.room)-BigInt(v.received_deposit)).toString())}:{}),depositWaived:waiver.waived==='true',depositWaivedBy:waiver.actor??null,earlyCheckoutFeeCents:fees,id:r.id,status:r.status,roomId:r.held_room_id,roomTypeId:r.room_type_id,plannedCents:planned,chargedCents:safe(charged.toString()),
  externalCents:safe(v.external),roomPaymentCents:safe(v.room),bookingDepositHeldCents:safe(v.booking_deposit),depositAppliedCents:safe(v.applied),
  stayDepositHeldCents:safe((BigInt(v.received_deposit)-BigInt(v.applied)).toString()),
- postedBalanceCents:safe((BigInt(v.charged)+BigInt(fees)-BigInt(v.room)-BigInt(v.applied)).toString())};
+ postedBalanceCents:safe((charged-BigInt(v.room)-BigInt(v.applied)).toString())};
 });}
 
 export type CheckoutRefund={category:'room_payment'|'stay_deposit';originalId:string;cents:number;method:string};
@@ -188,12 +229,65 @@ export function lockNightPrice(db:Database,s:Scope,op:string,id:string,input:Rec
   await lockRoomType(tx,s,hint.room_type_id,true);
   const begin=d+'T00:00:00+08:00',end=new Date(Date.parse(begin)+86400000).toISOString();
   await lockRoomNights(tx,s,hint.room_type_id,begin,end);
-  const {rows:[res]}=await tx.query("SELECT status,held_room_id FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) FOR UPDATE",k);
-  if(res.status!=='checked_in')throw fail('STAY_NOT_ACTIVE');
+  const {rows:[res]}=await tx.query("SELECT status,held_room_id,kind FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) FOR UPDATE",k);
+  if(res.status!=='checked_in'||s.b01Ready&&res.kind==='hourly')throw fail('STAY_NOT_ACTIVE');
   const {rows:[room]}=await tx.query('SELECT room_no AS no FROM pms_app.rooms WHERE (tenant_id,property_id,id)=($1,$2,$3) AND enabled AND NOT maintenance_locked',[...key(s),res.held_room_id]);if(!room)throw fail('ROOM_UNAVAILABLE');
   if((await tx.query(`SELECT 1 FROM pms_app.reservations WHERE tenant_id=$1 AND property_id=$2 AND held_room_id=$3 AND id<>$4 AND pms_app.reservation_blocks(status,begin_at,blocked_until,$5,$6) UNION ALL SELECT 1 FROM pms_app.room_maintenance_periods WHERE tenant_id=$1 AND property_id=$2 AND room_id=$3 AND begin_at<$6 AND end_at>$5`,[...key(s),res.held_room_id,r,begin,end])).rowCount)throw fail('ROOM_OCCUPANCY_CONFLICT');
   if((await tx.query('SELECT 1 FROM pms_app.reservation_nightly_prices WHERE (tenant_id,property_id,reservation_id,stay_date)=($1,$2,$3,$4)',[...k,d])).rowCount)throw fail('NIGHT_PRICE_ALREADY_FROZEN');
   await tx.query("INSERT INTO pms_app.reservation_nightly_prices(tenant_id,property_id,reservation_id,room_type_id,stay_date,cents,source,currency,rate_id,rate_revision,locked_by) VALUES($1,$2,$3,$4,$5,$6,'confirmed_manual','CNY',NULL,NULL,$7)",[...k,hint.room_type_id,d,amount,s.actorId]);
   return {receipt:{id:r,stayDate:d,cents:amount,source:'confirmed_manual',lockedBy:s.actorId},event:{topic:'night.price_locked',subjectId:r}};
  }},op,{r,stayDate,amount});
+}
+
+// This room changes booking kind, not identity or past financial movements.
+// A new overnight charge will be recognized once by night audit; the hourly
+// price is superseded before any hourly posting can be created.
+export function convertHourly(db:Database,s:Scope,op:string,id:string){
+ const r=uid(id);
+ return runPropertyCommand(db,s,{name:'hourly.convert',roles:bookingRoles,async execute(tx){
+  if(!s.b01Ready)throw fail('B01_REQUIRED');
+  const d=await day(tx,s,'FOR UPDATE'),k=[...key(s),r];
+  const {rows:[hint]}=await tx.query('SELECT room_type_id FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3)',k);
+  if(!hint)throw fail('RESERVATION_NOT_FOUND',404);
+  const begin=new Date(d+'T00:00:00+08:00').toISOString(),end=new Date(Date.parse(begin)+86400000).toISOString();
+  await lockRoomType(tx,s,hint.room_type_id,true);
+  // Re-read the interval under the type gate before choosing night locks.
+  // Converting may narrow the charged window, never the protected window.
+  const {rows:[occupancy]}=await tx.query(`SELECT room_type_id,
+    GREATEST(blocked_until,$4::timestamptz) AS protected_until
+    FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3)`,[...k,end]);
+  if(!occupancy||occupancy.room_type_id!==hint.room_type_id)throw fail('ROOM_OCCUPANCY_CONFLICT');
+  const protectedUntil=occupancy.protected_until.toISOString();
+  await lockRoomNights(tx,s,hint.room_type_id,begin,protectedUntil);
+  const {rows:[res]}=await tx.query(`SELECT kind,status,held_room_id,room_type_id,hourly_base_cents::text,
+    (begin_at AT TIME ZONE 'Asia/Shanghai')::date=$4::date AS same_day,
+    GREATEST(blocked_until,$5::timestamptz)=$6::timestamptz AS interval_matches,
+    clock_timestamp()>=end_at+make_interval(mins=>hourly_grace_minutes) AS conversion_due
+    FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) FOR UPDATE`,[...k,d,end,protectedUntil]);
+  if(!res||!res.interval_matches||res.room_type_id!==hint.room_type_id)throw fail('ROOM_OCCUPANCY_CONFLICT');
+  if(res.status!=='checked_in'||res.kind!=='hourly')throw fail('HOURLY_STAY_NOT_ACTIVE');
+  if(res.hourly_base_cents===null)throw fail('HOURLY_RATE_NOT_CONFIGURED');
+  if(!res.same_day)throw fail('ARRIVAL_BUSINESS_DAY_MISMATCH');
+  if(!res.conversion_due)throw fail('HOURLY_CONVERSION_NOT_DUE');
+  const [room]=await candidates(tx,s,res.room_type_id,begin,protectedUntil,res.held_room_id,r,true);
+  if(!room)throw fail('ROOM_OCCUPANCY_CONFLICT');
+  const {rows:[rate]}=await tx.query(`SELECT id,cents::text,revision FROM pms_app.room_type_daily_rates
+   WHERE (tenant_id,property_id,room_type_id,stay_date)=($1,$2,$3,$4)`,[...key(s),res.room_type_id,d]);
+  if(!rate)throw fail('RATE_NOT_CONFIGURED');
+  const before=await effectiveContract(tx,s,r,'hourly',res.hourly_base_cents,'0');
+  const total=b01Money(BigInt(rate.cents)),delta=total-before;
+  await tx.query("SELECT set_config('pms.reservation_write_version','0008',true)");
+  await tx.query("UPDATE pms_app.reservations SET kind='overnight',begin_at=$4,end_at=$5,blocked_until=$6,revision=revision+1 WHERE (tenant_id,property_id,id)=($1,$2,$3)",[...k,begin,end,protectedUntil]);
+  await tx.query(`INSERT INTO pms_app.reservation_nightly_prices
+   (tenant_id,property_id,reservation_id,room_type_id,stay_date,cents,source,currency,rate_id,rate_revision)
+   VALUES($1,$2,$3,$4,$5,$6,'public_calendar','CNY',$7,$8)`,[...k,res.room_type_id,d,total,rate.id,rate.revision]);
+  await tx.query(`INSERT INTO pms_app.price_adjustments
+   (tenant_id,property_id,id,reservation_id,before_cents,after_cents,delta_cents,abs_delta_cents,reason,source,actor_id,authorized_by,command,operation_id)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,'hourly_overstay_conversion','system_auto',$9,NULL,'hourly.convert',$10)`,
+   [...key(s),randomUUID(),r,before,total,delta,Math.abs(delta),s.actorId,op]);
+  const updated=await getQuote(tx,s,r,d);
+  return {receipt:{id:r,kind:'overnight' as const,businessDay:d,roomId:res.held_room_id,plannedCents:total,
+   roomPaymentCents:updated.roomCents,stayDepositHeldCents:updated.depositCents,plannedBalanceCents:updated.plannedBalanceCents},
+   event:{topic:'inventory.changed',subjectId:r}};
+ }},op,{r});
 }

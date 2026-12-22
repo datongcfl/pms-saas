@@ -3,6 +3,8 @@ import { boundary } from './session-boundary.js';
 import { ClientIdentityError, identityRequest, type IdentityView } from './identity-client.js';
 import { C09Operations, C09PendingRecovery } from './c09-operations.js';
 import { useC09Command } from './c09-finance.js';
+import {hotelMinute} from './b01-time.js';
+import { B01Settings } from './b01-settings.js';
 import { yuan } from './c09-math.js';
 
 interface Room {
@@ -12,13 +14,13 @@ interface Room {
 interface Order {
   id: string; room_type_id: string; held_room_id: string|null; assigned_room_id: string|null; kind: string;
   begin_at: string; end_at: string; status: string; channel: string; channel_order_no: string|null;
-  linked_group_id: string|null; room_locked: boolean;
+  linked_group_id: string|null; room_locked: boolean; hourly_grace_minutes?:number|null;
 }
 type Role = 'frontdesk'|'manager'|'admin'|'housekeeping';
 type Block = {roomId:string;begin:string;end:string;kind:'reserved'|'occupied'|'maintenance'|'cleaning';reservationId?:string};
 interface Board {
   tenantId:string;propertyId:string;businessDay:string|null;begin:string|null;days:number;role:Role;
-  canConfirmClean:boolean;version:string;
+  canConfirmClean:boolean;version:string;b01?:true;
   floors:{id:string;code:string;display_name:string}[];
   roomTypes:{id:string;code:string;display_name:string}[];
   rooms:Room[];reservations?:Order[];
@@ -27,7 +29,7 @@ interface Board {
   blocks:Block[];
 }
 interface History {reservations:Order[];nextCursor:string|null}
-type Drawer = {kind:'room'; roomId:string|null; reservationId:string|null; day:string} | {kind:'tasks'|'audit'};
+type Drawer = {kind:'room'; roomId:string|null; reservationId:string|null; day:string} | {kind:'tasks'|'audit'|'pricing'};
 type Tab = 'today'|'calendar'|'history'|'summary';
 type Density = 'large'|'normal'|'compact';
 const roles:Record<Role,string>={frontdesk:'前台',manager:'值班经理',admin:'老板 / 管理员',housekeeping:'清扫岗'};
@@ -36,6 +38,11 @@ const scopedRoles = (view:IdentityView) => {
   const granted = view.selected?.roles ?? [];
   return (Object.keys(roles) as Role[]).filter(role=>granted.includes(role));
 };
+function hourlyThreshold(order:Order|undefined):string|undefined {
+  if(order?.kind!=='hourly'||!Number.isSafeInteger(order.hourly_grace_minutes))return undefined;
+  const t=Date.parse(order.end_at)+(order.hourly_grace_minutes??0)*60000;
+  return Number.isFinite(t)&&Math.abs(t)<=8640000000000000?new Date(t).toISOString():undefined;
+}
 const orderRoom = (order:Order) => order.assigned_room_id ?? order.held_room_id;
 const dayOf = (stamp:string) => { const value=Date.parse(stamp);return Number.isFinite(value)?new Date(value+8*3600000).toISOString().slice(0,10):''; };
 const plusDay = (day:string, count:number) => new Date(Date.parse(day + 'T00:00:00Z') + count * 86400000).toISOString().slice(0,10);
@@ -194,7 +201,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
     return <div data-testid="c09-task-list">
       {canOperate&&[[arrivals,'预计到店'],[departures,'预计离店']].map(([entries,title])=><section key={String(title)}><h3>{String(title)}</h3>
         <ul className="c09-list">{(entries as Order[]).map(o=><li key={o.id}><button type="button" onClick={()=>day&&openRoom(orderRoom(o),o.id,day)}>
-          {roomById.get(roomIdFor(o))?.room_no??'未排房'} · {typeName(o.room_type_id)}<small title={o.id}>{orderRef(o)}</small>
+          {roomById.get(roomIdFor(o))?.room_no??'未排房'} · {typeName(o.room_type_id)}<small title={o.id}>{orderRef(o)}{latest?.b01&&o.kind==='hourly'?' · 钟点 '+hotelMinute(String(title)==='预计到店'?o.begin_at:o.end_at).slice(11):''}</small>
         </button></li>)}</ul>
         {(entries as Order[]).length===0&&<small>暂无</small>}
       </section>)}
@@ -232,6 +239,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         <button type="button" aria-pressed={tab==='calendar'} onClick={()=>{setTab('calendar');setFilter('all');}}>远期排房</button>
         {canOperate&&<button type="button" aria-pressed={tab==='history'} onClick={()=>{setTab('history');setFilter('all');}}>历史订单</button>}
         {(role==='admin'||role==='manager')&&<button type="button" disabled={!latest||!day} onClick={()=>choose({kind:'audit'})}>夜审 / 日核对</button>}
+        {role==='admin'&&latest?.b01&&<button type="button" data-testid="b01-settings-open" onClick={()=>choose({kind:'pricing'})}>房价与钟点设置</button>}
         {role==='admin'&&<button type="button" aria-pressed={tab==='summary'} onClick={()=>setTab('summary')}>门店汇总</button>}
       </nav>
       <main className="c09-main">
@@ -260,7 +268,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
                 return <button type="button" key={r.id} data-testid={'c09-room-'+r.room_no} data-kind={kind} onClick={()=>openRoom(r.id,order?.id??null,day)}>
                   <span className="c09-row c09-cardhead"><b className="c09-roomno">{r.room_no}</b><span className="c09-status" data-kind={kind}>{tags[kind]}</span></span>
                   <span>{typeName(r.room_type_id)}</span>
-                  {canOperate&&(order?<small>{order.channel_order_no??(order.status==='checked_in'?'预离 '+displayDate(dayOf(order.end_at)):'预抵 '+displayDate(dayOf(order.begin_at)))}</small>:
+                  {canOperate&&(order?<small>{latest.b01&&order.kind==='hourly'?'钟点 '+hotelMinute(order.status==='checked_in'?order.end_at:order.begin_at).slice(11):order.channel_order_no??(order.status==='checked_in'?'预离 '+displayDate(dayOf(order.end_at)):'预抵 '+displayDate(dayOf(order.begin_at)))}</small>:
                     <small>{rate ? '门市 '+yuan(rate.cents) : '门市价未设置'}</small>)}
                 </button>;
               })}</div>
@@ -289,13 +297,13 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
       </main>
       <aside className="c09-queue" aria-label="今日前台待办"><h2>今日待办</h2>{drawer?.kind==='tasks'?null:latest?taskList():<p><small>等待房态确认</small></p>}</aside>
     </div>
-    {drawer&&<Dialog title={drawer.kind==='tasks'?'今日待办':drawer.kind==='audit'?'夜审与日核对':picked?picked.room_no+' · '+typeName(picked.room_type_id):roomDrawer?.reservationId?'办理原单':'新建预订'}
+    {drawer&&<Dialog title={drawer.kind==='tasks'?'今日待办':drawer.kind==='audit'?'夜审与日核对':drawer.kind==='pricing'?'房价与钟点设置':picked?picked.room_no+' · '+typeName(picked.room_type_id):roomDrawer?.reservationId?'办理原单':'新建预订'}
       scope={property.display_name+' · 营业日 '+(day??'未确认')+' · '+roles[role]+' · '+connection} onClose={closeDrawer}
       switcher={<>{view.properties.filter(p=>p.property_id!==property.property_id||p.tenant_id!==property.tenant_id).map(p=><button key={p.tenant_id+':'+p.property_id} type="button" title="切换门店" onClick={()=>onSelect(p.tenant_id,p.property_id)}>{p.display_name}</button>)}
       {available.length>1&&<label>岗位 <select aria-label="切换岗位" value={role} onChange={e=>onRole(e.target.value as Role)}>{available.map(r=><option key={r} value={r}>{roles[r]}</option>)}</select></label>}
       <button type="button" onClick={onSignOut}>退出登录</button></>}>
       <C09PendingRecovery view={opsView} onChange={reload}/>
-      {drawer.kind==='tasks'?(latest?taskList():<p>等待房态确认</p>):<>
+      {drawer.kind==='tasks'?(latest?taskList():<p>等待房态确认</p>):drawer.kind==='pricing'?(latest?.b01?<B01Settings view={opsView} roomTypes={latest.roomTypes} onDirty={markDirty} onChange={reload}/>:<p>配置未确认，暂不可保存。</p>):<>
         {(!latest||!day)&&<p className="c09-note">房态未确认，暂不能办理。连接恢复后请核对原单。</p>}
         {day&&<div inert={!latest}>
         {selectedTask&&arrivals.filter(o=>orderRoom(o)===selectedTask.roomId).map(o=><p key={o.id} className="c09-note" data-warn="true">清扫后可从此房预抵原单接续办理。</p>)}
@@ -304,10 +312,10 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
           // The audit preview owns its date/version lifecycle. An updated board day
           // must not discard a fresh preview that already reflects the audit receipt.
           key={roomDrawer ? 'room:'+(roomDrawer.reservationId??'')+':'+(roomDrawer.roomId??'')+':'+roomDrawer.day : 'audit'}
-          view={opsView} businessDay={day} room={picked?{id:picked.id,number:picked.room_no,typeId:picked.room_type_id}:null}
+          view={opsView} b01={latest?.b01===true} businessDay={day} room={picked?{id:picked.id,number:picked.room_no,typeId:picked.room_type_id}:null}
           rooms={(board?.rooms??[]).filter(r=>r.enabled&&!r.maintenance_locked).map(r=>({id:r.id,number:r.room_no,typeId:r.room_type_id}))}
           reservationOptions={orders.filter(o=>['confirmed','checked_in'].includes(o.status)).map(o=>({id:o.id,label:(roomById.get(roomIdFor(o))?.room_no??'未排房')+' · '+orderRef(o),status:o.status}))}
-          reservationId={roomDrawer?.reservationId??null} linkedGroupId={pickedOrder?.linked_group_id??null}
+          reservationId={roomDrawer?.reservationId??null} hourlyThreshold={hourlyThreshold(pickedOrder)} linkedGroupId={pickedOrder?.linked_group_id??null}
           canCheckInRoom={!!latest&&!!picked&&picked.enabled&&!picked.maintenance_locked&&picked.status==='available'}
           day={roomDrawer?.day??day} mode={drawer.kind==='audit'?'audit':'room'} onChange={reload} onDirty={markDirty} onClose={closeDrawer}/>}
         </div>}
