@@ -1,0 +1,72 @@
+import {createHash} from 'node:crypto';
+import type {PoolClient} from 'pg';
+import type {Database} from './postgres.js';
+import {withEmployeeScope} from './scope.js';
+import {InventoryError} from './inventory.js';
+import {type Role} from '../../identity/src/types.js';
+
+type Scope=Parameters<typeof withEmployeeScope>[1];
+const invalid=()=>new InventoryError(422,'INVALID_WORKBENCH_RANGE');
+const stamp=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+function cents(value:unknown):number {const n=Number(value);if(!Number.isSafeInteger(n))throw new InventoryError(503,'AMOUNT_OUT_OF_RANGE');return n;}
+function range(begin:unknown,days:unknown,businessDay:string){
+ const from=begin===undefined?businessDay:begin;
+ if(typeof from!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(from)||!Number.isFinite(Date.parse(from))||new Date(from).toISOString().slice(0,10)!==from)throw invalid();
+ const count=days===undefined?1:Number(days);if(![1,7,30].includes(count)||typeof days==='object')throw invalid();
+ const end=new Date(Date.parse(from+'T00:00Z')+count*86400000).toISOString().slice(0,10);
+ return {begin:from,days:count,end};
+}
+// Calendar cells use Beijing civil days and half-open end dates. Timed blocks
+// cover every day they intersect, without a UTC/date lexical comparison.
+function civil(value:unknown,end=false):string{
+ if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value))return value;
+ const time=new Date(value as string).getTime()+8*3600000;
+ if(!Number.isFinite(time))throw new InventoryError(503,'WORKBENCH_DATA_INVALID');
+ return new Date(time+(end&&time%86400000!==0?86400000:0)).toISOString().slice(0,10);
+}
+function blocksCivil<T extends {begin:unknown;end:unknown}>(blocks:T[]){return blocks.map(v=>({...v,begin:civil(v.begin),end:civil(v.end,true)}));}
+async function currentDay(tx:PoolClient){const {rows:[d]}=await tx.query("SELECT to_char(business_day,'YYYY-MM-DD') value FROM pms_app.business_days");if(!d)throw new InventoryError(409,'BUSINESS_DAY_UNSET');return d.value as string;}
+function role(input:unknown,roles:readonly string[]):Role{
+ const selected=input===undefined?(['frontdesk','manager','admin','housekeeping'].find(r=>roles.includes(r))):input;
+ if(typeof selected!=='string'||!roles.includes(selected))throw new InventoryError(403,'STORE_ROLE_REQUIRED');return selected as Role;
+}
+export function workbench(db:Database,s:Scope,input:Record<string,unknown>,changesOnly=false){return withEmployeeScope(db,s,async(tx,roles)=>{
+ const active=role(input.role,roles);
+ const fallback=active==='housekeeping'?null:await currentDay(tx);
+ let projected:Record<string,unknown>|undefined;
+ if(active==='housekeeping'){const validated=range(input.begin??'2000-01-01',input.days,'2000-01-01');projected=(await tx.query('SELECT pms_app.c09_housekeeping_board($1::date,$2::int) data',[input.begin??null,validated.days])).rows[0].data;}
+ const businessDay=fallback??projected!.businessDay as string,r=range(input.begin,input.days,businessDay);
+ const {rows:[property]}=await tx.query('SELECT id,display_name FROM pms_app.properties');
+ const {rows:floors}=await tx.query('SELECT id,code,display_name FROM pms_app.floors ORDER BY code,id');
+ const {rows:roomTypes}=await tx.query('SELECT id,code,display_name FROM pms_app.room_types ORDER BY code,id');
+ const {rows:[permission]}=await tx.query('SELECT pms_app.can_confirm_clean($1,$2) allowed',[s.tenantId,s.propertyId]);
+ if(active==='housekeeping'){
+  projected!.blocks=blocksCivil(projected!.blocks as {begin:unknown;end:unknown}[]);
+  const data={tenantId:s.tenantId,propertyId:s.propertyId,businessDay,begin:r.begin,days:r.days,role:active,canConfirmClean:permission.allowed===true,property,floors,roomTypes,...projected};
+  const version=stamp(data);return changesOnly?{version}:{...data,version};
+ }
+ const {rows:rooms}=await tx.query(`SELECT id,room_no,floor_id,room_type_id,enabled,maintenance_locked,revision FROM pms_app.rooms ORDER BY room_no,id`);
+ // Index-supported active interval predicate never loads terminal history onto the board.
+ const {rows:reservations}=await tx.query(`SELECT r.id,r.room_type_id,r.held_room_id,r.assigned_room_id,r.kind,r.begin_at,r.end_at,r.status,r.channel,r.channel_order_no,r.revision,r.room_locked,r.deposit_waived AS "depositWaived",r.deposit_waived_by AS "depositWaivedBy",g.group_id AS linked_group_id FROM pms_app.reservations r LEFT JOIN pms_app.linked_group_members g ON (g.tenant_id,g.property_id,g.reservation_id)=(r.tenant_id,r.property_id,r.id) WHERE r.tenant_id=$1 AND r.property_id=$2 AND r.status IN ('confirmed','checked_in') AND pms_app.reservation_blocks(r.status,r.begin_at,r.blocked_until,$3::date::timestamp AT TIME ZONE 'Asia/Shanghai',$4::date::timestamp AT TIME ZONE 'Asia/Shanghai') ORDER BY r.begin_at,r.id`,[s.tenantId,s.propertyId,r.begin,r.end]);
+ const {rows:maintenance}=await tx.query(`SELECT room_id AS "roomId",begin_at AS begin,end_at AS end,'maintenance' AS kind FROM pms_app.room_maintenance_periods WHERE begin_at<$2::date::timestamp AT TIME ZONE 'Asia/Shanghai' AND end_at>$1::date::timestamp AT TIME ZONE 'Asia/Shanghai' ORDER BY room_id,begin_at`,[r.begin,r.end]);
+ const {rows:cleaningOrders}=await tx.query('SELECT c.reservation_id AS id,c.room_id AS "roomId",r.room_no AS "roomNo" FROM pms_app.cleaning_orders c JOIN pms_app.rooms r ON (r.tenant_id,r.property_id,r.id)=(c.tenant_id,c.property_id,c.room_id) WHERE c.completed_at IS NULL ORDER BY r.room_no,c.reservation_id');
+ const {rows:rates}=await tx.query(`SELECT room_type_id,to_char(stay_date,'YYYY-MM-DD') stay_date,cents::text,revision FROM pms_app.room_type_daily_rates WHERE stay_date>=$1 AND stay_date<$2 ORDER BY stay_date,room_type_id`,[r.begin,r.end]);
+ // A bounded aggregate makes receipts/payments trigger an account refresh without sending ledger rows.
+ const ledger=reservations.length?(await tx.query('SELECT count(*)::text AS count,max(created_at)::text AS latest FROM pms_app.folio_entries WHERE tenant_id=$1 AND property_id=$2 AND reservation_id=ANY($3::uuid[])',[s.tenantId,s.propertyId,reservations.map(v=>v.id)])).rows[0]:{count:'0',latest:null};
+ const blocks=[...maintenance,...reservations.map(v=>({roomId:v.held_room_id,begin:v.begin_at,end:v.status==='checked_in'?r.end:v.end_at,kind:v.status==='checked_in'?'occupied':'reserved',reservationId:v.id})),...cleaningOrders.map(c=>({roomId:c.roomId,begin:businessDay,end:r.end,kind:'cleaning'}))];
+ const enriched=rooms.map(room=>{const occupied=reservations.find(v=>v.held_room_id===room.id&&v.status==='checked_in');return {...room,status:occupied?'occupied':cleaningOrders.some(c=>c.roomId===room.id)?'dirty':(!room.enabled||room.maintenance_locked||maintenance.some(m=>m.roomId===room.id&&civil(m.begin)<=businessDay&&businessDay<civil(m.end,true)))?'maintenance':'available',overduePhysicalHold:occupied?new Date(occupied.end_at).getTime()<=Date.parse(businessDay+'T00:00:00+08:00'):false};});
+ const data={tenantId:s.tenantId,propertyId:s.propertyId,businessDay,begin:r.begin,days:r.days,role:active,canConfirmClean:permission.allowed===true,property,floors,roomTypes,rooms:enriched,reservations,cleaningOrders,rates:rates.map(v=>({...v,cents:cents(v.cents)})),blocks:blocksCivil(blocks)};
+ const version=stamp([data,ledger]);return changesOnly?{version}:{...data,version};
+},true);}
+export function history(db:Database,s:Scope,cursor?:string){return withEmployeeScope(db,s,async(tx,roles)=>{
+ if(!roles.some(r=>['admin','manager','frontdesk'].includes(r)))throw new InventoryError(403,'STORE_ROLE_REQUIRED');
+ const page=(await tx.query('SELECT pms_app.c09_history_page($1::uuid) row',[cursor??null])).rows.map(v=>v.row as Record<string,unknown>);
+ return {reservations:page.slice(0,50),nextCursor:page.length>50?page[49].id:null};
+});}
+export function storeSummary(db:Database,s:Scope){return withEmployeeScope(db,s,async(tx,roles)=>{
+ if(!roles.includes('admin'))throw new InventoryError(403,'STORE_ADMIN_REQUIRED');
+ const {rows:[day]}=await tx.query<{value:string}>("SELECT to_char(business_day,'YYYY-MM-DD') value FROM pms_app.business_days");
+ const businessDay=day?.value??null;
+ const {rows:[row]}=await tx.query(`SELECT (SELECT count(*)::int FROM pms_app.rooms) AS "roomCount",(SELECT count(*)::int FROM pms_app.reservations WHERE status='checked_in') occupied,(SELECT count(*)::int FROM pms_app.cleaning_orders WHERE completed_at IS NULL) dirty,(SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE method IS NOT NULL AND business_day=$1) AS external`,[businessDay]);
+ return {businessDay,roomCount:row.roomCount as number,occupied:row.occupied as number,dirty:row.dirty as number,externalCents:businessDay===null?null:cents(row.external)};
+});}

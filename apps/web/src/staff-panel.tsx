@@ -1,13 +1,16 @@
 import React, { useEffect, useState, type FormEvent } from 'react';
-import { identityMessage, identityRequest, roleLabel, type Staff } from './identity-client.js';
+import { identityMessage, identityRequest, roleLabel, type Staff, type IdentityView } from './identity-client.js';
 
-export function StaffPanel({ selectionVersion }: { selectionVersion: number }) {
+import {useC09Command} from './c09-finance.js';
+
+export function StaffPanel({ selectionVersion, view }: { selectionVersion: number; view:IdentityView }) {
   const [staff, setStaff] = useState<Staff[]>([]);
   const [account, setAccount] = useState('');
   const [role, setRole] = useState('frontdesk');
   const [code, setCode] = useState('');
   const [notice, setNotice] = useState('');
   const [reload, setReload] = useState(0);
+  const cleaning = useC09Command(view,()=>setReload(n=>n+1));
   useEffect(() => {
     const controller = new AbortController();
     void identityRequest<Staff[]>('/me/staff?selectionVersion=' + selectionVersion, undefined, controller.signal)
@@ -42,11 +45,17 @@ export function StaffPanel({ selectionVersion }: { selectionVersion: number }) {
         <button type="submit">生成邀请码</button>
       </form>
       <p aria-live="polite">{notice}</p>
+      {cleaning.message&&<p role="status">{cleaning.message}</p>}
       {code && <output aria-label="本次邀请码">{code}</output>}
       <ul>{staff.map(user => <li key={user.user_id}>
         {user.account_name} · {user.roles.map(r => roleLabel[r]).join('、')} · {user.enabled ? '已启用' : '已停用'}
         {' '}<button type="button" aria-label={(user.enabled ? '停用 ' : '启用 ') + user.account_name}
           onClick={() => void change(user)}>{user.enabled ? '停用' : '启用'}</button>
+        {user.enabled&&user.roles.some(r=>r==='frontdesk'||r==='housekeeping')&&<div className="c09-row">{([true,false] as const).map(enabled=>
+          <button type="button" key={String(enabled)} disabled={cleaning.busy||!!cleaning.pending} onClick={()=>{
+            const label=enabled?'授权':'撤销';
+            if(window.confirm(label+' '+user.account_name+' 的本店清扫确认权限？')) void cleaning.submit('/cleaning-confirm-permissions/'+encodeURIComponent(user.user_id),'cleaning.permission',{enabled});
+          }}>{enabled?'授权清扫确认':'撤销清扫确认'}</button>)}</div>}
       </li>)}</ul>
     </section>
   );

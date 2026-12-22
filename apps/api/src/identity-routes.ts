@@ -1,9 +1,12 @@
+import {workbench,history,storeSummary} from '../../../packages/storage/src/workbench.js';
+import {quoteStoredRates} from '../../../packages/pricing/src/persistence.js';
+import {withEmployeeScope} from '../../../packages/storage/src/scope.js';
 import {createLinkedGroup,linkedGroup,postLinkedFolio,linkedCheckoutPreview,linkedCheckout} from '../../../packages/storage/src/linked-folio.js';
 import {cleaningRoles, cleaningAuthorization, confirmClean, setCleaningGrant} from '../../../packages/storage/src/cleaning-confirm.js';
 import { initializeDay,auditPreview,auditRun,reconciliation,stayAccount,checkoutPreview,checkout,lockNightPrice } from '../../../packages/storage/src/settlement.js';
 import { checkIn, postFolio, folio } from '../../../packages/storage/src/folio.js';
 import { setDailyRate, nightlyPrices } from '../../../packages/storage/src/calendar-pricing.js';
-import { PricingError } from '../../../packages/pricing/src/calendar.js';
+import { PricingError,validatedBusinessDate } from '../../../packages/pricing/src/calendar.js';
 import { randomUUID } from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import type { Database } from '../../../packages/storage/src/postgres.js';
@@ -12,14 +15,14 @@ import { CatalogError, catalogCommand, listCatalog } from '../../../packages/sto
 import { CommandError, findPropertyCommandResult } from '../../../packages/storage/src/command.js';
 import { PropertyScopeError } from '../../../packages/storage/src/scope.js';
 import { identityTransaction } from '../../../packages/identity/src/transaction.js';
-import { requireStoreRoles, authenticate, logout, selectProperty, sessionView } from '../../../packages/identity/src/sessions.js';
+import { requireStoreRoles, properties, authenticate, logout, selectProperty, sessionView } from '../../../packages/identity/src/sessions.js';
 import { changeAccess, claimInvite, invite, staff } from '../../../packages/identity/src/staff.js';
 import { recover } from '../../../packages/identity/src/recovery.js';
 import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/identity/src/types.js';
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -123,6 +126,40 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         const value=req.query.selectionVersion;
         return choiceVersion(typeof value==='string'&&/^\d+$/.test(value)?Number(value):NaN);
       };
+      if(workbenchReady){
+        const allRoles=['admin','manager','frontdesk','housekeeping'] as const;
+        router.get('/properties/:p/workbench',wrap(async(req,res)=>{
+          res.json(await inCatalog(req,selectedVersion(req),scope=>workbench(catalogDb,scope,req.query),allRoles,uid(req.params.p)));
+        }));
+        router.get('/properties/:p/workbench/changes',wrap(async(req,res)=>{
+          res.json(await inCatalog(req,selectedVersion(req),scope=>workbench(catalogDb,scope,req.query,true),allRoles,uid(req.params.p)));
+        }));
+        router.get('/properties/:p/history',wrap(async(req,res)=>{
+          const cursor=req.query.cursor;
+          if(cursor!==undefined&&typeof cursor!=='string')throw new InventoryError(422,'INVALID_INVENTORY_INPUT');
+          res.json(await inCatalog(req,selectedVersion(req),scope=>history(catalogDb,scope,cursor===undefined?undefined:uid(cursor)),bookingRoles,uid(req.params.p)));
+        }));
+        router.get('/properties/:p/reservation-price-preview',wrap(async(req,res)=>{
+          const roomTypeId=uid(req.query.roomTypeId);
+          if(typeof req.query.begin!=='string'||typeof req.query.end!=='string')throw new InventoryError(422,'INVALID_INVENTORY_INPUT');
+          const begin=validatedBusinessDate(req.query.begin),end=validatedBusinessDate(req.query.end);
+          const nights=(Date.parse(end)-Date.parse(begin))/86400000;if(nights<1||nights>31)throw new PricingError('INVALID_PRICING_INPUT');
+          res.json(await inCatalog(req,selectedVersion(req),scope=>withEmployeeScope(catalogDb,scope,async tx=>quoteStoredRates(tx,{tenantId:scope.tenantId,propertyId:scope.propertyId,roomTypeId,begin,end})),bookingRoles,uid(req.params.p)));
+        }));
+        router.get('/me/summary',wrap(async(req,res)=>{
+          res.json(await identityTransaction(db,async tx=>{
+            const {s,scope}=await requireStoreRoles(tx,cookie(req),selectedVersion(req),['admin']);
+            const stores=[];
+            for(const allowed of (await properties(tx,s.user_id)).filter(v=>v.tenant_id===scope.tenant_id&&v.roles.includes('admin'))){
+              const hold=await tx.query('SELECT 1 FROM pms_identity.property_access WHERE tenant_id=$1 AND property_id=$2 AND user_id=$3 AND version=$4 AND enabled FOR SHARE',[allowed.tenant_id,allowed.property_id,s.user_id,allowed.property_version]);
+              if(hold.rowCount!==1)throw new IdentityError(403,'STORE_ADMIN_REQUIRED');
+              const result=await storeSummary(catalogDb,{tenantId:allowed.tenant_id,propertyId:allowed.property_id,actorId:s.user_id,authorizationVersion:allowed.membership_version,propertyVersion:allowed.property_version});
+              stores.push({propertyId:allowed.property_id,displayName:allowed.display_name,...result});
+            }
+            return {tenantId:scope.tenant_id,authorizedStoresOnly:true,stores};
+          }));
+        }));
+      }
       router.get('/properties/:p/reservations',wrap(async(req,res)=>{
         const cursor=req.query.cursor;
         if(cursor!==undefined&&typeof cursor!=='string')throw new InventoryError(422,'INVALID_INVENTORY_INPUT');
@@ -217,7 +254,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
       if(folioReady) {
         router.get('/properties/:p/operations/:op',wrap(async(req,res)=>{
           const command=req.query.command;
-          if(command!=='folio.check_in'&&command!=='folio.post'&&!(linkedReady&&(command==='linked.create'||command==='linked.post'||command==='linked.checkout'))&&!(settlementReady&&(command==='stay.checkout'||command==='day.audit'||command==='day.initialize'||command==='night.price_lock'||command==='cleaning.confirm'||command==='cleaning.permission')))throw new InventoryError(422,'INVALID_COMMAND');
+          if(!(workbenchReady&&(command==='inventory.book'||command==='inventory.assign'))&&command!=='folio.check_in'&&command!=='folio.post'&&!(linkedReady&&(command==='linked.create'||command==='linked.post'||command==='linked.checkout'))&&!(settlementReady&&(command==='stay.checkout'||command==='day.audit'||command==='day.initialize'||command==='night.price_lock'||command==='cleaning.confirm'||command==='cleaning.permission')))throw new InventoryError(422,'INVALID_COMMAND');
           const roles=command==='day.audit'||command==='night.price_lock'?['admin','manager'] as const:command==='day.initialize'||command==='cleaning.permission'?['admin'] as const:command==='cleaning.confirm'?cleaningRoles:bookingRoles;
           const result=await inCatalog(req,selectedVersion(req),scope=>findPropertyCommandResult(catalogDb,scope,{name:command,roles,...(command==='cleaning.confirm'?{authorize:cleaningAuthorization(scope)}:{})},uid(req.params.op)),roles,uid(req.params.p));
           res.json(result===null?{status:'unknown'}:{status:'completed',result});
@@ -267,6 +304,8 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     }
     if (error instanceof IdentityError || error instanceof CatalogError || error instanceof InventoryError) { res.status(error.status).json({ code: error.code, request_id: res.locals.requestId }); return; }
     const kind = error && typeof error === 'object' ? error as { type?: string; code?: string } : {};
+    if (kind.code === '42501' && workbenchReady) { res.status(403).json({code:'SCOPE_DENIED',request_id:res.locals.requestId}); return; }
+    if (kind.code === 'P7510') { res.status(409).json({code:'BUSINESS_DAY_UNSET',request_id:res.locals.requestId}); return; }
     if (kind.code === 'P7507') { res.status(503).json({code:'DATABASE_WRITE_VERSION_MISMATCH',request_id:res.locals.requestId}); return; }
     if (kind.type === 'entity.parse.failed') { res.status(400).json({ code: 'INVALID_JSON', request_id: res.locals.requestId }); return; }
     if (kind.type === 'entity.too.large') { res.status(413).json({ code: 'BODY_TOO_LARGE', request_id: res.locals.requestId }); return; }

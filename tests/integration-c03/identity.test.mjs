@@ -146,8 +146,8 @@ async function claim(page, code, secret, expected) {
 test('C03 real PostgreSQL and Chromium: controlled setup, scoped accounts, invitation states, locked logout and recovery', {
   timeout: 130000,
 }, async t => {
-  const cwd = await sandbox(t);
   const db = await syntheticFixture(t);
+  const cwd = await sandbox(t);
   const archive = await nodeProcess(migrations, { cwd, args: ['up', '0002'], env: { DATABASE_URL: db.owner } }).exited;
   assert.equal(archive.code, 0);
   // C02 had identities but had not assigned credentials. Keep the synthetic

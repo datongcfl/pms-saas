@@ -71,8 +71,10 @@ async function candidates(tx:PoolClient, scope:Store, typeId:string, begin:strin
 export function book(db:Database,scope:Scope,operationId:string,input:Record<string,unknown>,stateReady=false,pricingReady=false) {
   const range=period(input);
   const businessDates={begin:input.begin as string,end:input.end as string};
+  if(input.expectedPriceCents!==undefined&&(typeof input.expectedPriceCents!=='number'||!Number.isSafeInteger(input.expectedPriceCents)||input.expectedPriceCents<0))throw invalid();
   const data={...range,typeId:uid(input.roomTypeId),roomId:input.roomId==null?null:uid(input.roomId),
     channel:channel(input.channel),channelOrderNo:external(input.channelOrderNo),
+    ...(input.expectedPriceCents===undefined?{}:{expectedPriceCents:input.expectedPriceCents as number}),
     ...(stateReady && input.roomLocked !== undefined ? {roomLocked: lockInput(input.roomLocked,input.roomId != null)} : {})};
   if (!stateReady && input.roomLocked !== undefined) throw invalid();
   return runPropertyCommand(db,scope,{name:'inventory.book',roles:bookingRoles,async execute(tx) {
@@ -84,6 +86,7 @@ export function book(db:Database,scope:Scope,operationId:string,input:Record<str
     const priced=pricingReady && data.kind==='overnight'
       ? await quoteStoredRates(tx,{tenantId:scope.tenantId,propertyId:scope.propertyId,
           roomTypeId:data.typeId,...businessDates}) : null;
+    if(data.expectedPriceCents!==undefined&&(!priced||priced.totalCents!==data.expectedPriceCents))throw new InventoryError(409,'RATE_VERSION_CONFLICT');
     if(priced) await tx.query("SELECT set_config('pms.pricing_write_version','0009',true)");
     await enableReservationWrites(tx,stateReady);
     await tx.query(`INSERT INTO pms_app.reservations
@@ -141,7 +144,7 @@ export function addMaintenance(db:Database,scope:Scope,operationId:string,input:
   }},operationId,data);
 }
 
-const select=(stateReady:boolean,businessReady=false)=>`SELECT id,room_type_id,assigned_room_id,kind,begin_at,end_at,channel,channel_order_no,revision${businessReady?',deposit_waived AS "depositWaived",deposit_waived_by AS "depositWaivedBy"':''}${stateReady ? ",status,room_locked" : ""}
+const select=(stateReady:boolean,businessReady=false)=>`SELECT id,room_type_id,assigned_room_id,kind,begin_at,end_at,channel,channel_order_no,revision${businessReady?',(SELECT group_id FROM pms_app.linked_group_members g WHERE (g.tenant_id,g.property_id,g.reservation_id)=(reservations.tenant_id,reservations.property_id,reservations.id)) AS linked_group_id,deposit_waived AS "depositWaived",deposit_waived_by AS "depositWaivedBy"':''}${stateReady ? ",status,room_locked" : ""}
  FROM pms_app.reservations`;
 export function reservations(db:Database,scope:Scope,id?:string, cursor?:string,stateReady=false,businessReady=false) {
   return withEmployeeScope(db,scope,async (tx,roles)=>{
