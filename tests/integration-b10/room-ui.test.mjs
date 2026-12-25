@@ -39,10 +39,15 @@ test('B10-2 room cards, filters, gantt, centered booking, 520 drawer and 80mm pr
   assert.notEqual(cardMin,compactMin);
   await root.getByTestId('c09-density-normal').click();
 
+  await root.getByTestId('c10-floor-filter').selectOption(floor2);
   await page.locator('.c09-top .c09-view-switch').getByRole('button',{name:'远期排房',exact:true}).click();
   await page.locator('.c10-gantt').waitFor();
+  assert.equal(await root.getByTestId('c10-floor-filter').inputValue(),floor2);
+  assert.deepEqual(await page.locator('.c10-gantt tbody th').allTextContents(),['201']);
   assert.ok(await page.locator('.c10-gantt td[data-state]').count()>0);
   assert.equal(await page.locator('.c10-gantt thead th[data-today=true]').count(),1);
+  await root.getByTestId('c10-floor-filter').selectOption('all');
+  await page.locator('.c10-gantt tbody th').filter({hasText:'101'}).waitFor();
   await page.locator('.c09-top .c09-view-switch').getByRole('button',{name:'今日房态',exact:true}).click();
   await root.getByTestId('c09-room-101').waitFor();
 

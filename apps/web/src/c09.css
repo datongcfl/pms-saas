@@ -204,6 +204,7 @@ body{background:var(--c09-paper);color:var(--c09-ink);
 .c09-status[data-kind=maint]{background:#ede1db;color:#66484a}
 .c09-filters label{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--c09-muted)}
 .c09-filters select{min-height:32px;padding:3px 8px;border-radius:10px;font-size:12.5px}
+.c09-main > .c09-filters{margin-block:9px}
 .c09-legend{gap:7px}
 .pms-app .c09-legend button{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 11px;border-color:rgba(22,22,20,.09);border-radius:999px;background:var(--c09-white);font-size:12.5px;font-weight:600}
 .pms-app .c09-legend button::before{content:"";width:7px;height:7px;border-radius:50%;background:#c4c0b5}

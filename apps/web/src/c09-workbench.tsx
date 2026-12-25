@@ -348,16 +348,16 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         {online&&!error&&!latest&&!dayUnset&&<p role="status">正在读取房态…</p>}
         {dayUnset&&<p className="c09-note">营业日未初始化，暂不能办理订单。</p>}
         {dayUnset&&online&&role==='admin'&&<InitializeDay view={opsView} onChange={reload}/>}
+        {latest&&day&&(tab==='today'||tab==='calendar')&&<div className="c09-row c09-filters" aria-label="楼层与房型筛选">
+          <label>楼层 <select aria-label="按楼层筛选" data-testid="c10-floor-filter" value={floorFilter} onChange={e=>setFloorFilter(e.target.value)}>
+            <option value="all">全部楼层</option>{latest.floors.map(f=><option key={f.id} value={f.id}>{f.display_name}</option>)}</select></label>
+          <label>房型 <select aria-label="按房型筛选" data-testid="c10-roomtype-filter" value={roomTypeFilter} onChange={e=>setRoomTypeFilter(e.target.value)}>
+            <option value="all">全部房型</option>{latest.roomTypes.map(t=><option key={t.id} value={t.id}>{t.display_name}</option>)}</select></label>
+        </div>}
         {latest&&day&&tab==='today'&&<>
           <div className="c09-row c09-controls"><div className="c09-row" aria-label="房间分组">
             <button type="button" aria-pressed={group==='floor'} onClick={()=>setGroup('floor')}>按楼层</button>
             <button type="button" aria-pressed={group==='type'} onClick={()=>setGroup('type')}>按房型</button></div>
-            <div className="c09-row c09-filters">
-              <label>楼层 <select aria-label="按楼层筛选" data-testid="c10-floor-filter" value={floorFilter} onChange={e=>setFloorFilter(e.target.value)}>
-                <option value="all">全部楼层</option>{latest.floors.map(f=><option key={f.id} value={f.id}>{f.display_name}</option>)}</select></label>
-              <label>房型 <select aria-label="按房型筛选" data-testid="c10-roomtype-filter" value={roomTypeFilter} onChange={e=>setRoomTypeFilter(e.target.value)}>
-                <option value="all">全部房型</option>{latest.roomTypes.map(t=><option key={t.id} value={t.id}>{t.display_name}</option>)}</select></label>
-            </div>
             <div className="c09-row" aria-label="房卡密度">{([['large','大号'],['normal','标准'],['compact','紧凑']] as const).map(([d,label])=><button type="button" key={d} data-testid={'c09-density-'+d} aria-pressed={density===d} onClick={()=>setDensity(d)}>{label}</button>)}</div>
           </div>
           <div className="c09-row c09-legend">{(['all',...Object.keys(tags).filter(k=>k!=='blocked'||latest.b03)] as (keyof typeof tags|'all')[]).map(k=><button type="button" key={k} data-kind={k} aria-pressed={k===filter} onClick={()=>setFilter(k)}>{k==='all'?'全部':tags[k]} {k==='all'?faceted.length:faceted.filter(r=>roomStatus(r)===k).length}</button>)}</div>
