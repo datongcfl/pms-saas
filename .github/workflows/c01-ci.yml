@@ -2,8 +2,14 @@ name: Cloud C01
 
 on:
   pull_request:
+    paths-ignore: ['.github/ISSUE_TEMPLATE/**', 'LICENSE', 'SECURITY.md', '**.md']
   push:
     branches: [main]
+    paths-ignore: ['.github/ISSUE_TEMPLATE/**', 'LICENSE', 'SECURITY.md', '**.md']
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
