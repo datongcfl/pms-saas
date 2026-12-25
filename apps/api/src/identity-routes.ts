@@ -161,7 +161,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         registerApprovalRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
       }
       if(b06Ready)registerB06(router,catalogDb,wrap,body,selectedVersion,withWorkingRole);
-      if(b08Ready)registerB08(router,catalogDb,wrap,body,selectedVersion,withWorkingRole);
+      if(b08Ready)registerB08(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
       if(b05Ready)registerShiftRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,throttle);
       if(b04Ready){
         const base='/properties/:p/reservations/:r/misc-charges';

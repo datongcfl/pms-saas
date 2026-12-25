@@ -12,6 +12,7 @@ const roleOrder = new Set<Role>(b08Roles);
 const uuidRe = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const fail = (status: number, code: string) => new InventoryError(status, code);
 const digestText = (value: string) => createHash('sha256').update(value).digest('hex');
+const sessionHash = (secret: string) => createHash('sha256').update('b08-session:').update(secret).digest();
 const text = (value: unknown, max: number) => typeof value === 'string' ? value.trim().slice(0, max + 1) : '';
 const iso = (value: unknown) => value instanceof Date ? value.toISOString() : typeof value === 'string' ? value : null;
 const toBytes = (value: unknown) => typeof value === 'bigint' ? Number(value) : typeof value === 'string' ? Number(value) : value as number;
@@ -81,9 +82,10 @@ export async function listAttachments(database: Database, s: Scope, feedbackId?:
   });
 }
 
-export async function issueAttachmentTicket(database: Database, s: Scope, attachmentId: string, selectionVersion: number) {
+export async function issueAttachmentTicket(database: Database, s: Scope, attachmentId: string, selectionVersion: number, sessionSecret: string) {
   const role = active(s);
   if (!uuidRe.test(attachmentId)) throw fail(422, 'INVALID_ATTACHMENT');
+  if (typeof sessionSecret !== 'string' || !sessionSecret) throw fail(401, 'SIGN_IN_REQUIRED');
   const token = randomBytes(32).toString('base64url');
   const hash = createHash('sha256').update(token).digest();
   return withEmployeeScope(database, s, async tx => {
@@ -91,25 +93,26 @@ export async function issueAttachmentTicket(database: Database, s: Scope, attach
     const attachment = await tx.query('SELECT id FROM pms_app.attachments WHERE tenant_id=$1 AND property_id=$2 AND id=$3 AND deleted_at IS NULL', [s.tenantId, s.propertyId, attachmentId]);
     if (attachment.rowCount !== 1) throw fail(404, 'ATTACHMENT_NOT_FOUND');
     const result = await tx.query(`INSERT INTO pms_app.attachment_tickets
-      (ticket_hash,tenant_id,property_id,attachment_id,actor_id,role,selection_version,authorization_version,property_version)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING expires_at`,
-    [hash, s.tenantId, s.propertyId, attachmentId, s.actorId, role, selectionVersion, s.authorizationVersion, s.propertyVersion ?? 0]);
+      (ticket_hash,session_hash,tenant_id,property_id,attachment_id,actor_id,role,selection_version,authorization_version,property_version)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING expires_at`,
+    [hash, sessionHash(sessionSecret), s.tenantId, s.propertyId, attachmentId, s.actorId, role, selectionVersion, s.authorizationVersion, s.propertyVersion ?? 0]);
     return { attachmentId, ticket: token, expiresAt: iso(result.rows[0].expires_at) };
   });
 }
 
-export async function claimAttachmentTicket(database: Database, s: Scope, token: string, selectionVersion: number) {
+export async function claimAttachmentTicket(database: Database, s: Scope, token: string, selectionVersion: number, sessionSecret: string) {
   const role = active(s);
   if (typeof token !== 'string' || token.length < 20 || token.length > 120) throw fail(403, 'ATTACHMENT_TICKET_INVALID');
+  if (typeof sessionSecret !== 'string' || !sessionSecret) throw fail(401, 'SIGN_IN_REQUIRED');
   const hash = createHash('sha256').update(token).digest();
   return withEmployeeScope(database, s, async tx => {
     await putRole(tx, role);
     const claimed = await tx.query(`UPDATE pms_app.attachment_tickets SET used_at=clock_timestamp()
       WHERE ticket_hash=$1 AND tenant_id=$2 AND property_id=$3 AND actor_id=$4 AND role=$5
-        AND selection_version=$6 AND authorization_version=$7 AND property_version=$8
+        AND selection_version=$6 AND authorization_version=$7 AND property_version=$8 AND session_hash=$9
         AND used_at IS NULL AND expires_at>clock_timestamp()
       RETURNING attachment_id`,
-    [hash, s.tenantId, s.propertyId, s.actorId, role, selectionVersion, s.authorizationVersion, s.propertyVersion ?? 0]);
+    [hash, s.tenantId, s.propertyId, s.actorId, role, selectionVersion, s.authorizationVersion, s.propertyVersion ?? 0, sessionHash(sessionSecret)]);
     if (claimed.rowCount !== 1) throw fail(403, 'ATTACHMENT_TICKET_INVALID');
     const attachment = await tx.query(`SELECT original_name,mime_type,bytes,sha256,content FROM pms_app.attachments
       WHERE tenant_id=$1 AND property_id=$2 AND id=$3 AND deleted_at IS NULL`, [s.tenantId, s.propertyId, claimed.rows[0].attachment_id]);

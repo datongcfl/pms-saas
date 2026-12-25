@@ -80,4 +80,12 @@ test('B08 feedback, per-store attachments, permissions, short-lived tickets and 
   const fresh=ok(await deskAgain.post('attachments/'+a.id+'/download-tickets',{role:'frontdesk'}));
   assert.equal((await rawGetFile(deskAgain,a.id,fresh.ticket,'frontdesk')).status,200);
   assert.equal((await f.root.query("SELECT count(*)::int n FROM pms_app.attachments WHERE content IS NOT NULL")).rows[0].n,3);
+  const beforeLogout=ok(await deskAgain.post('attachments/'+a.id+'/download-tickets',{role:'frontdesk'}));
+  const logoutStatus=await deskAgain.page.evaluate(async()=>{const r=await fetch('/api/saas/v1/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});return r.status;});
+  assert.equal(logoutStatus,204);
+  const deskAfterLogout=await f.client(s.api,s.scope,s.desk);
+  assert.equal(deskAfterLogout.selectionVersion,deskAgain.selectionVersion,'same account re-logs in with the same selection version');
+  assert.equal((await rawGetFile(deskAfterLogout,a.id,beforeLogout.ticket,'frontdesk')).status,403,'logout invalidates a ticket bound to the old login session');
+  const afterLogoutTicket=ok(await deskAfterLogout.post('attachments/'+a.id+'/download-tickets',{role:'frontdesk'}));
+  assert.equal((await rawGetFile(deskAfterLogout,a.id,afterLogoutTicket.ticket,'frontdesk')).status,200);
 });

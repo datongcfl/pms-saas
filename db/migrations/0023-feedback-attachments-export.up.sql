@@ -127,6 +127,7 @@ GRANT SELECT,INSERT ON pms_app.report_exports TO pms_web_runtime;
 
 CREATE TABLE pms_app.attachment_tickets(
  ticket_hash bytea PRIMARY KEY CHECK(octet_length(ticket_hash)=32),
+ session_hash bytea NOT NULL CHECK(octet_length(session_hash)=32),
  tenant_id uuid NOT NULL,property_id uuid NOT NULL,attachment_id uuid NOT NULL,
  actor_id uuid NOT NULL REFERENCES pms_app.users(id),
  role text NOT NULL CHECK(role IN('admin','manager','frontdesk','housekeeping')),

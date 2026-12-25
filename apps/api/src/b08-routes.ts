@@ -1,7 +1,7 @@
 import type { Router, Request, Response, RequestHandler } from 'express';
 import type { PoolClient } from 'pg';
 import type { Database } from '../../../packages/storage/src/postgres.js';
-import { choiceVersion, uid, type Role } from '../../../packages/identity/src/types.js';
+import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/identity/src/types.js';
 import { withEmployeeScope } from '../../../packages/storage/src/scope.js';
 import {
   b08Roles, uploadAttachment, listAttachments, issueAttachmentTicket, claimAttachmentTicket,
@@ -18,7 +18,8 @@ type Wrap = (fn: (req: Request, res: Response) => Promise<void>) => RequestHandl
 const disposition = (name: string) => `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())}`;
 
 export function registerB08(router: Router, db: Database, wrap: Wrap, body: (req: Request) => Record<string, unknown>,
-  selected: (req: Request) => number, access: Access) {
+  selected: (req: Request) => number, access: Access, cookie: (req: Request) => string | undefined) {
+  const session = (req: Request) => { const secret = cookie(req); if (!secret) throw new IdentityError(401, 'SIGN_IN_REQUIRED'); return secret; };
   router.post('/properties/:p/attachments', wrap(async (req, res) => {
     const input = body(req);
     res.status(201).json(await access(req, choiceVersion(input.selectionVersion),
@@ -31,12 +32,12 @@ export function registerB08(router: Router, db: Database, wrap: Wrap, body: (req
   router.post('/properties/:p/attachments/:id/download-tickets', wrap(async (req, res) => {
     const input = body(req), version = choiceVersion(input.selectionVersion);
     res.status(201).json(await access(req, version,
-      s => issueAttachmentTicket(db, s, uid(req.params.id), version), b08Roles, uid(req.params.p), 403));
+      s => issueAttachmentTicket(db, s, uid(req.params.id), version, session(req)), b08Roles, uid(req.params.p), 403));
   }));
   router.get('/properties/:p/attachments/download/:ticket', wrap(async (req, res) => {
     const version = selected(req);
     const file = await access(req, version,
-      s => claimAttachmentTicket(db, s, String(req.params.ticket), version), b08Roles, uid(req.params.p), 403);
+      s => claimAttachmentTicket(db, s, String(req.params.ticket), version, session(req)), b08Roles, uid(req.params.p), 403);
     res.set({
       'Content-Type': file.mimeType,
       'Content-Length': String(file.content.length),
