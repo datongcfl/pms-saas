@@ -8,6 +8,13 @@ const oversize = '超出单次退房上限，请减少勾选房间，逐批预�
 export function operationMessage(error: unknown): string {
   if (!(error instanceof ClientIdentityError)) return '连接或回执未确认，请先查原操作号，勿重新收款。';
   const messages: Record<string, string> = {
+    APPROVAL_PREVIEW_STALE:'该审批预览已失效，没有执行业务。请从原单或夜审页重新核对、申请。',
+    APPROVAL_ALREADY_DECIDED:'此申请已经处理，请刷新审批记录，勿重复办理。',
+    SELF_APPROVAL_FORBIDDEN:'申请人不能审批自己的申请。',
+    NIGHT_AUDIT_NOT_READY:'当日夜审条件尚未满足。请核对待处理订单和缺价房晚。',
+    APPROVAL_REQUESTER_BUSY:'申请人正在切换门店或办理其他操作。本次未执行，请刷新后重核。',
+    APPROVAL_REQUESTER_STALE:'申请人的门店权限已改变，本申请不能执行。',
+    INVALID_APPROVAL_PREVIEW:'无法核实审批预览，请重新核对。',
     INVALID_CHANNEL_REPORT_INPUT:'未登记。请核对渠道代码、原单号、日期、回款凭据和金额。',
     CHANNEL_STATEMENT_ALREADY_RECORDED:'这笔平台凭据已登记。本次没有重复计入。',
     CHANNEL_EXPECTATION_ALREADY_RECORDED:'这张原单已有预计回款，不能重复登记或覆盖。',
@@ -108,11 +115,17 @@ export function operationMessage(error: unknown): string {
 
 export type C09CommandName = 'inventory.book' | 'inventory.assign' | 'folio.check_in' | 'folio.post' |
   'stay.checkout' | 'linked.create' | 'linked.post' | 'linked.checkout' | 'day.audit' |
-  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert' | 'b02.move' | 'b02.reschedule' | 'b02.extend' | 'b02.cancel' | 'b02.no_show' | 'misc.charge' | 'misc.void' | 'misc.reduce' | 'b03.cleaning_assign' | 'b03.fault_report' | 'b03.fault_resolve' | 'inventory.maintenance' | 'b03.maintenance_release' | 'catalog.room.maintenance' | 'shift.open' | 'shift.handover' | 'shift.seal' | 'report.channel_expected' | 'report.channel_actual';
+  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert' | 'b02.move' | 'b02.reschedule' | 'b02.extend' | 'b02.cancel' | 'b02.no_show' | 'misc.charge' | 'misc.void' | 'misc.reduce' | 'b03.cleaning_assign' | 'b03.fault_report' | 'b03.fault_resolve' | 'inventory.maintenance' | 'b03.maintenance_release' | 'catalog.room.maintenance' | 'shift.open' | 'shift.handover' | 'shift.seal' | 'report.channel_expected' | 'report.channel_actual' | 'approval.request' | 'approval.approve' | 'approval.reject';
 export type C09Pending = { id: string; command: C09CommandName };
 const commandNames: readonly C09CommandName[] = ['inventory.book','inventory.assign','folio.check_in','folio.post','stay.checkout',
-  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert','b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show','misc.charge','misc.void','misc.reduce','b03.cleaning_assign','b03.fault_report','b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance','shift.open','shift.handover','shift.seal','report.channel_expected','report.channel_actual'];
+  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert','b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show','misc.charge','misc.void','misc.reduce','b03.cleaning_assign','b03.fault_report','b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance','shift.open','shift.handover','shift.seal','report.channel_expected','report.channel_actual','approval.request','approval.approve','approval.reject'];
 const storageEvent = 'pms:c09:pending';
+export const approvalFeedbackEvent='pms:b07:local-confirmed';
+export const approvalOutcome={
+  'approval.request':'申请已提交，尚未执行业务。可在「审批记录」跟进。',
+  'approval.approve':'本次批准的业务已经执行。',
+  'approval.reject':'申请已拒绝，账务不变。',
+} as const;
 export const c09CommitEvent = 'pms:c09:committed';
 function invalidate(view: IdentityView) {
   dispatchEvent(new CustomEvent(c09CommitEvent, { detail: c09ScopeKey(view) }));
@@ -124,6 +137,7 @@ export function c09OperationStorageKey(view: IdentityView): string { return 'pms
 const key = c09OperationStorageKey;
 function authorized(view: IdentityView, command: C09CommandName): boolean {
   const roles = view.selected?.roles ?? [];
+  if(command==='approval.approve'||command==='approval.reject')return roles.some(r=>r==='admin'||r==='manager');
   if (command==='misc.void'||command==='misc.reduce') return roles.includes('admin');
   if (['b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance'].includes(command)) return roles.some(r=>r==='admin'||r==='manager');
   if (command === 'cleaning.confirm'||command === 'b03.fault_report') return roles.some(r => ['housekeeping','frontdesk','manager','admin'].includes(r));
@@ -211,6 +225,8 @@ export function useC09Command(view: IdentityView, onChange: () => void) {
         }
         const id = crypto.randomUUID();
         writePending(view, { id, command });
+        if(Object.hasOwn(approvalOutcome,command))dispatchEvent(new CustomEvent(approvalFeedbackEvent,{
+          detail:{scope:c09ScopeKey(view),selection:view.selectionVersion,role:view.selected?.roles[0],message:''}}));
         try {
           await c09Request(view, path, { body, op: id, signal: AbortSignal.timeout(10000) });
         } catch (error) {
@@ -221,6 +237,10 @@ export function useC09Command(view: IdentityView, onChange: () => void) {
           if (definite) writePending(view, null);
           setMessage(definite ? operationMessage(error) : '结果未确认，请按原操作号核对，不要重复办理。');
           return false;
+        }
+        if(current(view,stamp)&&Object.hasOwn(approvalOutcome,command)){
+          dispatchEvent(new CustomEvent(approvalFeedbackEvent,{detail:{scope:c09ScopeKey(view),selection:view.selectionVersion,
+            role:view.selected?.roles[0],message:approvalOutcome[command as keyof typeof approvalOutcome]}}));
         }
         invalidate(view);
         try { writePending(view, null); }

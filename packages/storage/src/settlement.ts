@@ -46,7 +46,8 @@ export function token(scope:Scope,kind:string,businessDay:string,rows:unknown):s
 function nightSummary(rows:Awaited<ReturnType<typeof dueNights>>){
  return {count:rows.length,postedCents:safe(rows.reduce((a,r)=>a+BigInt(r.cents),0n).toString())};
 }
-export function auditPreview(db:Database,s:Scope){return checkedScope(db,s,managers,async tx=>{
+export function auditPreview(db:Database,s:Scope){return checkedScope(db,s,managers,tx=>auditPreviewTx(tx,s));}
+export async function auditPreviewTx(tx:PoolClient,s:Scope){
  const d=await day(tx,s,'FOR UPDATE'),rows=await dueNights(tx,s,d);
  const cut=await accountingCut(tx,s,d),unsettledHourly=await pendingHourly(tx,s);
  const hourly=s.b01Ready?{hourlyPostedCents:cut.hourlyPostedCents,hourlyPostedCount:cut.hourlyPostedCount}:{};
@@ -66,11 +67,17 @@ export function auditPreview(db:Database,s:Scope){return checkedScope(db,s,manag
  if(details.length||unsettledHourly.length)return {businessDay:d,ready:false,missingPrices:details,
   ...(unsettledHourly.length?{unsettledHourly}:{}),...hourly,previewVersion:token(s,'day.audit',d,unsettledHourly.length?[rows,cut,unsettledHourly]:[rows,cut])};
  return {businessDay:d,ready:true,missingPrices:[],...hourly,previewVersion:token(s,'day.audit',d,[rows,cut]),...nightSummary(rows)};
- });}
+}
 export function auditRun(db:Database,s:Scope,op:string,input:Record<string,unknown>){
  const expected=date(input.businessDay),preview=input.previewVersion;
  if(typeof preview!=='string'||preview.length>3000)throw fail('INVALID_PREVIEW',422);
  return runPropertyCommand(db,s,{name:'day.audit',roles:managers,async execute(tx){
+ return applyAuditTx(tx,s,expected,preview);
+ }},op,{expected,preview});
+}
+// The original preview belongs to the initiating actor. The database session,
+// command, audit and receipt always remain the authenticated executor's.
+export async function applyAuditTx(tx:PoolClient,s:Scope,expected:string,preview:string){
  const d=await day(tx,s,'FOR UPDATE');if(d!==expected)throw fail('STALE_AUDIT');
  if((await pendingHourly(tx,s)).length)throw fail('UNSETTLED_HOURLY_STAYS');
  const rows=await dueNights(tx,s,d);if(rows.some(r=>r.cents===null))throw fail('NIGHT_PRICE_FROZEN_MISSING');if(token(s,'day.audit',d,[rows,await accountingCut(tx,s,d)])!==preview)throw fail('STALE_AUDIT');
@@ -83,7 +90,7 @@ export function auditRun(db:Database,s:Scope,op:string,input:Record<string,unkno
   JSON.stringify(s.b01Ready?{...accounting,nightlyPostedCents:summary.postedCents,nightlyPostedCount:summary.count}:accounting)]);
  const {rows:[next]}=await tx.query("UPDATE pms_app.business_days SET business_day=business_day+1 WHERE (tenant_id,property_id)=($1,$2) RETURNING to_char(business_day,'YYYY-MM-DD') value",key(s));
  return {receipt:{archivedDay:d,businessDay:next.value,...summary,...(s.b01Ready?{postedCents,count,nightlyPostedCents:summary.postedCents,hourlyPostedCents:accounting.hourlyPostedCents,hourlyPostedCount:accounting.hourlyPostedCount}:{})},event:{topic:'business_day.closed',subjectId:s.propertyId}};
- }},op,{expected,preview});
+
 }
 export async function getQuote(tx:PoolClient,s:Scope,id:string,d:string,lock=''){
  const k=[...key(s),id];
