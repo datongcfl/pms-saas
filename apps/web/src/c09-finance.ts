@@ -27,6 +27,7 @@ export function operationMessage(error: unknown): string {
     SHIFT_SUCCESSOR_UNAVAILABLE:'所选员工不再具备本店接班资格，请重新核对候选人员。',
     SHIFT_TAKEOVER_CONFIRMATION_REQUIRED:'当前当班资格已变化。请重新核对原当班人和实际经办人，确认是否有权接管。',
     SHIFT_NOT_OPEN:'当前已无在办班次，请重新核对交班状态。',
+    SHIFT_NOT_FOUND:'找不到该班次记录，或当前账号无权查看该班。',
     SHIFT_ALREADY_OPEN:'本店已开班，请重新核对当前当班人，不要重复开班。',
     SHIFT_NOT_OWNER:'只有本班当班人可以交班或封班。',
     SHIFT_SUCCESSOR_CONFIRMATION_REQUIRED:'接班人身份未确认，请由所选员工本人重新核对并输入密码。',

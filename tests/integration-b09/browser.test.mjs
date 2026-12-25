@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {full,PNG} from '../integration-b08/fixture.mjs';
 import {signIn,choose,eventual} from '../integration-b02/helpers.mjs';
+import {preview,begin,hand,PASS} from '../integration-b05/fixture.mjs';
 
 test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, archives and exports',{timeout:240000},async t=>{
   const f=await full(t),s=f.stores[0];
+  await begin(s.admin,0,'admin');
+  const handed=hand(await preview(s.admin,'admin'),s.deskId,PASS,0,'admin');
+  assert.equal((await s.admin.post('shifts/handover',handed)).status,200);
+  const shiftId=(await f.root.query('SELECT shift_id FROM pms_app.shift_closures ORDER BY closed_at DESC LIMIT 1')).rows[0].shift_id;
   const deskPage=await f.browser.newPage({viewport:{width:1440,height:900}});
   await signIn(deskPage,s.api,s.desk);await choose(deskPage,s,'前台');
   await deskPage.getByTestId('b08-feedback-open').click();
@@ -42,6 +47,15 @@ test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, 
   const [xlsx]=await Promise.all([adminPage.waitForEvent('download'),adminPage.getByTestId('b08-export-download').click()]);
   assert.match(xlsx.suggestedFilename(),/^经营报表_.*\.xlsx$/);
   await eventual(async()=>{const r=await f.root.query('SELECT count(*)::int n FROM pms_app.report_exports');return r.rows[0].n===1;},'UI export did not create exactly one export record',10000);
+  await adminPage.getByTestId('b05-open').click();
+  await adminPage.getByTestId('b05-history').getByRole('button',{name:/本店交班记录/}).click();
+  await adminPage.getByTestId('b05-detail-open-'+shiftId).click();
+  const detail=adminPage.getByTestId('b05-shift-detail');await detail.waitFor();
+  await detail.getByText('本班逐笔归集明细').waitFor();
+  const [csv]=await Promise.all([adminPage.waitForEvent('download'),detail.getByTestId('b05-shift-export').click()]);
+  assert.equal(csv.suggestedFilename(),'shift-'+shiftId+'.csv');
+  const csvText=await (await import('node:fs/promises')).readFile(await csv.path(),'utf8');
+  assert.ok(csvText.includes('班次ID')&&csvText.includes('明细序号')&&csvText.includes(shiftId));
   await adminPage.close();
 
   const mobile=await f.browser.newPage({viewport:{width:390,height:900}});
