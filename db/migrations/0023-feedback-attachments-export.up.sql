@@ -67,23 +67,31 @@ ALTER TABLE pms_app.attachments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE pms_app.attachments FORCE ROW LEVEL SECURITY;
 CREATE POLICY b08_attachment_select ON pms_app.attachments FOR SELECT TO pms_web_runtime USING(
  pms_app.employee_can_access(tenant_id,property_id,false) AND (
-  uploaded_by::text=current_setting('pms.actor_id',true)
-  OR (feedback_id IS NOT NULL AND current_setting('pms.active_role',true)='admin' AND EXISTS(
-   SELECT 1 FROM pms_app.feedback_reports f WHERE (f.tenant_id,f.property_id,f.id)=(attachments.tenant_id,attachments.property_id,attachments.feedback_id)
-    AND pms_app.employee_can_access(f.tenant_id,f.property_id,false)
-    AND (f.reporter_id::text=current_setting('pms.actor_id',true) OR EXISTS(
-     SELECT 1 FROM pms_app.property_roles r WHERE (r.tenant_id,r.property_id)=(f.tenant_id,f.property_id)
-      AND r.user_id::text=current_setting('pms.actor_id',true) AND r.role='admin')
-    )
+  (purpose='feedback_screenshot' AND (
+   uploaded_by::text=current_setting('pms.actor_id',true)
+   OR (feedback_id IS NOT NULL AND current_setting('pms.active_role',true)='admin' AND EXISTS(
+    SELECT 1 FROM pms_app.feedback_reports f WHERE (f.tenant_id,f.property_id,f.id)=(attachments.tenant_id,attachments.property_id,attachments.feedback_id)
+     AND pms_app.employee_can_access(f.tenant_id,f.property_id,false)
+     AND (f.reporter_id::text=current_setting('pms.actor_id',true) OR EXISTS(
+      SELECT 1 FROM pms_app.property_roles r WHERE (r.tenant_id,r.property_id)=(f.tenant_id,f.property_id)
+       AND r.user_id::text=current_setting('pms.actor_id',true) AND r.role='admin')
+     )
+   ))
   ))
-  OR (purpose='report_export' AND current_setting('pms.active_role',true)='admin' AND EXISTS(
-   SELECT 1 FROM pms_app.property_roles r WHERE (r.tenant_id,r.property_id)=(attachments.tenant_id,attachments.property_id)
-    AND r.user_id::text=current_setting('pms.actor_id',true) AND r.role='admin'))
+  OR (purpose='report_export' AND pms_app.b06_report_reader(tenant_id,property_id) AND (
+   current_setting('pms.active_role',true)='admin'
+   OR (current_setting('pms.active_role',true)='manager' AND uploaded_by::text=current_setting('pms.actor_id',true))
+  ))
  )
 );
 CREATE POLICY b08_attachment_insert ON pms_app.attachments FOR INSERT TO pms_web_runtime WITH CHECK(
  pms_app.employee_can_access(tenant_id,property_id,false) AND uploaded_by::text=current_setting('pms.actor_id',true)
- AND feedback_id IS NULL AND deleted_at IS NULL AND content IS NOT NULL
+ AND deleted_at IS NULL AND content IS NOT NULL AND (
+  (purpose='feedback_screenshot' AND feedback_id IS NULL AND mime_type IN('image/png','image/jpeg','image/gif','image/webp'))
+  OR (purpose='report_export' AND feedback_id IS NULL
+   AND mime_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+   AND pms_app.b06_report_reader(tenant_id,property_id))
+ )
 );
 CREATE POLICY b08_attachment_link ON pms_app.attachments FOR UPDATE TO pms_web_runtime USING(
  pms_app.employee_can_access(tenant_id,property_id,false) AND uploaded_by::text=current_setting('pms.actor_id',true)
@@ -92,7 +100,8 @@ CREATE POLICY b08_attachment_link ON pms_app.attachments FOR UPDATE TO pms_web_r
  pms_app.employee_can_access(tenant_id,property_id,false) AND uploaded_by::text=current_setting('pms.actor_id',true)
  AND feedback_id IS NOT NULL AND deleted_at IS NULL AND content IS NOT NULL
 );
-GRANT SELECT,INSERT,UPDATE ON pms_app.attachments TO pms_web_runtime;
+GRANT SELECT,INSERT ON pms_app.attachments TO pms_web_runtime;
+GRANT UPDATE(feedback_id) ON pms_app.attachments TO pms_web_runtime;
 
 CREATE TABLE pms_app.report_exports(
  tenant_id uuid NOT NULL,property_id uuid NOT NULL,id uuid NOT NULL,
@@ -112,16 +121,13 @@ CREATE INDEX b08_exports_property ON pms_app.report_exports(tenant_id,property_i
 ALTER TABLE pms_app.report_exports ENABLE ROW LEVEL SECURITY;
 ALTER TABLE pms_app.report_exports FORCE ROW LEVEL SECURITY;
 CREATE POLICY b08_export_select ON pms_app.report_exports FOR SELECT TO pms_web_runtime USING(
- pms_app.employee_can_access(tenant_id,property_id,false) AND (
-  requested_by::text=current_setting('pms.actor_id',true)
-  OR (current_setting('pms.active_role',true)='admin' AND EXISTS(
-   SELECT 1 FROM pms_app.property_roles r WHERE (r.tenant_id,r.property_id)=(report_exports.tenant_id,report_exports.property_id)
-    AND r.user_id::text=current_setting('pms.actor_id',true) AND r.role='admin'))
+ pms_app.b06_report_reader(tenant_id,property_id) AND (
+  current_setting('pms.active_role',true)='admin'
+  OR requested_by::text=current_setting('pms.actor_id',true)
  )
 );
 CREATE POLICY b08_export_insert ON pms_app.report_exports FOR INSERT TO pms_web_runtime WITH CHECK(
- pms_app.employee_can_access(tenant_id,property_id,false) AND requested_by::text=current_setting('pms.actor_id',true)
- AND current_setting('pms.active_role',true) IN('admin','manager')
+ pms_app.b06_report_reader(tenant_id,property_id) AND requested_by::text=current_setting('pms.actor_id',true)
 );
 GRANT SELECT,INSERT ON pms_app.report_exports TO pms_web_runtime;
 
@@ -168,15 +174,10 @@ CREATE UNIQUE INDEX b08_deletion_one_pending ON pms_app.attachment_deletion_jobs
 ALTER TABLE pms_app.attachment_deletion_jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE pms_app.attachment_deletion_jobs FORCE ROW LEVEL SECURITY;
 CREATE POLICY b08_deletion_select ON pms_app.attachment_deletion_jobs FOR SELECT TO pms_web_runtime USING(
- pms_app.employee_can_access(tenant_id,property_id,false) AND (
-  requested_by::text=current_setting('pms.actor_id',true)
-  OR (current_setting('pms.active_role',true)='admin' AND EXISTS(
-   SELECT 1 FROM pms_app.property_roles r WHERE (r.tenant_id,r.property_id)=(attachment_deletion_jobs.tenant_id,attachment_deletion_jobs.property_id)
-    AND r.user_id::text=current_setting('pms.actor_id',true) AND r.role='admin'))
- )
+ pms_app.employee_can_access(tenant_id,property_id,true) AND current_setting('pms.active_role',true)='admin'
 );
 CREATE POLICY b08_deletion_insert ON pms_app.attachment_deletion_jobs FOR INSERT TO pms_web_runtime WITH CHECK(
- pms_app.employee_can_access(tenant_id,property_id,false) AND current_setting('pms.active_role',true)='admin'
+ pms_app.employee_can_access(tenant_id,property_id,true) AND current_setting('pms.active_role',true)='admin'
  AND requested_by::text=current_setting('pms.actor_id',true) AND status='pending'
 );
 GRANT SELECT,INSERT ON pms_app.attachment_deletion_jobs TO pms_web_runtime;

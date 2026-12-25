@@ -84,6 +84,7 @@ export async function listAttachments(database: Database, s: Scope, feedbackId?:
 
 export async function issueAttachmentTicket(database: Database, s: Scope, attachmentId: string, selectionVersion: number, sessionSecret: string) {
   const role = active(s);
+  if (s.propertyVersion === undefined) throw fail(409, 'STORE_SELECTION_CHANGED');
   if (!uuidRe.test(attachmentId)) throw fail(422, 'INVALID_ATTACHMENT');
   if (typeof sessionSecret !== 'string' || !sessionSecret) throw fail(401, 'SIGN_IN_REQUIRED');
   const token = randomBytes(32).toString('base64url');
@@ -95,13 +96,14 @@ export async function issueAttachmentTicket(database: Database, s: Scope, attach
     const result = await tx.query(`INSERT INTO pms_app.attachment_tickets
       (ticket_hash,session_hash,tenant_id,property_id,attachment_id,actor_id,role,selection_version,authorization_version,property_version)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING expires_at`,
-    [hash, sessionHash(sessionSecret), s.tenantId, s.propertyId, attachmentId, s.actorId, role, selectionVersion, s.authorizationVersion, s.propertyVersion ?? 0]);
+    [hash, sessionHash(sessionSecret), s.tenantId, s.propertyId, attachmentId, s.actorId, role, selectionVersion, s.authorizationVersion, s.propertyVersion]);
     return { attachmentId, ticket: token, expiresAt: iso(result.rows[0].expires_at) };
   });
 }
 
 export async function claimAttachmentTicket(database: Database, s: Scope, token: string, selectionVersion: number, sessionSecret: string) {
   const role = active(s);
+  if (s.propertyVersion === undefined) throw fail(409, 'STORE_SELECTION_CHANGED');
   if (typeof token !== 'string' || token.length < 20 || token.length > 120) throw fail(403, 'ATTACHMENT_TICKET_INVALID');
   if (typeof sessionSecret !== 'string' || !sessionSecret) throw fail(401, 'SIGN_IN_REQUIRED');
   const hash = createHash('sha256').update(token).digest();
@@ -112,7 +114,7 @@ export async function claimAttachmentTicket(database: Database, s: Scope, token:
         AND selection_version=$6 AND authorization_version=$7 AND property_version=$8 AND session_hash=$9
         AND used_at IS NULL AND expires_at>clock_timestamp()
       RETURNING attachment_id`,
-    [hash, s.tenantId, s.propertyId, s.actorId, role, selectionVersion, s.authorizationVersion, s.propertyVersion ?? 0, sessionHash(sessionSecret)]);
+    [hash, s.tenantId, s.propertyId, s.actorId, role, selectionVersion, s.authorizationVersion, s.propertyVersion, sessionHash(sessionSecret)]);
     if (claimed.rowCount !== 1) throw fail(403, 'ATTACHMENT_TICKET_INVALID');
     const attachment = await tx.query(`SELECT original_name,mime_type,bytes,sha256,content FROM pms_app.attachments
       WHERE tenant_id=$1 AND property_id=$2 AND id=$3 AND deleted_at IS NULL`, [s.tenantId, s.propertyId, claimed.rows[0].attachment_id]);
@@ -197,6 +199,8 @@ export async function createFeedback(database: Database, s: Scope, raw: Record<s
   if (!uuidRe.test(operationId)) throw fail(422, 'INVALID_FEEDBACK');
   const description = text(raw.description, 300);
   const pageName = text(raw.pageName, 80);
+  if ((raw.relatedRef !== undefined && raw.relatedRef !== null && typeof raw.relatedRef !== 'string')
+    || (raw.lastError !== undefined && raw.lastError !== null && typeof raw.lastError !== 'string')) throw fail(422, 'INVALID_FEEDBACK');
   const relatedRef = text(raw.relatedRef, 100);
   const lastError = text(raw.lastError, 200);
   const appVersion = text(raw.appVersion, 30);
@@ -272,6 +276,7 @@ export async function updateFeedbackStatus(database: Database, s: Scope, raw: Re
   if (!isAdmin(s)) throw fail(403, 'STORE_ADMIN_REQUIRED');
   const id = typeof raw.id === 'string' && uuidRe.test(raw.id) ? raw.id : '';
   const status = raw.status;
+  if (raw.adminNote !== undefined && raw.adminNote !== null && typeof raw.adminNote !== 'string') throw fail(422, 'INVALID_FEEDBACK_STATUS');
   const adminNote = text(raw.adminNote, 500);
   if (!id || !['pending','in_progress','resolved'].includes(String(status)) || adminNote.length > 500 || typeof raw.adminNote === 'string' && adminNote.length !== raw.adminNote.trim().length) throw fail(422, 'INVALID_FEEDBACK_STATUS');
   return runPropertyCommand(database, s, {

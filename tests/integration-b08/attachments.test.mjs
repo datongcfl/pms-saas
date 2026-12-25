@@ -32,6 +32,7 @@ test('B08 feedback, per-store attachments, permissions, short-lived tickets and 
   assert.equal((await f.root.query('SELECT count(*)::int n FROM pms_app.feedback_reports')).rows[0].n,1,'same operation does not create a second feedback');
   const receipt=await desk.get('operations/'+operation,{command:'feedback.create',role:'frontdesk'});
   assert.equal(receipt.status,200,JSON.stringify(receipt.data));assert.equal(receipt.data.status,'completed');assert.deepEqual(receipt.data.result,made.data);
+  assert.equal((await desk.get('operations/'+operation,{command:'feedback.create'})).status,403,'receipt lookup requires an explicit allowed working role');
   const mine=ok(await desk.get('feedback',{role:'frontdesk'}));
   const found=mine.items.find(x=>x.id===feedbackId);assert.ok(found);assert.equal(found.attachments.length,2);
   assert.deepEqual(found.attachments.map(x=>x.id).sort(),[a.id,c.id].sort());

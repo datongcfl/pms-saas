@@ -65,7 +65,8 @@ export async function databaseVersion(database: Database, group: RuntimeGroup = 
     if(result.rowCount===20)return '0020';
     if(result.rows[20]?.version!=='0021')return null;
     if(result.rowCount===21)return '0021';
-    if(result.rowCount===22&&result.rows[21]?.version==='0022')return '0022';
+    if(result.rows[21]?.version!=='0022')return null;
+    if(result.rowCount===22)return '0022';
     return result.rowCount===23&&result.rows[22]?.version==='0023'?'0023':null;
   } catch {
     return null;

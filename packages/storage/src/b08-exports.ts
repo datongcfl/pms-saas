@@ -98,7 +98,7 @@ async function saveExport(database: Database, s: Scope, input: ExportInput) {
       return { receipt: { exportId, attachmentId, kind: input.kind, bytes: input.content.length, sha256, originalName: input.originalName },
         event: { topic: 'export.created', subjectId: exportId } };
     },
-  }, input.operationId, { kind: input.kind, ...input.params });
+  }, input.operationId, { kind: input.kind, ...input.params, role });
 }
 
 export async function exportOperatingReport(database: Database, s: Scope, range: ReportRange, operationId: string) {

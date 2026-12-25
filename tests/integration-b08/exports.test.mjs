@@ -26,6 +26,7 @@ test('B08 operating xlsx is a store-filtered report copy, cents-exact, idempoten
   assert.deepEqual(replay,result);
   const receipt=await s.admin.get('operations/'+op,{command:'export.operating',role:'admin'});
   assert.equal(receipt.status,200);assert.equal(receipt.data.status,'completed');assert.deepEqual(receipt.data.result,result);
+  assert.equal((await s.admin.get('operations/'+op,{command:'export.operating'})).status,403,'export receipt lookup requires an explicit allowed working role');
   assert.equal((await f.root.query('SELECT count(*)::int n FROM pms_app.report_exports')).rows[0].n,1,'idempotent export creates one record and one file');
   const listed=ok(await s.admin.get('exports',{role:'admin'})).items;
   assert.ok(listed.some(x=>x.id===result.exportId&&x.attachmentId===result.attachmentId));

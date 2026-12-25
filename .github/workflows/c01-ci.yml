@@ -1216,7 +1216,7 @@ jobs:
       - name: Checkout fixed 0022 API baseline for B08
         uses: actions/checkout@v4
         with:
-          ref: 52c7651a4f25f765ac61d3a51e13d3963ce19a11
+          ref: 347731a95218f63a064a66fb1cf55e5f8a63684d
           path: .tmp/b08-old
           persist-credentials: false
       - name: Build fixed 0022 API baseline
@@ -1232,8 +1232,15 @@ jobs:
           PMS_C02_TEST_ADMIN_URL: postgresql://pms_b08_ci:b08_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_b08_linux
           PMS_B08_EVIDENCE_DIR: ${{ runner.temp }}/pms-b08-evidence
           PMS_B08_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b08-old/dist/server/apps/api/src/main.js
-      - name: Attach B08 Linux verification files
+      - name: Check B08 evidence before upload
+        id: evidence-scan
         if: always()
+        shell: bash
+        env:
+          PMS_B08_EVIDENCE_DIR: ${{ runner.temp }}/pms-b08-evidence
+        run: node tests/integration-b08/scan-evidence.mjs
+      - name: Attach B08 Linux verification files
+        if: always() && steps.evidence-scan.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: b08-linux-synthetic-evidence
@@ -1260,7 +1267,7 @@ jobs:
       - name: Checkout fixed 0022 API baseline for B08
         uses: actions/checkout@v4
         with:
-          ref: 52c7651a4f25f765ac61d3a51e13d3963ce19a11
+          ref: 347731a95218f63a064a66fb1cf55e5f8a63684d
           path: .tmp/b08-old
           persist-credentials: false
       - name: Build fixed 0022 API baseline
@@ -1295,8 +1302,15 @@ jobs:
             if ($started) { & $pgctl -D $data -m fast -w stop }
             Remove-Item -LiteralPath $data -Recurse -Force
           }
-      - name: Attach B08 Windows verification files
+      - name: Check B08 evidence before upload
+        id: evidence-scan
         if: always()
+        shell: bash
+        env:
+          PMS_B08_EVIDENCE_DIR: ${{ runner.temp }}/pms-b08-win-evidence
+        run: node tests/integration-b08/scan-evidence.mjs
+      - name: Attach B08 Windows verification files
+        if: always() && steps.evidence-scan.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: b08-windows-synthetic-evidence
