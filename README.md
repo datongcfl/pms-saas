@@ -23,3 +23,4 @@
 
 - [B07 房态变化通知与双人审批（A05、A13）](docs/B07-realtime-approvals.md)
 - [B05 班次预览高流水性能修复（0022）](docs/B05-shift-preview-performance.md)
+- [B08 附件、反馈、打印与导出（A10、A13）](docs/B08-files-feedback-print-export.md)

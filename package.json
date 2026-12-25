@@ -36,10 +36,13 @@
     "test:integration:b04": "node --test --test-concurrency=1 tests/integration-b04/*.test.mjs",
     "test:integration:b05": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b05/*.test.mjs",
     "test:integration:b07": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b07/*.test.mjs",
-    "test:integration:b06": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b06/*.test.mjs"
+    "test:integration:b06": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b06/*.test.mjs",
+    "test:integration:b08": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b08/*.test.mjs"
   },
   "dependencies": {
+    "exceljs": "^4.4.0",
     "express": "5.2.1",
+    "jszip": "^3.10.1",
     "pg": "8.16.3",
     "react": "19.2.9",
     "react-dom": "19.2.9"
