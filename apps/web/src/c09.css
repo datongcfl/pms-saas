@@ -182,3 +182,74 @@ body{background:var(--c09-paper);color:var(--c09-ink);
   .c09-kpi-item{padding:9px 11px}
   .c09-kpi-value strong{font-size:22px}
 }
+
+/* B10-2: three densities, low-saturation five-state cards, filters and gantt. */
+.c09-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:12px}
+.c09-grid[data-density=large]{grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:14px}
+.c09-grid[data-density=compact]{grid-template-columns:repeat(auto-fill,minmax(min(100%,145px),1fr));gap:8px}
+.c09-grid button{min-height:112px;padding:12px;border:1px solid rgba(22,22,20,.09);border-top:3px solid #c9c4b7;border-radius:14px;background:var(--c09-white);box-shadow:0 1px 2px rgba(22,22,20,.03)}
+.c09-grid[data-density=large] button{min-height:132px;padding:14px}
+.c09-grid[data-density=compact] button{min-height:82px;padding:8px;border-radius:11px;font-size:12px}
+.c09-grid button[data-kind=stay]{background:#f1f4f8;border-color:#d9e1eb;border-top-color:#7e90a8}
+.c09-grid button[data-kind=clean]{background:#fff;border-color:rgba(22,22,20,.09);border-top-color:#c9c4b7}
+.c09-grid button[data-kind=arrive]{background:#faf3ea;border-color:#e6d2b8;border-top-color:#c39a62}
+.c09-grid button[data-kind=dirty],.c09-grid button[data-kind=blocked]{background:#fdf6ec;border-color:#edd9bc;border-top-color:#c58b4d}
+.c09-grid button[data-kind=maint]{background:#f5efec;border-color:#e1cfc6;border-top-color:#9b8079}
+.c09-grid[data-density=compact] .c09-roomno{font-size:18px}
+.c09-status{border-radius:999px;padding:2px 9px;font-size:12.5px;line-height:1.45;font-weight:600;white-space:nowrap}
+.c09-status[data-kind=clean]{background:#edf4ee;color:#365942}
+.c09-status[data-kind=stay]{background:#e4ebf3;color:#43566f}
+.c09-status[data-kind=arrive]{background:#f4e7d6;color:#76552e}
+.c09-status[data-kind=dirty],.c09-status[data-kind=blocked]{background:#f5e8d7;color:#78512b}
+.c09-status[data-kind=maint]{background:#ede1db;color:#66484a}
+.c09-filters label{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--c09-muted)}
+.c09-filters select{min-height:32px;padding:3px 8px;border-radius:10px;font-size:12.5px}
+.c09-legend{gap:7px}
+.pms-app .c09-legend button{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 11px;border-color:rgba(22,22,20,.09);border-radius:999px;background:var(--c09-white);font-size:12.5px;font-weight:600}
+.pms-app .c09-legend button::before{content:"";width:7px;height:7px;border-radius:50%;background:#c4c0b5}
+.pms-app .c09-legend button[data-kind=clean]::before{background:#7ea58a}
+.pms-app .c09-legend button[data-kind=stay]::before{background:#7589a3}
+.pms-app .c09-legend button[data-kind=arrive]::before{background:#c39a62}
+.pms-app .c09-legend button[data-kind=dirty]::before,.pms-app .c09-legend button[data-kind=blocked]::before{background:#c58b4d}
+.pms-app .c09-legend button[data-kind=maint]::before{background:#9b8079}
+.pms-app .c09-legend button[aria-pressed=true]{background:var(--c09-wash);border-color:#d7bea2;color:#6a4826}
+.c10-gantt{border:1px solid var(--c09-line);border-radius:14px;background:#faf9f7}
+.c10-gantt table{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0}
+.c10-gantt thead th{position:sticky;top:0;z-index:2;min-width:84px;height:38px;background:#f3f1eb;color:var(--c09-muted);font-size:12.5px;font-weight:600}
+.c10-gantt thead th:first-child{left:0;z-index:3}
+.c10-gantt thead th[data-today=true]{background:var(--c09-wash);color:#8a5e36}
+.c10-gantt tbody tr{height:50px}
+.c10-gantt tbody th{position:sticky;inset-inline-start:0;z-index:1;min-width:70px;background:#fbfaf7;font-family:var(--c10-num);font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
+.c10-gantt td{min-width:84px;padding:5px 6px;border-color:rgba(22,22,20,.07);background:#fff}
+.c10-gantt td[data-state=stay]{background:#f1f4f8}
+.c10-gantt td[data-state=arrive]{background:#faf3ea}
+.c10-gantt td[data-state=dirty]{background:#fdf6ec}
+.c10-gantt td[data-state=maint]{background:#f5efec}
+.c10-gantt td[data-state=clean]{background:#fff}
+.c10-gantt td button{min-height:34px;border-color:rgba(22,22,20,.09);border-radius:9px;background:rgba(255,255,255,.76);font-size:12.5px}
+.c10-gantt td button[data-busy=true]{background:#fff;border-color:#c5d1df;color:#43566f}
+
+/* Right-side dialogs are 520px detail drawers; new booking is a centered two-column modal. */
+.c09-panel{width:min(520px,100%);border-inline-start:1px solid var(--c09-line);box-shadow:-8px 0 30px rgba(22,22,20,.12)}
+.c09-panel[data-variant=booking]{margin:auto;width:min(960px,calc(100% - 32px));max-width:100%;height:auto;max-height:calc(100dvh - 32px);overflow:hidden;border:1px solid var(--c09-line);border-radius:18px;box-shadow:0 24px 70px rgba(22,22,20,.22)}
+.c09-panel[data-variant=booking] .c09-panel-body{max-height:calc(100dvh - 110px);overflow:auto;padding:18px 20px}
+.c09-panel[data-variant=booking] .c09-op-columns{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.c09-panel[data-variant=booking] .c09-op-card{border-color:var(--c09-line);border-radius:14px;background:var(--c09-white)}
+.c09-panel[data-variant=booking] .c09-panel-head{padding:14px 20px}
+
+@media(max-width:700px){
+  .c09-panel[data-variant=booking]{width:calc(100% - 16px);max-height:calc(100dvh - 16px)}
+  .c09-panel[data-variant=booking] .c09-op-columns{grid-template-columns:minmax(0,1fr)}
+}
+@media print{
+  @page{size:80mm auto;margin:4mm}
+  html,body{background:#fff}
+  body:has(.c09-op-print) *{visibility:hidden}
+  body:has(.c09-op-print) .c09-op-print,
+  body:has(.c09-op-print) .c09-op-print *{visibility:visible}
+  .c09-op-print{position:fixed;inset:0 auto auto 0;width:80mm;max-width:80mm;margin:0 auto;padding:0;overflow:visible;border:0;border-radius:0;background:#fff;color:#000;box-shadow:none;font-family:"PingFang SC","Microsoft YaHei",sans-serif;font-size:11px;line-height:1.45}
+  .c09-op-print h3{text-align:center;font-size:14px;margin:0 0 1.5mm}
+  .c09-op-print p{margin:0 0 1mm;overflow-wrap:anywhere}
+  .c09-op-print .c09-op-pair{display:flex;justify-content:space-between;gap:2mm;padding:1mm 0;border-bottom:1px dashed #000;font-size:10.5px}
+  .c09-op-print button{display:none!important}
+}
