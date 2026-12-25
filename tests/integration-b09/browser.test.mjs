@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {full,PNG} from '../integration-b08/fixture.mjs';
+import {signIn,choose,eventual} from '../integration-b02/helpers.mjs';
+
+test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, archives and exports',{timeout:240000},async t=>{
+  const f=await full(t),s=f.stores[0];
+  const deskPage=await f.browser.newPage({viewport:{width:1440,height:900}});
+  await signIn(deskPage,s.api,s.desk);await choose(deskPage,s,'前台');
+  await deskPage.getByTestId('b08-feedback-open').click();
+  const panel=deskPage.getByTestId('b08-feedback');await panel.waitFor();
+  await panel.getByLabel('问题描述').fill('B09 界面提交的合成反馈');
+  await panel.getByLabel('页面错误信息').fill('synthetic UI error');
+  await panel.getByLabel('截图').setInputFiles({name:'ui-shot.png',mimeType:'image/png',buffer:Buffer.from(PNG,'base64')});
+  await panel.getByTestId('b08-feedback-submit').click();
+  await panel.getByTestId('b08-feedback-notice').waitFor({timeout:15000});
+  await panel.getByTestId('b08-feedback-notice').filter({hasText:'反馈已提交'}).waitFor({timeout:15000});
+  await panel.getByText('B09 界面提交的合成反馈').waitFor();
+  const row=(await f.root.query('SELECT id FROM pms_app.feedback_reports WHERE description=$1',['B09 界面提交的合成反馈'])).rows[0];assert.ok(row);
+  const attachment=(await f.root.query('SELECT id,original_name FROM pms_app.attachments WHERE feedback_id=$1',[row.id])).rows[0];assert.equal(attachment.original_name,'ui-shot.png');
+  const [download]=await Promise.all([deskPage.waitForEvent('download'),panel.getByTestId('b08-download-'+attachment.id).click()]);
+  assert.equal(download.suggestedFilename(),'ui-shot.png');
+  await deskPage.close();
+
+  const adminPage=await f.browser.newPage({viewport:{width:1440,height:900}});
+  await signIn(adminPage,s.api,s.owner);await choose(adminPage,s,'店长');
+  await adminPage.getByTestId('b08-feedback-open').click();
+  const adminPanel=adminPage.getByTestId('b08-feedback');await adminPanel.waitFor();
+  await adminPanel.getByText('B09 界面提交的合成反馈').waitFor();
+  await adminPanel.getByLabel('处理状态').selectOption('in_progress');
+  await adminPanel.getByLabel('处理备注').fill('B09 已核对，处理中');
+  await adminPanel.getByTestId('b08-save-status-'+row.id).click();
+  await adminPanel.getByText('处理状态已保存。').waitFor({timeout:15000});
+  await eventual(async()=>{const r=await f.root.query('SELECT status,admin_note FROM pms_app.feedback_reports WHERE id=$1',[row.id]);return r.rows[0].status==='in_progress'&&r.rows[0].admin_note==='B09 已核对，处理中';},'admin status was not saved',10000);
+  const [zip]=await Promise.all([adminPage.waitForEvent('download'),adminPage.getByTestId('b08-archive-download').click()]);
+  assert.match(zip.suggestedFilename(),/\.zip$/);
+  await adminPage.getByRole('button',{name:'关闭操作'}).click();
+  await adminPage.getByTestId('b06-open').click();
+  await adminPage.getByTestId('b08-export-panel').waitFor({timeout:15000});
+  await adminPage.getByTestId('b08-export-submit').click();
+  await adminPage.getByTestId('b08-export-ready').waitFor({timeout:15000});
+  const [xlsx]=await Promise.all([adminPage.waitForEvent('download'),adminPage.getByTestId('b08-export-download').click()]);
+  assert.match(xlsx.suggestedFilename(),/^经营报表_.*\.xlsx$/);
+  await eventual(async()=>{const r=await f.root.query('SELECT count(*)::int n FROM pms_app.report_exports');return r.rows[0].n===1;},'UI export did not create exactly one export record',10000);
+  await adminPage.close();
+
+  const mobile=await f.browser.newPage({viewport:{width:390,height:900}});
+  await signIn(mobile,s.api,s.desk);await choose(mobile,s,'前台');
+  await mobile.getByTestId('b08-feedback-open').click();
+  await mobile.getByTestId('b08-feedback').waitFor();
+  await mobile.getByLabel('问题描述').fill('B09 手机宽度合成反馈');
+  await mobile.getByTestId('b08-feedback').waitFor();
+  await mobile.close();
+});

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { identityRequest, type IdentityView } from './identity-client.js';
 import { methods,yuan } from './c09-math.js';
 import { B06Channel } from './b06-channel.js';
+import { B08ExportsPanel } from './b08-exports.js';
 import './b06-reports.css';
 
 type Props = {view:IdentityView;role:'admin'|'manager';day:string|null;onDirty:(dirty:boolean)=>void;onScopeChanged:()=>void};
@@ -78,6 +79,6 @@ export function B06Reports({view,day,role,onDirty,onScopeChanged}:Props) {
       <button type="submit" className="c09-primary" data-testid="b06-query" disabled={!validRange(input)}>查询</button>
     </form>
     {!validRange(input)&&<p role="status">请选择连续的日期区间，最多 366 天，结束日期不能早于开始日期。</p>}
-    {active?(mode==='operating'?<Operating view={view} role={role} scope={scope} range={active} revision={revision} onScopeChanged={onScopeChanged}/>:<B06Channel key={active.from+':'+active.to} view={view} role={role} from={active.from} to={active.to} revision={revision} onDirty={onDirty} onScopeChanged={onScopeChanged}/>):validRange(input)&&<p>日期已更改，点击查询查看结果。</p>}
+    {active?(mode==='operating'?<><Operating view={view} role={role} scope={scope} range={active} revision={revision} onScopeChanged={onScopeChanged}/><B08ExportsPanel view={view} role={role} kind="operating" from={active.from} to={active.to} scope={scope}/></>:<><B06Channel key={active.from+':'+active.to} view={view} role={role} from={active.from} to={active.to} revision={revision} onDirty={onDirty} onScopeChanged={onScopeChanged}/><B08ExportsPanel view={view} role={role} kind="channel" from={active.from} to={active.to} scope="store"/></>):validRange(input)&&<p>日期已更改，点击查询查看结果。</p>}
   </section>;
 }
