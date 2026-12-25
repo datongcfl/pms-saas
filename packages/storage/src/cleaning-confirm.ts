@@ -8,6 +8,7 @@ import {InventoryError} from './inventory.js';
 
 type Scope=Parameters<typeof withEmployeeScope>[1];
 export const cleaningRoles=['admin','frontdesk','housekeeping'] as const;
+export const b03CleaningRoles=['admin','manager','frontdesk','housekeeping'] as const;
 const key=(s:Scope)=>[s.tenantId,s.propertyId];
 const permissionLock=(tx:PoolClient,s:Scope,user:string)=>tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[['c08-clean-permission',...key(s),user].join('/')]);
 export function cleaningAuthorization(s:Scope) {
@@ -29,14 +30,22 @@ export function setCleaningGrant(db:Database,s:Scope,op:string,target:string,ena
 }
 export function confirmClean(db:Database,s:Scope,op:string,task:string){
  const id=uid(task);
- return runPropertyCommand(db,s,{name:'cleaning.confirm',roles:cleaningRoles,authorize:cleaningAuthorization(s),async execute(tx){
+ return runPropertyCommand(db,s,{name:'cleaning.confirm',roles:s.b03Ready?b03CleaningRoles:cleaningRoles,authorize:cleaningAuthorization(s),async execute(tx){
   // Share the date lock so an archived room-state cut cannot interleave.
   await tx.query('SELECT 1 FROM pms_app.business_days WHERE (tenant_id,property_id)=($1,$2) FOR SHARE',key(s));
   if(s.b02Ready){
    const task=(await tx.query('SELECT c.room_id,r.room_type_id FROM pms_app.cleaning_orders c JOIN pms_app.rooms r ON (r.tenant_id,r.property_id,r.id)=(c.tenant_id,c.property_id,c.room_id) WHERE (c.tenant_id,c.property_id,c.id)=($1,$2,$3) AND c.completed_at IS NULL',[...key(s),id])).rows[0];
-   if(!task)throw new InventoryError(409,'CLEAN_TASK_NOT_PENDING');
+   // Same external result for absent and another cleaner's task: never disclose its owner.
+   const cleaner=s.b03Ready&&(s.activeRole==='housekeeping'||!(await tx.query('SELECT pms_app.inventory_staff($1,$2,false) ok',key(s))).rows[0].ok);
+   if(!task)throw cleaner?new InventoryError(403,'CLEAN_TASK_ASSIGNED_ELSEWHERE'):new InventoryError(409,'CLEAN_TASK_NOT_PENDING');
    await lockRoomType(tx,s,task.room_type_id,true);
-   if((await tx.query("SELECT 1 FROM pms_app.reservations WHERE (tenant_id,property_id,held_room_id)=($1,$2,$3) AND status='checked_in'",[...key(s),task.room_id])).rowCount)throw new InventoryError(409,'ROOM_OCCUPANCY_CONFLICT');
+   if(s.b03Ready){
+     // Re-read after the type gate; reassignment and completion use the same ordering.
+     const {rows:[current]}=await tx.query('SELECT assigned_to FROM pms_app.cleaning_orders WHERE (tenant_id,property_id,id)=($1,$2,$3) AND completed_at IS NULL',[...key(s),id]);
+     if(!current || (cleaner && current.assigned_to!==null && current.assigned_to!==s.actorId))
+       throw cleaner?new InventoryError(403,'CLEAN_TASK_ASSIGNED_ELSEWHERE'):new InventoryError(409,'CLEAN_TASK_NOT_PENDING');
+     if((await tx.query('SELECT pms_app.b03_room_has_stay($1,$2,$3) present',[...key(s),task.room_id])).rows[0].present)throw new InventoryError(409,'ROOM_OCCUPANCY_CONFLICT');
+   }else if((await tx.query("SELECT 1 FROM pms_app.reservations WHERE (tenant_id,property_id,held_room_id)=($1,$2,$3) AND status='checked_in'",[...key(s),task.room_id])).rowCount)throw new InventoryError(409,'ROOM_OCCUPANCY_CONFLICT');
   }
   const {rows:[done]}=await tx.query(`UPDATE pms_app.cleaning_orders SET completed_at=clock_timestamp(),completed_by=$4
    WHERE (tenant_id,property_id,${s.b02Ready?'id':'reservation_id'})=($1,$2,$3) AND completed_at IS NULL

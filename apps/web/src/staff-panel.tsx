@@ -51,7 +51,7 @@ export function StaffPanel({ selectionVersion, view }: { selectionVersion: numbe
         {user.account_name} · {user.roles.map(r => roleLabel[r]).join('、')} · {user.enabled ? '已启用' : '已停用'}
         {' '}<button type="button" aria-label={(user.enabled ? '停用 ' : '启用 ') + user.account_name}
           onClick={() => void change(user)}>{user.enabled ? '停用' : '启用'}</button>
-        {user.enabled&&user.roles.some(r=>r==='frontdesk'||r==='housekeeping')&&<div className="c09-row">{([true,false] as const).map(enabled=>
+        {user.enabled&&(user.roles.some(r=>r==='frontdesk'||r==='housekeeping')||user.canGrantClean===true)&&<div className="c09-row">{([true,false] as const).map(enabled=>
           <button type="button" key={String(enabled)} disabled={cleaning.busy||!!cleaning.pending} onClick={()=>{
             const label=enabled?'授权':'撤销';
             if(window.confirm(label+' '+user.account_name+' 的本店清扫确认权限？')) void cleaning.submit('/cleaning-confirm-permissions/'+encodeURIComponent(user.user_id),'cleaning.permission',{enabled});

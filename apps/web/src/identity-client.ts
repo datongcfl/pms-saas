@@ -5,7 +5,7 @@ export type PropertyItem = {
   tenant_id: string; property_id: string; display_name: string; roles: string[];
 };
 export type IdentityView = { id: string; account: string; selectionVersion: number; selected: PropertyItem | null; properties: PropertyItem[] };
-export type Staff = { user_id: string; account_name: string; enabled: boolean; roles: string[] };
+export type Staff = { user_id: string; account_name: string; enabled: boolean; roles: string[]; canGrantClean?: true };
 
 export class ClientIdentityError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }

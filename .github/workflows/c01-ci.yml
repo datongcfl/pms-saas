@@ -504,3 +504,138 @@ jobs:
           path: ${{ runner.temp }}/pms-b02-win-evidence/
           if-no-files-found: error
           retention-days: 14
+
+  linux-b03:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: pms_b03_ci
+          POSTGRES_PASSWORD: b03_synthetic_only
+          POSTGRES_DB: pms_c01_b03_linux
+        ports: ['5432/tcp']
+        options: >-
+          --health-cmd "pg_isready -U pms_b03_ci -d pms_c01_b03_linux"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Checkout fixed 0016 API baseline for B03
+        uses: actions/checkout@v4
+        with:
+          ref: 6633453e8041386c6f9c7f53a7fa0ce71a145c3d
+          path: .tmp/b03-old
+          persist-credentials: false
+      - name: Build fixed 0016 API baseline
+        run: npm ci && npm run build
+        working-directory: .tmp/b03-old
+      - name: B03 on Linux PostgreSQL 17
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$PMS_B03_EVIDENCE_DIR"
+          npm run test:integration:b03 2>&1 | tee "$PMS_B03_EVIDENCE_DIR/B03.tap"
+        env:
+          PMS_C02_TEST_ADMIN_URL: postgresql://pms_b03_ci:b03_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_b03_linux
+          PMS_B03_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b03-old/dist/server/apps/api/src/main.js
+          PMS_B03_EVIDENCE_DIR: ${{ runner.temp }}/pms-b03-evidence
+          PMS_B03_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check B03 evidence before upload
+        id: evidence-scan
+        if: always()
+        shell: bash
+        env:
+          PMS_B03_EVIDENCE_DIR: ${{ runner.temp }}/pms-b03-evidence
+        run: |
+          node tests/integration-b03/scan-evidence.mjs
+      - name: Attach synthetic B03 verification files
+        if: always() && steps.evidence-scan.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: b03-linux-synthetic-evidence
+          path: ${{ runner.temp }}/pms-b03-evidence/
+          if-no-files-found: error
+          retention-days: 14
+  windows-b03:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npx --no-install playwright install chromium
+      - name: Checkout fixed 0016 API baseline for B03
+        uses: actions/checkout@v4
+        with:
+          ref: 6633453e8041386c6f9c7f53a7fa0ce71a145c3d
+          path: .tmp/b03-old
+          persist-credentials: false
+      - name: Build fixed 0016 API baseline
+        run: npm ci && npm run build
+        working-directory: .tmp/b03-old
+      - name: B03 on disposable Windows PostgreSQL 17
+        shell: pwsh
+        env:
+          PMS_B03_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b03-old/dist/server/apps/api/src/main.js
+          PMS_B03_EVIDENCE_DIR: ${{ runner.temp }}/pms-b03-win-evidence
+          PMS_B03_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $data = Join-Path $env:RUNNER_TEMP 'pms-b03-win-pg'
+          $pgctl = Join-Path $env:PGBIN 'pg_ctl.exe'
+          $initdb = Join-Path $env:PGBIN 'initdb.exe'
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          $listener.Start()
+          $port = $listener.LocalEndpoint.Port
+          $listener.Stop()
+          & $initdb -D $data -U b03_ci -A trust --no-locale -E UTF8
+          $started = $false
+          try {
+            & $pgctl -D $data -l (Join-Path $env:RUNNER_TEMP 'pms-b03-win-pg.log') -o "-h 127.0.0.1 -p $port" -w start
+            $started = $true
+            $createDb = Join-Path $env:PGBIN 'createdb.exe'
+            & $createDb -h 127.0.0.1 -p $port -U b03_ci pms_c01_b03_windows
+            $env:PMS_C02_TEST_ADMIN_URL = "postgresql://b03_ci@127.0.0.1:$port/pms_c01_b03_windows"
+            New-Item -ItemType Directory -Force -Path $env:PMS_B03_EVIDENCE_DIR | Out-Null
+            npm run test:integration:b03 2>&1 | Tee-Object -FilePath (Join-Path $env:PMS_B03_EVIDENCE_DIR 'B03.tap')
+          } finally {
+            if ($started) { & $pgctl -D $data -m fast -w stop }
+            Remove-Item -LiteralPath $data -Recurse -Force
+          }
+      - name: Check B03 evidence before upload
+        id: evidence-scan
+        if: always()
+        shell: bash
+        env:
+          PMS_B03_EVIDENCE_DIR: ${{ runner.temp }}/pms-b03-win-evidence
+        run: |
+          node tests/integration-b03/scan-evidence.mjs
+      - name: Attach synthetic B03 verification files
+        if: always() && steps.evidence-scan.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: b03-windows-synthetic-evidence
+          path: ${{ runner.temp }}/pms-b03-win-evidence/
+          if-no-files-found: error
+          retention-days: 14

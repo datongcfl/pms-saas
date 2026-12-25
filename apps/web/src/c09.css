@@ -66,3 +66,9 @@ body{margin:0;background:var(--c09-paper);color:var(--c09-ink);font:14px/1.5 "Pi
 .c09-roomno:only-child{margin-inline-end:auto}
 .c09-panel-head .c09-row{justify-content:flex-end}
 @media(max-width:650px){.c09-panel-head{flex-wrap:wrap}.c09-panel-head .c09-row{justify-content:flex-start}}
+.b03-services{display:grid;gap:16px}
+.b03-section{min-width:0;border-top:1px solid var(--c09-line);padding:12px 0 2px}
+.b03-section h4,.b03-section p{margin:6px 0}
+.b03-section form{max-width:100%;justify-items:start;margin:8px 0}
+.b03-section input,.b03-section select{max-width:100%;min-width:0}
+.b03-section .b03-incident{border-inline-start:2px solid #aa8862;padding-inline-start:10px;overflow-wrap:anywhere}

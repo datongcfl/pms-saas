@@ -84,6 +84,7 @@ export function IdentityPanel() {
     if (boundary().pending) { sync(); return; }
     if (!discard()) return;
     const generation = ++epoch.current;
+    setActiveRole(null);
     setView(current => current ? { ...current, selected: null } : null);
     setBusy(true); setNotice('');
     try {
@@ -139,7 +140,7 @@ export function IdentityPanel() {
         </li>)}</ul></>}
         {view.selected && <>
           <p aria-label="当前门店和岗位">{view.selected.display_name} · {view.selected.roles.map(r => roleLabel[r]).join('、')}</p>
-          {(activeRole===null||activeRole==='admin') && view.selected.roles.includes('admin') && <StaffPanel key={view.id + ':' + view.selectionVersion} selectionVersion={view.selectionVersion} view={view} />}
+          {activeRole==='admin' && view.selected.roles.includes('admin') && <StaffPanel key={view.id + ':' + view.selectionVersion} selectionVersion={view.selectionVersion} view={view} />}
         </>}
       </>}
       {!locked && <details>
