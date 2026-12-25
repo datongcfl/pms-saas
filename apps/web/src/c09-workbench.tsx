@@ -13,6 +13,8 @@ import { B05Shifts } from './b05-shifts.js';
 import { B01Settings } from './b01-settings.js';
 import { B03RoomServices,type B03Fault,type B03Cleaning } from './b03-room-services.js';
 import { yuan } from './c09-math.js';
+import { UiIcon, type UiIconName } from './ui-icons.js';
+import { B10OwnerKpi, type B10RoomStats } from './b10-owner-kpi.js';
 
 interface Room {
   id: string; room_no: string; floor_id: string; room_type_id: string; enabled: boolean;
@@ -113,6 +115,8 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
   const [dayUnset,setDayUnset]=useState(false);
   const [online,setOnline]=useState(navigator.onLine);
   const [tab,setTab]=useState<Tab>('today');
+  const [navCollapsed,setNavCollapsed]=useState(false);
+  const [queueCollapsed,setQueueCollapsed]=useState(false);
   const [density,setDensity]=useState<Density>('normal');
   const [span,setSpan]=useState<7|30>(7);
   const [group,setGroup]=useState<'floor'|'type'>('floor');
@@ -225,6 +229,8 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
   const dateStart=latest?.begin??day;
   const visibleDays=dateStart?Array.from({length:days},(_,i)=>plusDay(dateStart,i)):[];
   const rooms=latest?.rooms??[];
+  const roomStats:B10RoomStats={total:rooms.length,occupied:rooms.filter(r=>r.status==='occupied').length,
+    available:rooms.filter(r=>r.status==='available').length,dirty:rooms.filter(r=>r.status==='dirty').length};
   const roomById=new Map(rooms.map(r=>[r.id,r]));
   const typeName=(id:string)=>latest?.roomTypes.find(t=>t.id===id)?.display_name??'客房';
   const searchKey=query.trim().toLowerCase();
@@ -252,15 +258,36 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
   const caps=latest??(board?.b07&&safeScope?board:null);
   if(!safeScope) return null;
 
+  function navItem(label:string,icon:UiIconName,onClick:()=>void,extra:{disabled?:boolean;'data-testid'?:string;'aria-pressed'?:boolean}={}){
+    return <button type="button" className="c09-nav-item" aria-label={label} title={label} onClick={onClick} {...extra}>
+      <UiIcon name={icon}/><span className="c09-nav-label">{label}</span></button>;
+  }
+  const navGroups:{title:string;items:ReactNode[]}[]=[
+    {title:'前台运营',items:[
+      ...(canOperate?[navItem('历史订单','history',()=>{setTab('history');setFilter('all');},{'aria-pressed':tab==='history'})]:[]),
+      navItem('问题反馈','message',()=>choose({kind:'feedback'}),{'data-testid':'b08-feedback-open'}),
+      ...(canOperate&&latest?.b05?[navItem('交接班','handover',()=>choose({kind:'shifts'}),{disabled:!day,'data-testid':'b05-open'})]:[]),
+      ...(canOperate?[navItem('未结清订单','wallet',()=>choose({kind:'unsettled'}),{'data-testid':'b09-unsettled-open'})]:[]),
+    ]},
+    {title:'协作与风控',items:[
+      ...(canOperate&&latest?.b07?[navItem('审批记录','check-square',()=>choose({kind:'approvals'}),{'data-testid':'b07-approvals-open'})]:[]),
+      ...(role==='admin'||role==='manager'?[navItem('夜审 / 日核对','moon',()=>choose({kind:'audit'}),{disabled:!latest||!day})]:[]),
+    ]},
+    {title:'经营与设置',items:[
+      ...(role==='admin'||(role==='manager'&&latest?.b06)?[navItem('门店汇总','chart',()=>setTab('summary'),{'aria-pressed':tab==='summary','data-testid':latest?.b06?'b06-open':undefined})]:[]),
+      ...(role==='admin'&&latest?.b01?[navItem('房价与钟点设置','tag',()=>choose({kind:'pricing'}),{'data-testid':'b01-settings-open'})]:[]),
+    ]},
+  ].filter(group=>group.items.length>0);
+
   function taskList() {
     return <div data-testid="c09-task-list">
-      {canOperate&&[[arrivals,'预计到店'],[departures,'预计离店']].map(([entries,title])=><section key={String(title)}><h3>{String(title)}</h3>
+      {canOperate&&[[arrivals,'预抵'],[departures,'预离']].map(([entries,title])=><section key={String(title)}><h3>{String(title)}</h3>
         <ul className="c09-list">{(entries as Order[]).map(o=><li key={o.id}><button type="button" onClick={()=>day&&openRoom(orderRoom(o),o.id,day)}>
-          {roomById.get(roomIdFor(o))?.room_no??'未排房'} · {typeName(o.room_type_id)}<small title={o.id}>{orderRef(o)}{latest?.b01&&o.kind==='hourly'?' · 钟点 '+hotelMinute(String(title)==='预计到店'?o.begin_at:o.end_at).slice(11):''}</small>
+          {roomById.get(roomIdFor(o))?.room_no??'未排房'} · {typeName(o.room_type_id)}<small title={o.id}>{orderRef(o)}{latest?.b01&&o.kind==='hourly'?' · 钟点 '+hotelMinute(String(title)==='预抵'?o.begin_at:o.end_at).slice(11):''}</small>
         </button></li>)}</ul>
         {(entries as Order[]).length===0&&<small>暂无</small>}
       </section>)}
-      <section><h3>待扫客房</h3><ul className="c09-list">{tasks.map(t=><li key={t.id}><button type="button" data-testid={'c09-task-'+t.id} onClick={()=>day&&openRoom(t.roomId,null,day)}>{t.roomNo} · 待清扫{latest?.b03&&<small>{t.assignedTo?(t.assignedLabel||'已指派'):'未指派'}</small>}</button></li>)}</ul>
+      <section><h3>提醒</h3><p><small>待扫客房</small></p><ul className="c09-list">{tasks.map(t=><li key={t.id}><button type="button" data-testid={'c09-task-'+t.id} onClick={()=>day&&openRoom(t.roomId,null,day)}>{t.roomNo} · 待清扫{latest?.b03&&<small>{t.assignedTo?(t.assignedLabel||'已指派'):'未指派'}</small>}</button></li>)}</ul>
       {tasks.length===0&&<small>暂无</small>}</section>
     </div>;
   }
@@ -273,9 +300,14 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
           <span className="c09-role" data-testid="c09-role">{roles[role]}</span><span className="c09-linkstatus" data-offline={!online||!!error} data-testid="c09-connection" role="status"><span data-testid="b07-connection">{connection}</span></span>
         </div>
       </div></div>
-      <div className="c09-row">
+      <div className="c09-view-switch" role="group" aria-label="房态视图">
+        <button type="button" aria-pressed={tab==='today'} onClick={()=>{setTab('today');setFilter('all');}}><UiIcon name="grid"/>今日房态</button>
+        <button type="button" aria-pressed={tab==='calendar'} onClick={()=>{setTab('calendar');setFilter('all');}}><UiIcon name="calendar"/>远期排房</button>
+      </div>
+      <div className="c09-top-actions">
         <input ref={search} type="search" className="c09-search-input" data-testid="c09-search" aria-label={canOperate?'搜索房间或订单':'搜索房间'} placeholder={canOperate?'房号 / 订单号':'房号 / 房型'} value={query} onChange={e=>setQuery(e.target.value)}/>
-        <button type="button" onClick={()=>search.current?.focus()}>搜索</button>
+        <button type="button" onClick={()=>search.current?.focus()}><UiIcon name="search"/>搜索</button>
+        {canOperate&&day&&latest&&(tab==='today'||tab==='calendar')&&<button type="button" className="c09-primary c09-top-cta" data-testid="c10-checkin-primary" onClick={()=>openRoom(null,null,day)}><UiIcon name="user-plus"/>办理入住</button>}
         <button type="button" onClick={()=>choose({kind:'tasks'})}>待办 {latest?arrivals.length+departures.length+tasks.length:''}</button>
         <button type="button" onClick={onSignOut}>退出登录</button>
       </div>
@@ -288,24 +320,25 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
       </select></label>}
     </div>
     {!drawer&&<>{feedback}<C09PendingRecovery view={opsView} onChange={reload}/></>}
-    <div className="c09-layout">
+    <div className="c09-layout" data-nav-collapsed={navCollapsed} data-queue-collapsed={queueCollapsed}>
       <nav className="c09-nav" aria-label="工作台导航">
-        <button type="button" aria-pressed={tab==='today'} onClick={()=>{setTab('today');setFilter('all');}}>今日房态</button>
-        <button type="button" aria-pressed={tab==='calendar'} onClick={()=>{setTab('calendar');setFilter('all');}}>远期排房</button>
-        {canOperate&&<button type="button" aria-pressed={tab==='history'} onClick={()=>{setTab('history');setFilter('all');}}>历史订单</button>}
-        {canOperate&&<button type="button" data-testid="b09-unsettled-open" onClick={()=>choose({kind:'unsettled'})}>未结清订单</button>}
-        <button type="button" data-testid="b08-feedback-open" onClick={()=>choose({kind:'feedback'})}>问题反馈</button>
-        {canOperate&&latest?.b07&&<button type="button" data-testid="b07-approvals-open" onClick={()=>choose({kind:'approvals'})}>审批记录</button>}
-        {canOperate&&latest?.b05&&<button type="button" data-testid="b05-open" disabled={!day} onClick={()=>choose({kind:'shifts'})}>交接班</button>}
-        {(role==='admin'||role==='manager')&&<button type="button" disabled={!latest||!day} onClick={()=>choose({kind:'audit'})}>夜审 / 日核对</button>}
-        {role==='admin'&&latest?.b01&&<button type="button" data-testid="b01-settings-open" onClick={()=>choose({kind:'pricing'})}>房价与钟点设置</button>}
-        {(role==='admin'||(role==='manager'&&latest?.b06))&&<button type="button" data-testid={latest?.b06?'b06-open':undefined} aria-pressed={tab==='summary'} onClick={()=>setTab('summary')}>门店汇总</button>}
+        <div className="c09-nav-head">
+          <div className="c09-nav-brand"><span className="c09-nav-mark" aria-hidden="true">栖</span><span>工作台</span></div>
+          <button type="button" className="c09-nav-toggle" data-testid="c10-nav-toggle" aria-label={navCollapsed?'展开导航':'收起导航'} aria-expanded={!navCollapsed} aria-controls="c09-nav-groups" title={navCollapsed?'展开导航':'收起导航'} onClick={()=>setNavCollapsed(value=>!value)}>
+            <UiIcon name={navCollapsed?'panel-left-open':'panel-left-close'}/>
+          </button>
+        </div>
+        <div id="c09-nav-groups" className="c09-nav-groups">
+          {navGroups.map(group=><div className="c09-nav-group" key={group.title}>
+            <div className="c09-nav-title">{group.title}</div><div className="c09-nav-list">{group.items}</div>
+          </div>)}
+        </div>
       </nav>
       <main className="c09-main">
+        {(role==='admin'||role==='manager')&&latest&&day&&<B10OwnerKpi view={opsView} role={role} day={day} stats={roomStats} refresh={refresh}/>}
         <div className="c09-hero">
           <div><h1>{({today:'今日房态',calendar:'远期排房',history:'历史订单',summary:'门店汇总'})[tab]}</h1>
           <small>{latest?rooms.length+' 间客房 · '+property.display_name:'以当前门店实况为准'}</small></div>
-          {canOperate&&day&&latest&&(tab==='today'||tab==='calendar')&&<button type="button" className="c09-primary" onClick={()=>openRoom(null,null,day)}>＋ 新建预订</button>}
         </div>
         {(!online||error)&&<div className="c09-note" data-warn="true" role="status">{!online?'离线，暂不可办理或确认可订。':error} <button type="button" disabled={!online} onClick={reload}>重试</button></div>}
         {online&&!error&&!latest&&!dayUnset&&<p role="status">正在读取房态…</p>}
@@ -356,7 +389,15 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         {latest&&tab==='summary'&&(role==='admin'||role==='manager')&&latest.b06&&<B06Reports view={opsView} role={role} day={day} onDirty={markDirty} onScopeChanged={onScopeChanged}/>}
         {latest&&role==='admin'&&tab==='summary'&&!latest.b06&&<OwnerSummary url={'/me/summary?'+selection}/>}
       </main>
-      <aside className="c09-queue" aria-label="今日前台待办"><h2>今日待办</h2>{drawer?.kind==='tasks'?null:latest?taskList():<p><small>等待房态确认</small></p>}</aside>
+      <aside className="c09-queue" aria-label="今日前台待办">
+        <div className="c09-queue-head">
+          <div className="c09-row"><h2>今日前台待办</h2>{latest&&<span className="c09-queue-count" data-testid="c10-queue-count">{arrivals.length+departures.length+tasks.length}</span>}</div>
+          <button type="button" className="c09-queue-toggle" data-testid="c10-queue-toggle" aria-label={queueCollapsed?'展开今日待办':'收起今日待办'} aria-expanded={!queueCollapsed} aria-controls="c10-queue-body" title={queueCollapsed?'展开今日待办':'收起今日待办'} onClick={()=>setQueueCollapsed(value=>!value)}>
+            <UiIcon name={queueCollapsed?'panel-right-open':'panel-right-close'}/>
+          </button>
+        </div>
+        <div id="c10-queue-body" className="c10-queue-body">{drawer?.kind==='tasks'?null:latest?taskList():<p><small>等待房态确认</small></p>}</div>
+      </aside>
     </div>
     {drawer&&<Dialog title={drawer.kind==='unsettled'?'未结清订单':drawer.kind==='feedback'?'问题反馈':drawer.kind==='approvals'?'本店审批':drawer.kind==='shifts'?'交接班':drawer.kind==='tasks'?'今日待办':drawer.kind==='audit'?'夜审与日核对':drawer.kind==='pricing'?'房价与钟点设置':drawer.kind==='service'?(picked?.room_no??'客房')+' · 房务处理':picked?picked.room_no+' · '+typeName(picked.room_type_id):roomDrawer?.reservationId?'办理原单':'新建预订'}
       scope={property.display_name+' · 营业日 '+(day??'未确认')+' · '+roles[role]+' · '+connection} onClose={closeDrawer}

@@ -1229,6 +1229,7 @@ jobs:
           mkdir -p "$PMS_B08_EVIDENCE_DIR"
           npm run test:integration:b08 2>&1 | tee "$PMS_B08_EVIDENCE_DIR/B08.tap"
           npm run test:integration:b09 2>&1 | tee "$PMS_B08_EVIDENCE_DIR/B09.tap"
+          npm run test:integration:b10 2>&1 | tee "$PMS_B08_EVIDENCE_DIR/B10.tap"
         env:
           PMS_C02_TEST_ADMIN_URL: postgresql://pms_b08_ci:b08_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_b08_linux
           PMS_B08_EVIDENCE_DIR: ${{ runner.temp }}/pms-b08-evidence
@@ -1300,6 +1301,7 @@ jobs:
             New-Item -ItemType Directory -Force -Path $env:PMS_B08_EVIDENCE_DIR | Out-Null
             npm run test:integration:b08 2>&1 | Tee-Object -FilePath (Join-Path $env:PMS_B08_EVIDENCE_DIR 'B08.tap')
             npm run test:integration:b09 2>&1 | Tee-Object -FilePath (Join-Path $env:PMS_B08_EVIDENCE_DIR 'B09.tap')
+            npm run test:integration:b10 2>&1 | Tee-Object -FilePath (Join-Path $env:PMS_B08_EVIDENCE_DIR 'B10.tap')
           } finally {
             if ($started) { & $pgctl -D $data -m fast -w stop }
             Remove-Item -LiteralPath $data -Recurse -Force

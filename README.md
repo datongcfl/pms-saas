@@ -25,3 +25,4 @@
 - [B05 班次预览高流水性能修复（0022）](docs/B05-shift-preview-performance.md)
 - [B08 附件、反馈、打印与导出（A10、A13）](docs/B08-files-feedback-print-export.md)
 - [B09 前台剩余页面联调（A08、A09、A12）](docs/B09-frontdesk-remaining-pages.md)
+- [B10 B 端工作台 UI 视觉与交互升级（分 3 批）](docs/B10-workbench-ui.md)
