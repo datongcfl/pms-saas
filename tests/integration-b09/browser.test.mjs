@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {full,PNG} from '../integration-b08/fixture.mjs';
-import {signIn,choose,eventual} from '../integration-b02/helpers.mjs';
+import {signIn,choose,eventual,ok} from '../integration-b02/helpers.mjs';
+import {checkIn} from '../integration-b02/helpers.mjs';
 import {preview,begin,hand,PASS} from '../integration-b05/fixture.mjs';
 
 test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, archives and exports',{timeout:240000},async t=>{
   const f=await full(t),s=f.stores[0];
   await begin(s.admin,0,'admin');
-  const handed=hand(await preview(s.admin,'admin'),s.deskId,PASS,0,'admin');
+  const orderId=await s.book(s.room,s.day,'2027-04-11','B09-OVERVIEW-1');
+  await checkIn(s.admin,orderId,s.room,{roomPaymentCents:100,roomPaymentMethod:'cash'});
+  const overview=ok(await s.admin.get('shifts/overview',{role:'admin',day:s.day}));
+  assert.equal(overview.arrivalsCount,1);assert.equal(overview.departuresCount,0);
+  assert.equal(overview.unsettled.some(row=>row.reservationId===orderId),true);
+  const handed=hand(await preview(s.admin,'admin'),s.deskId,PASS,100,'admin');
   assert.equal((await s.admin.post('shifts/handover',handed)).status,200);
   const shiftId=(await f.root.query('SELECT shift_id FROM pms_app.shift_closures ORDER BY closed_at DESC LIMIT 1')).rows[0].shift_id;
   const deskPage=await f.browser.newPage({viewport:{width:1440,height:900}});
@@ -47,6 +53,13 @@ test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, 
   const [xlsx]=await Promise.all([adminPage.waitForEvent('download'),adminPage.getByTestId('b08-export-download').click()]);
   assert.match(xlsx.suggestedFilename(),/^经营报表_.*\.xlsx$/);
   await eventual(async()=>{const r=await f.root.query('SELECT count(*)::int n FROM pms_app.report_exports');return r.rows[0].n===1;},'UI export did not create exactly one export record',10000);
+  await adminPage.getByTestId('b09-unsettled-open').click();
+  const deskOverview=adminPage.getByTestId('b09-frontdesk');await deskOverview.waitFor();
+  await deskOverview.getByText('今日入住 1 笔').waitFor();
+  await deskOverview.getByText('B09-OVERVIEW-1').waitFor();
+  await adminPage.getByTestId('b09-open-'+orderId).click();
+  await adminPage.getByRole('dialog').getByRole('heading',{name:/101/}).waitFor();
+  await adminPage.getByRole('button',{name:'关闭操作'}).click();
   await adminPage.getByTestId('b05-open').click();
   await adminPage.getByTestId('b05-history').getByRole('button',{name:/本店交班记录/}).click();
   await adminPage.getByTestId('b05-detail-open-'+shiftId).click();

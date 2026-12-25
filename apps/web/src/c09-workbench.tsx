@@ -8,6 +8,7 @@ import { followProperty } from './b07-live.js';
 import { B07Approvals } from './b07-approvals.js';
 import { B06Reports } from './b06-reports.js';
 import { B08Feedback } from './b08-feedback.js';
+import { B09Frontdesk } from './b09-frontdesk.js';
 import { B05Shifts } from './b05-shifts.js';
 import { B01Settings } from './b01-settings.js';
 import { B03RoomServices,type B03Fault,type B03Cleaning } from './b03-room-services.js';
@@ -35,7 +36,7 @@ interface Board {
   blocks:Block[];
 }
 interface History {reservations:Order[];nextCursor:string|null}
-type Drawer = {kind:'room'; roomId:string|null; reservationId:string|null; day:string} | {kind:'service';roomId:string} | {kind:'tasks'|'audit'|'pricing'|'shifts'|'approvals'|'feedback'};
+type Drawer = {kind:'room'; roomId:string|null; reservationId:string|null; day:string} | {kind:'service';roomId:string} | {kind:'tasks'|'audit'|'pricing'|'shifts'|'approvals'|'feedback'|'unsettled'};
 type Tab = 'today'|'calendar'|'history'|'summary';
 type Density = 'large'|'normal'|'compact';
 const roles:Record<Role,string>={frontdesk:'前台',manager:'值班经理',admin:'老板 / 管理员',housekeeping:'清扫岗'};
@@ -292,6 +293,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         <button type="button" aria-pressed={tab==='today'} onClick={()=>{setTab('today');setFilter('all');}}>今日房态</button>
         <button type="button" aria-pressed={tab==='calendar'} onClick={()=>{setTab('calendar');setFilter('all');}}>远期排房</button>
         {canOperate&&<button type="button" aria-pressed={tab==='history'} onClick={()=>{setTab('history');setFilter('all');}}>历史订单</button>}
+        {canOperate&&<button type="button" data-testid="b09-unsettled-open" onClick={()=>choose({kind:'unsettled'})}>未结清订单</button>}
         <button type="button" data-testid="b08-feedback-open" onClick={()=>choose({kind:'feedback'})}>问题反馈</button>
         {canOperate&&latest?.b07&&<button type="button" data-testid="b07-approvals-open" onClick={()=>choose({kind:'approvals'})}>审批记录</button>}
         {canOperate&&latest?.b05&&<button type="button" data-testid="b05-open" disabled={!day} onClick={()=>choose({kind:'shifts'})}>交接班</button>}
@@ -356,13 +358,13 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
       </main>
       <aside className="c09-queue" aria-label="今日前台待办"><h2>今日待办</h2>{drawer?.kind==='tasks'?null:latest?taskList():<p><small>等待房态确认</small></p>}</aside>
     </div>
-    {drawer&&<Dialog title={drawer.kind==='feedback'?'问题反馈':drawer.kind==='approvals'?'本店审批':drawer.kind==='shifts'?'交接班':drawer.kind==='tasks'?'今日待办':drawer.kind==='audit'?'夜审与日核对':drawer.kind==='pricing'?'房价与钟点设置':drawer.kind==='service'?(picked?.room_no??'客房')+' · 房务处理':picked?picked.room_no+' · '+typeName(picked.room_type_id):roomDrawer?.reservationId?'办理原单':'新建预订'}
+    {drawer&&<Dialog title={drawer.kind==='unsettled'?'未结清订单':drawer.kind==='feedback'?'问题反馈':drawer.kind==='approvals'?'本店审批':drawer.kind==='shifts'?'交接班':drawer.kind==='tasks'?'今日待办':drawer.kind==='audit'?'夜审与日核对':drawer.kind==='pricing'?'房价与钟点设置':drawer.kind==='service'?(picked?.room_no??'客房')+' · 房务处理':picked?picked.room_no+' · '+typeName(picked.room_type_id):roomDrawer?.reservationId?'办理原单':'新建预订'}
       scope={property.display_name+' · 营业日 '+(day??'未确认')+' · '+roles[role]+' · '+connection} onClose={closeDrawer}
       switcher={<>{view.properties.filter(p=>p.property_id!==property.property_id||p.tenant_id!==property.tenant_id).map(p=><button key={p.tenant_id+':'+p.property_id} type="button" title="切换门店" onClick={()=>onSelect(p.tenant_id,p.property_id)}>{p.display_name}</button>)}
       {available.length>1&&<label>岗位 <select aria-label="切换岗位" value={role} onChange={e=>onRole(e.target.value as Role)}>{available.map(r=><option key={r} value={r}>{roles[r]}</option>)}</select></label>}
       <button type="button" onClick={onSignOut}>退出登录</button></>}>
       {feedback}<C09PendingRecovery view={opsView} onChange={reload}/>
-      {drawer.kind==='feedback'?<B08Feedback view={opsView} role={role}/>:drawer.kind==='approvals'?(latest?.b07&&canOperate?<B07Approvals view={opsView} version={approvalsTick} onChange={reload}/>:<p>当前门店尚未确认。</p>):drawer.kind==='shifts'?(latest?.b05&&canOperate&&day?<B05Shifts view={opsView} day={day} onDirty={markDirty} onChange={reload}/>:<p role="status">门店或连接未确认，暂不能办理交接。</p>):drawer.kind==='service'?(latest?.b03&&picked?<B03RoomServices key={picked.id} view={opsView} role={role} room={picked} task={selectedTask} faults={(latest.faults??[]).filter(f=>f.roomId===picked.id)} onDirty={markDirty} onChange={reload}/>:<p>房态未确认，暂不能办理。</p>):drawer.kind==='tasks'?(latest?taskList():<p>等待房态确认</p>):drawer.kind==='pricing'?(latest?.b01?<B01Settings view={opsView} roomTypes={latest.roomTypes} onDirty={markDirty} onChange={reload}/>:<p>配置未确认，暂不可保存。</p>):<>
+      {drawer.kind==='unsettled'?(day?<B09Frontdesk view={opsView} role={role} day={day} onOpen={(reservationId,roomId)=>openRoom(roomId,reservationId,day)}/>:<p>营业日未确认，暂不能统计。</p>):drawer.kind==='feedback'?<B08Feedback view={opsView} role={role}/>:drawer.kind==='approvals'?(latest?.b07&&canOperate?<B07Approvals view={opsView} version={approvalsTick} onChange={reload}/>:<p>当前门店尚未确认。</p>):drawer.kind==='shifts'?(latest?.b05&&canOperate&&day?<B05Shifts view={opsView} day={day} onDirty={markDirty} onChange={reload}/>:<p role="status">门店或连接未确认，暂不能办理交接。</p>):drawer.kind==='service'?(latest?.b03&&picked?<B03RoomServices key={picked.id} view={opsView} role={role} room={picked} task={selectedTask} faults={(latest.faults??[]).filter(f=>f.roomId===picked.id)} onDirty={markDirty} onChange={reload}/>:<p>房态未确认，暂不能办理。</p>):drawer.kind==='tasks'?(latest?taskList():<p>等待房态确认</p>):drawer.kind==='pricing'?(latest?.b01?<B01Settings view={opsView} roomTypes={latest.roomTypes} onDirty={markDirty} onChange={reload}/>:<p>配置未确认，暂不可保存。</p>):<>
         {(!latest||!day)&&<p className="c09-note">房态未确认，暂不能办理。连接恢复后请核对原单。</p>}
         {day&&<div inert={!latest}>
         {roomDrawer&&picked&&latest?.b03&&<button type="button" data-testid="b03-open" onClick={()=>choose({kind:'service',roomId:picked.id})}>房务处理</button>}

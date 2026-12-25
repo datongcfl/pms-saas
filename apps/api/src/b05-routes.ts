@@ -6,6 +6,7 @@ import {choiceVersion,uid,type Role} from '../../../packages/identity/src/types.
 import {verifyPassword} from '../../../packages/identity/src/secrets.js';
 import {bookingRoles} from '../../../packages/storage/src/inventory.js';
 import {closeShift,openShift,shiftPreview,shiftHistory,shiftDetail,type ShiftStaff} from '../../../packages/storage/src/b05-shifts.js';
+import {frontdeskOverview} from '../../../packages/storage/src/b09-frontdesk.js';
 
 type Scope=Parameters<typeof withEmployeeScope>[1]&{propertyVersion:number};
 type Access=<T>(req:Request,version:number,run:(scope:Scope,identity:PoolClient)=>Promise<T>,roles:readonly Role[],propertyId:string,wrongPropertyStatus?:403|409)=>Promise<T>;
@@ -29,6 +30,10 @@ export function registerShiftRoutes(router:Router,db:Database,wrap:Wrap,body:(r:
  }));
  router.get(base+'/history',wrap(async(req,res)=>{
    res.json(await access(req,selected(req),s=>shiftHistory(db,s,req.query.cursor),bookingRoles,uid(req.params.p),403));
+ }));
+ router.get(base+'/overview',wrap(async(req,res)=>{
+   const day=typeof req.query.day==='string'?req.query.day:'';
+   res.json(await access(req,selected(req),s=>frontdeskOverview(db,s,day),bookingRoles,uid(req.params.p),403));
  }));
  router.get(base+'/:id',wrap(async(req,res)=>{
    res.json(await access(req,selected(req),s=>shiftDetail(db,s,uid(req.params.id)),bookingRoles,uid(req.params.p),403));
