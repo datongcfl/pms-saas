@@ -34,6 +34,7 @@ test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, 
   await deskPage.close();
 
   const adminPage=await f.browser.newPage({viewport:{width:1440,height:900}});
+  const legacySummary=[];adminPage.on('request',request=>{if(new URL(request.url()).pathname.endsWith('/me/summary'))legacySummary.push(request.url());});
   await signIn(adminPage,s.api,s.owner);await choose(adminPage,s,'店长');
   await adminPage.getByTestId('b08-feedback-open').click();
   const adminPanel=adminPage.getByTestId('b08-feedback');await adminPanel.waitFor();
@@ -53,6 +54,7 @@ test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, 
   const [xlsx]=await Promise.all([adminPage.waitForEvent('download'),adminPage.getByTestId('b08-export-download').click()]);
   assert.match(xlsx.suggestedFilename(),/^经营报表_.*\.xlsx$/);
   await eventual(async()=>{const r=await f.root.query('SELECT count(*)::int n FROM pms_app.report_exports');return r.rows[0].n===1;},'UI export did not create exactly one export record',10000);
+  assert.equal(legacySummary.length,0,'b06-ready summary must not request legacy /me/summary');
   await adminPage.getByTestId('b09-unsettled-open').click();
   const deskOverview=adminPage.getByTestId('b09-frontdesk');await deskOverview.waitFor();
   await deskOverview.getByText('今日入住 1 笔').waitFor();

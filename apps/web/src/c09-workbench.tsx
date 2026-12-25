@@ -354,7 +354,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         </>}
         {latest&&canOperate&&tab==='history'&&<HistoryPanel url={prefix+'/history?'+selection} search={searchKey} onOpen={o=>day&&openRoom(orderRoom(o),o.id,day)}/>}
         {latest&&tab==='summary'&&(role==='admin'||role==='manager')&&latest.b06&&<B06Reports view={opsView} role={role} day={day} onDirty={markDirty} onScopeChanged={onScopeChanged}/>}
-        {latest&&role==='admin'&&tab==='summary'&&(latest.b06?<LiveSummary key={selection} url={'/me/summary?'+selection+'&role=admin'}/>:<OwnerSummary url={'/me/summary?'+selection}/>)}
+        {latest&&role==='admin'&&tab==='summary'&&!latest.b06&&<OwnerSummary url={'/me/summary?'+selection}/>}
       </main>
       <aside className="c09-queue" aria-label="今日前台待办"><h2>今日待办</h2>{drawer?.kind==='tasks'?null:latest?taskList():<p><small>等待房态确认</small></p>}</aside>
     </div>
