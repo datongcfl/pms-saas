@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {seed,stopWorker,ok} from '../integration-b02/helpers.mjs';
+import {seed,ok} from '../integration-b02/helpers.mjs';
 import {nodeProcess,migrations} from '../helpers/process.mjs';
 export {ok,checkIn,account,audit,noWrite,snapshot,signIn,choose,eventual,matches,DAY,NIGHT2} from '../integration-b02/helpers.mjs';
 export const BASE='148b4052fe01c84973fbaf9434cfb31b2f2c0c28';
@@ -9,7 +9,7 @@ export async function full(t){
  const f=await seed(t,{bootstrapEvidence:false,migrateBeyondB02:async({cwd,ownerUrl,root})=>{
   const m=await nodeProcess(migrations,{cwd,args:['up','0021'],env:{DATABASE_URL:ownerUrl}}).exited;
   assert.equal(m.code,0,m.stderr);assert.equal((await root.query('select max(version) v from pms_meta.schema_migrations')).rows[0].v,'0021');
- }});await stopWorker(f);return f;
+ }});return f;
 }
 export const prepare=async(a,role,fields)=>ok(await a.get('approvals/preview',{role,...fields}));
 export async function request(a,role,fields){
