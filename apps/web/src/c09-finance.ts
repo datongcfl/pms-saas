@@ -8,6 +8,12 @@ const oversize = '超出单次退房上限，请减少勾选房间，逐批预�
 export function operationMessage(error: unknown): string {
   if (!(error instanceof ClientIdentityError)) return '连接或回执未确认，请先查原操作号，勿重新收款。';
   const messages: Record<string, string> = {
+    INVALID_CHANNEL_REPORT_INPUT:'未登记。请核对渠道代码、原单号、日期、回款凭据和金额。',
+    CHANNEL_STATEMENT_ALREADY_RECORDED:'这笔平台凭据已登记。本次没有重复计入。',
+    CHANNEL_EXPECTATION_ALREADY_RECORDED:'这张原单已有预计回款，不能重复登记或覆盖。',
+    CHANNEL_ORDER_NO_REQUIRED:'这笔预订没有渠道原单号，无法登记结算约定。',
+    REPORT_ROLE_REQUIRED:'当前岗位无权查看或登记本店经营报表。',
+    REPORT_AMOUNT_OUT_OF_RANGE:'合计超出可核对范围，本次未登记。',
     SHIFT_AMOUNT_OUT_OF_RANGE:'本次未办理，原账未变。班次累计或备用金与现金合计超出可记录范围，请先核对实际备用金与班次收退，不要重复收款。',
     SHIFT_PREVIEW_STALE:'这张交班单已过期，未办理。请重新核对最新的班次和收退款，再确认。',
     SHIFT_SUCCESSOR_AVAILABLE:'本店仍有可接班员工，不能封班。请重新核对后交给接班人。',
@@ -102,10 +108,10 @@ export function operationMessage(error: unknown): string {
 
 export type C09CommandName = 'inventory.book' | 'inventory.assign' | 'folio.check_in' | 'folio.post' |
   'stay.checkout' | 'linked.create' | 'linked.post' | 'linked.checkout' | 'day.audit' |
-  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert' | 'b02.move' | 'b02.reschedule' | 'b02.extend' | 'b02.cancel' | 'b02.no_show' | 'misc.charge' | 'misc.void' | 'misc.reduce' | 'b03.cleaning_assign' | 'b03.fault_report' | 'b03.fault_resolve' | 'inventory.maintenance' | 'b03.maintenance_release' | 'catalog.room.maintenance' | 'shift.open' | 'shift.handover' | 'shift.seal';
+  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert' | 'b02.move' | 'b02.reschedule' | 'b02.extend' | 'b02.cancel' | 'b02.no_show' | 'misc.charge' | 'misc.void' | 'misc.reduce' | 'b03.cleaning_assign' | 'b03.fault_report' | 'b03.fault_resolve' | 'inventory.maintenance' | 'b03.maintenance_release' | 'catalog.room.maintenance' | 'shift.open' | 'shift.handover' | 'shift.seal' | 'report.channel_expected' | 'report.channel_actual';
 export type C09Pending = { id: string; command: C09CommandName };
 const commandNames: readonly C09CommandName[] = ['inventory.book','inventory.assign','folio.check_in','folio.post','stay.checkout',
-  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert','b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show','misc.charge','misc.void','misc.reduce','b03.cleaning_assign','b03.fault_report','b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance','shift.open','shift.handover','shift.seal'];
+  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert','b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show','misc.charge','misc.void','misc.reduce','b03.cleaning_assign','b03.fault_report','b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance','shift.open','shift.handover','shift.seal','report.channel_expected','report.channel_actual'];
 const storageEvent = 'pms:c09:pending';
 export const c09CommitEvent = 'pms:c09:committed';
 function invalidate(view: IdentityView) {
@@ -122,7 +128,7 @@ function authorized(view: IdentityView, command: C09CommandName): boolean {
   if (['b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance'].includes(command)) return roles.some(r=>r==='admin'||r==='manager');
   if (command === 'cleaning.confirm'||command === 'b03.fault_report') return roles.some(r => ['housekeeping','frontdesk','manager','admin'].includes(r));
   if (['day.initialize','cleaning.permission','b01.hourly_rule','b01.price_limit','b01.daily_range'].includes(command)) return roles.includes('admin');
-  if (command === 'day.audit' || command === 'night.price_lock') return roles.some(r => ['admin','manager'].includes(r));
+  if (command === 'day.audit' || command === 'night.price_lock' || command === 'report.channel_expected' || command === 'report.channel_actual') return roles.some(r => ['admin','manager'].includes(r));
   return roles.some(r => ['admin','manager','frontdesk'].includes(r));
 }
 function readPending(view: IdentityView): C09Pending | null {

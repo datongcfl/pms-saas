@@ -2,7 +2,7 @@ import { boundary } from './session-boundary.js';
 import { API_ROOT } from '../../../packages/contracts/src/platform-health.js';
 
 export type PropertyItem = {
-  tenant_id: string; property_id: string; display_name: string; roles: string[];
+  tenant_id: string; property_id: string; display_name: string; roles: string[]; membership_version?:number; property_version?:number;
 };
 export type IdentityView = { id: string; account: string; selectionVersion: number; selected: PropertyItem | null; properties: PropertyItem[] };
 export type Staff = { user_id: string; account_name: string; enabled: boolean; roles: string[]; canGrantClean?: true };

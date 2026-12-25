@@ -18,3 +18,5 @@
 - [2A 同店联房与合成验证](docs/2A-linked-room-folio.md)（#17 已合；不代表可营业）
 - [2B 最终执行底稿](docs/2B-approved-task-order.md)
 - [2B-2 / C09 前台工作台、兼容边界与复验](docs/2B2-c09-workbench.md)（独立复审与真实门店验收分别记录）
+
+- [B06 经营报表、渠道核账与跨店汇总（A12）](docs/B06-operating-reports.md)

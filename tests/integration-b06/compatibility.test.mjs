@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {makeFixture,hotel,day} from '../integration-2b1/helpers.mjs';
+import {ok,checkIn,account,audit,operating,artifact} from './fixture.mjs';
+import {preview,begin} from '../integration-b05/fixture.mjs';
+import {checkout,confirmUri} from '../integration-b03/fixture.mjs';
+import {charge,uri} from '../integration-b04/fixture.mjs';
+test('current 0020 retains B01 target-role limit, B03 housekeeping, B04 noncash misc and B05 desk shift; deposits and B04 charges excluded from room revenue',{timeout:120000},async t=>{
+ const f=await makeFixture(t);await f.upgrade('0020');const o=await f.open(),a=await f.client(o,f.S),b=await f.client(await f.open(),f.S);
+ ok(await a.post('business-day/initialize',{businessDay:day}));const h=await hotel(a),room=await h.room(),spare=await h.room(),id=await h.book(room);
+ ok(await a.post('price-limits',{role:'frontdesk',limitCents:1370,revision:null}));
+ const limits=ok(await a.get('price-limits'));assert.ok(JSON.stringify(limits).includes('1370'));
+ const spareStay=await h.book(spare);await checkIn(a,spareStay,spare);await checkout(a,spareStay);
+ const work=ok(await a.get('workbench',{role:'admin',days:1}));
+ const task=work.cleaningOrders.find(row=>row.roomId===spare);assert.ok(task);
+ ok(await a.post(confirmUri(task.id),{role:'admin'}));
+ assert.ok(!ok(await a.get('workbench',{role:'admin',days:1})).cleaningOrders.some(row=>row.id===task.id));
+ const blocked=ok(await a.post('rooms/'+spare+'/faults',{impact:'blocking',summary:'合成房务报修',role:'admin'}));assert.ok(blocked.id);
+ await checkIn(a,id,room);ok(await a.post(uri(id),charge(day,83)));assert.equal((await account(a,id)).miscNetCents,83);
+ const field='reservations/'+id+'/folio';
+ ok(await a.post(field,{category:'room_payment',method:'cash',cents:255}));ok(await b.post(field,{category:'room_payment',method:'cash',cents:1}));
+ const gap=await preview(a);assert.equal(gap.pendingSummary.count,2);assert.equal(gap.pendingSummary.cashNetCents,256);
+ const opened=await begin(a,11);const p=await preview(b);assert.deepEqual([opened.expectedCashCents,p.summary.netCents],[267,256]);
+ await audit(a);
+ const r=ok(await operating(b,day));assert.deepEqual([r.totals.sellableRooms,r.totals.soldRoomNights,r.totals.roomRevenueCents],[1,1,12050]);
+ await artifact('B06-compatibility',{limitCents:1370,completedCleanings:1,blockingFaults:1,miscCents:83,cashCents:256,cashWithFloat:267,nightRoomRevenueCents:12050});
+});
