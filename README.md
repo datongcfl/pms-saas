@@ -22,3 +22,4 @@
 - [B06 经营报表、渠道核账与跨店汇总（A12）](docs/B06-operating-reports.md)
 
 - [B07 房态变化通知与双人审批（A05、A13）](docs/B07-realtime-approvals.md)
+- [B05 班次预览高流水性能修复（0022）](docs/B05-shift-preview-performance.md)

@@ -44,7 +44,7 @@ async function main(): Promise<void> {
       // databaseVersion already checked the complete contiguous migration ledger.
       app.use(API_ROOT, identityRoutes(identity, auth.origin, version >= '0005' ? database : undefined,
         version >= '0006', version >= '0007', version >= '0008', version >= '0009', version >= '0010', version >= '0011',
-        version >= '0012', version >= '0013', version >= '0014', version >= '0015', version >= '0016', version >= '0017', version >= '0018', version >= '0019', version >= '0020', version >= '0021'));
+        version >= '0012', version >= '0013', version >= '0014', version >= '0015', version >= '0016', version >= '0017', version >= '0018', version >= '0019', version >= '0020', version >= '0021', version >= '0022'));
     }
     app.get(HEALTH_PATH, (_req, res) => res.set('Cache-Control', 'no-store').json({ status: 'alive' }));
     app.get(READY_PATH, async (_req, res) => {

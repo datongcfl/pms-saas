@@ -32,16 +32,26 @@ async function sourceTotals(tx:PoolClient,s:Scope,source:{shiftId:string}|{after
  // Only externally settled folio rows get an allocation. A group payment's
  // allocation rows sum to the actual amount; its parent transaction is not added.
  const pending='afterShiftId' in source;
- const table=pending?'shift_receipt_queue':'shift_receipt_allocations';
- const interval=pending?'a.waiting_at_capture AND (a.after_shift_id=$3::uuid OR (a.after_shift_id IS NULL AND $3::uuid IS NULL))':'a.shift_id=$3::uuid';
- const {rows}=await tx.query<{method:string;count:string;received:string;refunded:string}>(`
-   SELECT f.method,count(*)::text AS count,
-      COALESCE(sum(f.cents) FILTER(WHERE f.cents>0),0)::text AS received,
-      -COALESCE(sum(f.cents) FILTER(WHERE f.cents<0),0) AS refunded
-   FROM pms_app.${table} a
-   JOIN pms_app.folio_entries f ON (f.tenant_id,f.property_id,f.id)=(a.tenant_id,a.property_id,a.folio_id)
-   WHERE (a.tenant_id,a.property_id)=($1,$2) AND ${interval}
-   GROUP BY f.method ORDER BY f.method`,[...key(s),pending?source.afterShiftId:source.shiftId]);
+  let rows:{method:string;count:string;received:string;refunded:string}[];
+  if(s.b05ShiftReadReady){
+    // The 0022 read projection checks the cashier authority once instead of
+    // reevaluating b05_cashier()/inventory_staff() for every receipt row.
+    const boundary=pending?source.afterShiftId:source.shiftId;
+    const fn=pending?'b05_pending_totals':'b05_shift_totals';
+    ({rows}=await tx.query<{method:string;count:string;received:string;refunded:string}>(
+      `SELECT method,receipt_count AS count,received,refunded FROM pms_app.${fn}($1::uuid)`,[boundary]));
+  } else {
+    const table=pending?'shift_receipt_queue':'shift_receipt_allocations';
+    const interval=pending?'a.waiting_at_capture AND (a.after_shift_id=$3::uuid OR (a.after_shift_id IS NULL AND $3::uuid IS NULL))':'a.shift_id=$3::uuid';
+    ({rows}=await tx.query<{method:string;count:string;received:string;refunded:string}>(`
+      SELECT f.method,count(*)::text AS count,
+         COALESCE(sum(f.cents) FILTER(WHERE f.cents>0),0)::text AS received,
+         -COALESCE(sum(f.cents) FILTER(WHERE f.cents<0),0) AS refunded
+      FROM pms_app.${table} a
+      JOIN pms_app.folio_entries f ON (f.tenant_id,f.property_id,f.id)=(a.tenant_id,a.property_id,a.folio_id)
+      WHERE (a.tenant_id,a.property_id)=($1,$2) AND ${interval}
+      GROUP BY f.method ORDER BY f.method`,[...key(s),pending?source.afterShiftId:source.shiftId]));
+  }
  const byMethod=rows.map(row=>({method:row.method,count:safe(row.count),receivedCents:safe(row.received),
    refundedCents:safe(row.refunded),netCents:safe(BigInt(row.received)-BigInt(row.refunded))}));
  const sum=(field:'count'|'receivedCents'|'refundedCents'|'netCents')=>safe(byMethod.reduce((n,x)=>n+BigInt(x[field]),0n));

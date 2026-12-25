@@ -3,7 +3,7 @@ import type { Database } from './postgres.js';
 import { runtimeRoleEligible, type RuntimeGroup } from './scope-role.js';
 
 type PropertyScope = { tenantId: string; propertyId: string };
-type EmployeeScope = PropertyScope & { actorId: string; authorizationVersion: number; propertyVersion?: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; activeRole?: PropertyRole };
+type EmployeeScope = PropertyScope & { actorId: string; authorizationVersion: number; propertyVersion?: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; b05ShiftReadReady?: boolean; activeRole?: PropertyRole };
 type PropertyRole = 'admin' | 'manager' | 'frontdesk' | 'housekeeping';
 
 export class PropertyScopeError extends Error {

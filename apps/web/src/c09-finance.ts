@@ -94,6 +94,7 @@ export function operationMessage(error: unknown): string {
     STORE_ROLE_REQUIRED: '当前岗位无权办理该业务。',
     ROOM_UNAVAILABLE: '当前房间不可用，请重新核对房态。',
     DATABASE_WRITE_VERSION_MISMATCH: '系统正在升级，写入未执行，请核对后重试。',
+    REQUEST_TIMEOUT: '本次请求处理超时，结果尚未确认。若为收款、退款或其他写操作，请先用原操作号查回；不要换号重做。',
 
     BODY_TOO_LARGE: oversize, INVALID_COMMAND: '命令参数不正确，请核对后重新预览。',
     INVALID_LINKED_MEMBERS: '请核对所选成员，不可重复选择。', INVALID_REFUNDS: '请核对退款的原流水、金额和渠道。',
