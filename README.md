@@ -1,5 +1,7 @@
 # 栖云智宿 PMS SaaS
 
+[![CI](https://github.com/datongcfl/pms-saas/actions/workflows/c01-ci.yml/badge.svg)](https://github.com/datongcfl/pms-saas/actions/workflows/c01-ci.yml) [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE) [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+
 独立云版开发仓库，M0 已归档，云端第一项工程底座为 C01。不是可营业产品，不是单机版的远程部署。
 
 - [用户提供的 V1.1 产品与技术总纲原文](docs/PMS-SaaS-V1.1-产品与技术总纲.md)（整体产品目标）
@@ -20,7 +22,6 @@
 - [2B-2 / C09 前台工作台、兼容边界与复验](docs/2B2-c09-workbench.md)（独立复审与真实门店验收分别记录）
 
 - [B06 经营报表、渠道核账与跨店汇总（A12）](docs/B06-operating-reports.md)
-
 - [B07 房态变化通知与双人审批（A05、A13）](docs/B07-realtime-approvals.md)
 - [B05 班次预览高流水性能修复（0022）](docs/B05-shift-preview-performance.md)
 - [B08 附件、反馈、打印与导出（A10、A13）](docs/B08-files-feedback-print-export.md)
