@@ -93,6 +93,7 @@ export async function getQuote(tx:PoolClient,s:Scope,id:string,d:string,lock='')
  const {rows:[v]}=await tx.query(`SELECT
  (SELECT COALESCE(sum(cents),0)::text FROM pms_app.reservation_nightly_prices WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND source='public_calendar') contract,
  (SELECT COALESCE(sum(cents),0)::text FROM pms_app.nightly_postings WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)) charged,
+ ${s.b04Ready?'(SELECT COALESCE(sum(cents),0)::text FROM pms_app.misc_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)) misc,':''}
  (SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND category='room_payment') room,
  (SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND category='stay_deposit') deposit,
  (SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND method IS NOT NULL) external,
@@ -101,11 +102,12 @@ export async function getQuote(tx:PoolClient,s:Scope,id:string,d:string,lock='')
  let fee='0';if((await tx.query("SELECT to_regclass('pms_app.early_checkout_fees') IS NOT NULL present")).rows[0].present)fee=(await tx.query('SELECT COALESCE(sum(cents),0)::text cents FROM pms_app.early_checkout_fees WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)',k)).rows[0].cents;
  const hourly=s.b01Ready===true&&r.kind==='hourly';
  const planned=await effectiveContract(tx,s,id,r.kind,r.hourly_base_cents,v.contract);
- const chargedValue=(BigInt(hourly?planned:v.charged)+BigInt(fee)).toString();
+ const misc=BigInt(v.misc??0);
+ const chargedValue=(BigInt(hourly?planned:v.charged)+BigInt(fee)+misc).toString();
  const plannedCents=planned,chargedCents=safe(chargedValue), depositCents=safe(v.deposit),roomCents=safe(v.room),externalCents=safe(v.external);
- const plannedBalanceCents=safe((BigInt(planned)-BigInt(v.room)-BigInt(v.deposit)).toString());
+ const plannedBalanceCents=safe((BigInt(planned)+misc-BigInt(v.room)-BigInt(v.deposit)).toString());
  const balanceCents=safe((BigInt(chargedValue)-BigInt(v.room)-BigInt(v.deposit)).toString());
- const result={id,revision:r.revision,...(s.b01Ready?{kind:r.kind as 'hourly'|'overnight'}:{}),businessDay:d,departure:r.departure,roomId:r.held_room_id,plannedCents,chargedCents,depositCents,roomCents,externalCents,plannedBalanceCents,balanceCents,...(fee!=='0'?{earlyCheckoutFeeCents:safe(fee)}:{}),missingNights:v.missing as boolean};
+ const result={id,revision:r.revision,...(s.b04Ready?{miscNetCents:safe(misc.toString())}:{}),...(s.b01Ready?{kind:r.kind as 'hourly'|'overnight'}:{}),businessDay:d,departure:r.departure,roomId:r.held_room_id,plannedCents,chargedCents,depositCents,roomCents,externalCents,plannedBalanceCents,balanceCents,...(fee!=='0'?{earlyCheckoutFeeCents:safe(fee)}:{}),missingNights:v.missing as boolean};
  return {...result,quoteVersion:token(s,'stay.checkout',d,result),typeId:r.room_type_id as string};
 }
 export function checkoutPreview(db:Database,s:Scope,id:string){return checkedScope(db,s,bookingRoles,async tx=>getQuote(tx,s,uid(id),await day(tx,s,'FOR SHARE'),'FOR SHARE'));}
@@ -131,14 +133,14 @@ export async function checkoutInTransaction(tx:PoolClient,s:Scope,r:string,quote
  if(q.balanceCents!==0||q.depositCents<0)throw fail('CHECKOUT_RECONCILIATION_REQUIRED');
  if(hourly)await tx.query(`INSERT INTO pms_app.hourly_postings
   (tenant_id,property_id,reservation_id,room_id,room_type_id,business_day,cents,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-  [...k,q.roomId,q.typeId,d,q.chargedCents,s.actorId]);
+  [...k,q.roomId,q.typeId,d,q.plannedCents,s.actorId]);
  await tx.query('INSERT INTO pms_app.stay_settlements VALUES($1,$2,$3,$4,$5)',[...k,d,q.depositCents]);
  await tx.query("SELECT set_config('pms.reservation_write_version','0008',true),set_config('pms.settlement_write_version','0011',true)");
  await tx.query("UPDATE pms_app.reservations SET status='checked_out',revision=revision+1 WHERE (tenant_id,property_id,id)=($1,$2,$3)",k);
  await tx.query('INSERT INTO pms_app.cleaning_orders(tenant_id,property_id,reservation_id,room_id) VALUES($1,$2,$3,$4)',[...k,q.roomId]);
  return q;
 }
-async function accountingCut(tx:PoolClient,s:Scope,d:string){
+async function accountingCut(tx:PoolClient,s:Scope,d:string, pendingNights?:{id:string;cents:string}[]){
  const k=[...key(s),d];
  const external=(await tx.query(`SELECT method,sum(cents)::text cents FROM pms_app.folio_entries WHERE (tenant_id,property_id,business_day)=($1,$2,$3) AND method IS NOT NULL GROUP BY method ORDER BY method`,k)).rows.map(x=>({method:x.method,cents:safe(x.cents)}));
  const {rows:[r]}=await tx.query(`SELECT
@@ -151,6 +153,7 @@ async function accountingCut(tx:PoolClient,s:Scope,d:string){
  // independently. Do not net one guest against another or apply unspent deposits.
  const hasFees=(await tx.query("SELECT to_regclass('pms_app.early_checkout_fees') IS NOT NULL present")).rows[0].present;
  const {rows:[balances]}=await tx.query(`WITH movements AS (
+ ${s.b04Ready?'SELECT reservation_id,cents AS amount FROM pms_app.misc_entries WHERE (tenant_id,property_id)=($1,$2) UNION ALL ':''}
  ${hasFees?'SELECT reservation_id,cents AS amount FROM pms_app.early_checkout_fees WHERE (tenant_id,property_id)=($1,$2) UNION ALL ':''}
  ${s.b01Ready?`SELECT reservation_id,cents AS amount FROM pms_app.hourly_postings WHERE (tenant_id,property_id)=($1,$2)
  UNION ALL SELECT r.id, r.hourly_base_cents+COALESCE((SELECT sum(a.delta_cents) FROM pms_app.price_adjustments a
@@ -160,8 +163,16 @@ async function accountingCut(tx:PoolClient,s:Scope,d:string){
  UNION ALL SELECT reservation_id,-cents FROM pms_app.folio_entries WHERE (tenant_id,property_id)=($1,$2) AND category='room_payment'
  UNION ALL SELECT reservation_id,-deposit_applied_cents FROM pms_app.stay_settlements WHERE (tenant_id,property_id)=($1,$2)
  ), per_stay AS (SELECT reservation_id,sum(amount) amount FROM movements GROUP BY reservation_id)
+ ${pendingNights?`, projected AS (
+ SELECT COALESCE(p.amount,0)+COALESCE(n.amount,0) amount FROM per_stay p
+ FULL JOIN unnest($3::uuid[],$4::bigint[]) AS n(reservation_id,amount) USING(reservation_id)
+ )`:''}
  SELECT COALESCE(sum(GREATEST(amount,0)),0)::text owed,
- COALESCE(sum(GREATEST(-amount,0)),0)::text credit FROM per_stay`,key(s));
+ COALESCE(sum(GREATEST(-amount,0)),0)::text credit
+ ${pendingNights?`, (SELECT COALESCE(sum(GREATEST(amount,0)),0)::text FROM projected) future_owed,
+ (SELECT COALESCE(sum(GREATEST(-amount,0)),0)::text FROM projected) future_credit`:''}
+ FROM per_stay`,pendingNights?[...key(s),pendingNights.map(n=>n.id),pendingNights.map(n=>n.cents)]:key(s));
+ if(pendingNights){safe(balances.future_owed);safe(balances.future_credit);}
  const rooms=(await tx.query(`SELECT state,count(*)::int count FROM (
  SELECT CASE WHEN EXISTS(SELECT 1 FROM pms_app.reservations v WHERE (v.tenant_id,v.property_id,v.held_room_id)=(r.tenant_id,r.property_id,r.id) AND v.status='checked_in') THEN 'occupied'
  WHEN EXISTS(SELECT 1 FROM pms_app.cleaning_orders c WHERE (c.tenant_id,c.property_id,c.room_id)=(r.tenant_id,r.property_id,r.id) AND c.completed_at IS NULL) THEN 'dirty'
@@ -169,7 +180,10 @@ async function accountingCut(tx:PoolClient,s:Scope,d:string){
  FROM pms_app.rooms r WHERE (r.tenant_id,r.property_id)=($1,$2)) s GROUP BY state ORDER BY state`,key(s))).rows;
  const dailyFees=hasFees?safe((await tx.query('SELECT COALESCE(sum(cents),0)::text cents FROM pms_app.early_checkout_fees WHERE (tenant_id,property_id,business_day)=($1,$2,$3)',k)).rows[0].cents):0;
  const disposition=s.b02Ready?safe((await tx.query('SELECT COALESCE(sum(forfeited_cents),0)::text cents FROM pms_app.booking_deposit_dispositions WHERE (tenant_id,property_id,business_day)=($1,$2,$3)',k)).rows[0].cents):null;
- return {...(disposition===null?{}:{bookingDepositForfeitedCents:disposition}),...(s.b01Ready?await postedHourly(tx,s,d):{} as Partial<Awaited<ReturnType<typeof postedHourly>>>),...(hasFees?{earlyCheckoutFeeCents:dailyFees}:{}),external,postedReceivableCents:safe(balances.owed),postedCreditCents:safe(balances.credit),bookingDepositHeldCents:safe(r.booking),stayDepositHeldCents:safe(r.stay),depositAppliedCents:safe(r.applied),legacyUnattributedReceiptCount:r.legacy,rooms};
+ // The entry count, not just the net, invalidates a preview after a charge and its exact reversal.
+ const misc=s.b04Ready?(await tx.query(`SELECT COALESCE(sum(cents),0)::text net,count(*)::text count FROM pms_app.misc_entries
+ WHERE (tenant_id,property_id,business_day)=($1,$2,$3)`,k)).rows[0]:null;
+ return {...(misc?{miscNetCents:safe(misc.net),miscEntryCount:safe(misc.count)}:{}),...(disposition===null?{}:{bookingDepositForfeitedCents:disposition}),...(s.b01Ready?await postedHourly(tx,s,d):{} as Partial<Awaited<ReturnType<typeof postedHourly>>>),...(hasFees?{earlyCheckoutFeeCents:dailyFees}:{}),external,postedReceivableCents:safe(balances.owed),postedCreditCents:safe(balances.credit),bookingDepositHeldCents:safe(r.booking),stayDepositHeldCents:safe(r.stay),depositAppliedCents:safe(r.applied),legacyUnattributedReceiptCount:r.legacy,rooms};
 }
 export function reconciliation(db:Database,s:Scope,value:unknown){return checkedScope(db,s,managers,async tx=>{
  const d=date(value),current=await day(tx,s,'FOR UPDATE'),k=[...key(s),d];
@@ -179,13 +193,15 @@ export function reconciliation(db:Database,s:Scope,value:unknown){return checked
  const accounting=await accountingCut(tx,s,d);
  return {status:'live',businessDay:d,postedCents:null,postedCount:null,...accounting};
 });}
-export function stayAccount(db:Database,s:Scope,id:string){return checkedScope(db,s,bookingRoles,async tx=>{
+export function stayAccount(db:Database,s:Scope,id:string){return checkedScope(db,s,bookingRoles,tx=>getStayAccount(tx,s,id));}
+async function getStayAccount(tx:PoolClient,s:Scope,id:string){
  const k=[...key(s),uid(id)];
  const {rows:[r]}=await tx.query(`SELECT status,id,held_room_id,room_type_id,kind${s.b01Ready?',hourly_base_cents::text':''} FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) FOR SHARE`,k);
  if(!r)throw fail('RESERVATION_NOT_FOUND',404);
  const {rows:[v]}=await tx.query(`SELECT
  (SELECT COALESCE(sum(cents),0)::text FROM pms_app.reservation_nightly_prices WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND source='public_calendar') planned,
  (SELECT COALESCE(sum(cents),0)::text FROM pms_app.nightly_postings WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)) charged,
+ ${s.b04Ready?'(SELECT COALESCE(sum(cents),0)::text FROM pms_app.misc_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)) misc,':''}
  (SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND category='room_payment') room,
  (SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND category='stay_deposit') received_deposit,
  (SELECT COALESCE(sum(cents),0)::text FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND category='booking_deposit') booking_deposit,
@@ -202,13 +218,32 @@ export function stayAccount(db:Database,s:Scope,id:string){return checkedScope(d
    if(post)hourlyChargeCents=safe(post.cents);
   }
  }
- const charged=BigInt(v.charged)+BigInt(fees)+BigInt(hourlyChargeCents??0);
+ const misc=BigInt(v.misc??0);
+ if(s.b04Ready)safe((BigInt(planned)+misc).toString());
+ const pendingCollectionCents=s.b04Ready && r.status!=='checked_out' && !legacyHourly
+   ?safe((BigInt(planned)+misc-BigInt(v.room)).toString()):0;
+ const pendingRefundCents=s.b04Ready && r.status==='checked_out'?safe((await tx.query(`SELECT COALESCE(-sum(cents),0)::text credit
+   FROM pms_app.misc_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND after_checkout`,k)).rows[0].credit):0;
+ const charged=BigInt(v.charged)+BigInt(fees)+BigInt(hourlyChargeCents??0)+misc;
  const waiver=(await tx.query(`SELECT to_jsonb(r)->>'deposit_waived' AS waived,to_jsonb(r)->>'deposit_waived_by' AS actor FROM pms_app.reservations r WHERE (tenant_id,property_id,id)=($1,$2,$3)`,k)).rows[0];
- return {...(s.b01Ready?{kind:r.kind,hourlyChargeCents,legacyHourly,plannedBalanceCents:legacyHourly?null:safe((BigInt(planned)-BigInt(v.room)-BigInt(v.received_deposit)).toString())}:{}),depositWaived:waiver.waived==='true',depositWaivedBy:waiver.actor??null,earlyCheckoutFeeCents:fees,id:r.id,status:r.status,roomId:r.held_room_id,roomTypeId:r.room_type_id,plannedCents:planned,chargedCents:safe(charged.toString()),
+ return {...(s.b04Ready?{miscNetCents:safe(misc.toString()),settlementClosed:r.status==='checked_out',pendingRefundCents,pendingCollectionCents:Math.max(0,pendingCollectionCents)}:{}),...(s.b01Ready?{kind:r.kind,hourlyChargeCents,legacyHourly,plannedBalanceCents:legacyHourly?null:safe((BigInt(planned)+misc-BigInt(v.room)-BigInt(v.received_deposit)).toString())}:{}),depositWaived:waiver.waived==='true',depositWaivedBy:waiver.actor??null,earlyCheckoutFeeCents:fees,id:r.id,status:r.status,roomId:r.held_room_id,roomTypeId:r.room_type_id,plannedCents:planned,chargedCents:safe(charged.toString()),
  externalCents:safe(v.external),roomPaymentCents:safe(v.room),bookingDepositHeldCents:safe(v.booking_deposit),depositAppliedCents:safe(v.applied),
  stayDepositHeldCents:safe((BigInt(v.received_deposit)-BigInt(v.applied)).toString()),
  postedBalanceCents:safe((charged-BigInt(v.room)-BigInt(v.applied)).toString())};
-});}
+}
+
+// Check the same amounts the readers actually compute, under the property's
+// write lock, before committing a new manual ledger row. Also anticipate
+// already known room-night postings for the current day, so new fees cannot
+// consume the numeric headroom required for that day's reconciliation.
+export async function validateMiscReadAmounts(tx:PoolClient,s:Scope,id:string,d:string){
+ const account=await getStayAccount(tx,s,id);
+ if(!account.settlementClosed)await getQuote(tx,s,id,d);
+ const knownNights=(await dueNights(tx,s,d)).filter(n=>n.cents!==null);
+ const cut=await accountingCut(tx,s,d,knownNights);
+ safe((knownNights.reduce((sum,n)=>sum+BigInt(n.cents),0n)+BigInt(cut.hourlyPostedCents??0)).toString());
+ return account.pendingRefundCents??0;
+}
 
 export type CheckoutRefund={category:'room_payment'|'stay_deposit';originalId:string;cents:number;method:string};
 export type CheckoutOptions={fee?:number;refunds:CheckoutRefund[]};

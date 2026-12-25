@@ -8,6 +8,15 @@ const oversize = '超出单次退房上限，请减少勾选房间，逐批预�
 export function operationMessage(error: unknown): string {
   if (!(error instanceof ClientIdentityError)) return '连接或回执未确认，请先查原操作号，勿重新收款。';
   const messages: Record<string, string> = {
+    DAY_NOT_ARCHIVED:'此营业日没有已归档的日账，请核对日期。',
+    INVALID_MISC_REASON:'请选择与本次调整对应的原因。',
+    INVALID_MISC_INPUT:'请核对杂费项目、金额及原流水。项目不能含联系方式、证件或控制字符。',
+    STALE_BUSINESS_DAY:'营业日已改变，请刷新房态再核对本单。',
+    STAY_NOT_ACTIVE:'不可执行本次操作。已退房订单只允许跨日调减已审原杂费。',
+    MISC_ORIGINAL_NOT_FOUND:'找不到本单的原手工杂费，不能调整自动费用或其他订单。',
+    MISC_VOID_NOT_ALLOWED:'仅本营业日未经冲销的原手工杂费可以全额冲销。',
+    MISC_REDUCTION_NOT_ALLOWED:'仅已过夜审的原手工杂费可在今天调减。',
+    MISC_AMOUNT_EXCEEDS_REMAINING:'调减金额超过原杂费的可调余额，请刷新核对。',
     INVENTORY_ROLE_REQUIRED: '当前岗位无权办理库存或原单变更。',
     CLEAN_TASK_NOT_PENDING: '该清扫任务已完成或不再待扫，请刷新待办。',
     CLEAN_CONFIRM_PERMISSION_REQUIRED: '当前员工未获确认清扫权限，请联系本店授权负责人。',
@@ -82,10 +91,10 @@ export function operationMessage(error: unknown): string {
 
 export type C09CommandName = 'inventory.book' | 'inventory.assign' | 'folio.check_in' | 'folio.post' |
   'stay.checkout' | 'linked.create' | 'linked.post' | 'linked.checkout' | 'day.audit' |
-  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert' | 'b02.move' | 'b02.reschedule' | 'b02.extend' | 'b02.cancel' | 'b02.no_show' | 'b03.cleaning_assign' | 'b03.fault_report' | 'b03.fault_resolve' | 'inventory.maintenance' | 'b03.maintenance_release' | 'catalog.room.maintenance';
+  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert' | 'b02.move' | 'b02.reschedule' | 'b02.extend' | 'b02.cancel' | 'b02.no_show' | 'misc.charge' | 'misc.void' | 'misc.reduce' | 'b03.cleaning_assign' | 'b03.fault_report' | 'b03.fault_resolve' | 'inventory.maintenance' | 'b03.maintenance_release' | 'catalog.room.maintenance';
 export type C09Pending = { id: string; command: C09CommandName };
 const commandNames: readonly C09CommandName[] = ['inventory.book','inventory.assign','folio.check_in','folio.post','stay.checkout',
-  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert','b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show','b03.cleaning_assign','b03.fault_report','b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance'];
+  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert','b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show','misc.charge','misc.void','misc.reduce','b03.cleaning_assign','b03.fault_report','b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance'];
 const storageEvent = 'pms:c09:pending';
 export const c09CommitEvent = 'pms:c09:committed';
 function invalidate(view: IdentityView) {
@@ -98,6 +107,7 @@ export function c09OperationStorageKey(view: IdentityView): string { return 'pms
 const key = c09OperationStorageKey;
 function authorized(view: IdentityView, command: C09CommandName): boolean {
   const roles = view.selected?.roles ?? [];
+  if (command==='misc.void'||command==='misc.reduce') return roles.includes('admin');
   if (['b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance'].includes(command)) return roles.some(r=>r==='admin'||r==='manager');
   if (command === 'cleaning.confirm'||command === 'b03.fault_report') return roles.some(r => ['housekeeping','frontdesk','manager','admin'].includes(r));
   if (['day.initialize','cleaning.permission','b01.hourly_rule','b01.price_limit','b01.daily_range'].includes(command)) return roles.includes('admin');
