@@ -17,6 +17,7 @@ type Definition = {
   execute: (transaction: PoolClient, input: Fields) => Promise<{
     receipt: Receipt;
     event: { topic: string; subjectId: string };
+    secondaryEvent?: { topic: string; subjectId: string };
   }>;
 };
 export class CommandError extends Error {
@@ -41,6 +42,7 @@ export function runPropertyCommand(
   return withEmployeeScope(database, scope, async (tx, roles) => {
     if (!definition.roles.some(role => roles.includes(role))) throw new CommandError('FORBIDDEN');
     await definition.authorize?.(tx,roles);
+    if (scope.b07Ready) await tx.query("SELECT set_config('pms.b07_write_version','0021',true)");
     if (scope.b06Ready) await tx.query("SELECT set_config('pms.b06_write_version','0020',true)");
     if (scope.b05Ready) await tx.query("SELECT set_config('pms.b05_write_version','0019',true)");
     if (scope.b04Ready) await tx.query("SELECT set_config('pms.b04_write_version','0018',true)");
@@ -50,7 +52,7 @@ export function runPropertyCommand(
     // One scoped financial coordination gate precedes operation, day, room and
     // ledger locks for both single-room and group commands. No guest-level data
     // or configurable lock identifiers are accepted from callers.
-    if (definition.name.startsWith('shift.') || definition.name.startsWith('misc.') || definition.name.startsWith('b02.') || definition.name.startsWith('folio.') || definition.name.startsWith('linked.') || definition.name==='stay.checkout' || definition.name==='day.audit' || definition.name==='night.price_lock' || definition.name==='b01.price_adjust' || definition.name==='hourly.convert') {
+    if ((scope.b07Ready && definition.name==='b01.price_limit') || definition.name.startsWith('approval.') || definition.name.startsWith('shift.') || definition.name.startsWith('misc.') || definition.name.startsWith('b02.') || definition.name.startsWith('folio.') || definition.name.startsWith('linked.') || definition.name==='stay.checkout' || definition.name==='day.audit' || definition.name==='night.price_lock' || definition.name==='b01.price_adjust' || definition.name==='hourly.convert') {
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['2a-money/'+scope.tenantId+'/'+scope.propertyId]);
       await tx.query("SELECT set_config('pms.linked_write_version','0012',true)");
     }
@@ -66,14 +68,15 @@ export function runPropertyCommand(
       return previous.result;
     }
     if (scope.b01Ready) await tx.query("SELECT set_config('pms.b01_write_version','0015',true)");
-    const { receipt, event } = await definition.execute(tx, JSON.parse(encoded) as Fields);
-    if (!name.test(event.topic) || !uuid.test(event.subjectId)) throw new CommandError('INVALID_COMMAND');
+    const { receipt, event, secondaryEvent } = await definition.execute(tx, JSON.parse(encoded) as Fields);
+    const events=secondaryEvent ? [event,secondaryEvent] : [event];
+    if (events.some(item=>!name.test(item.topic) || !uuid.test(item.subjectId))) throw new CommandError('INVALID_COMMAND');
     const auditId = randomUUID();
     if(receipt.depositWaived===true) await tx.query(`INSERT INTO pms_app.audit_events(tenant_id,property_id,id,actor_id,command,operation_id,deposit_waived) VALUES($1,$2,$6,$3,$4,$5,true)`,[...key,auditId]);
     else await tx.query(`INSERT INTO pms_app.audit_events(tenant_id,property_id,id,actor_id,command,operation_id) VALUES($1,$2,$6,$3,$4,$5)`,[...key,auditId]);
-    await tx.query(`INSERT INTO pms_app.outbox
+    for (const item of events) await tx.query(`INSERT INTO pms_app.outbox
       (tenant_id,property_id,id,topic,subject_id,audit_id) VALUES($1,$2,$3,$4,$5,$6)`,
-    [scope.tenantId, scope.propertyId, randomUUID(), event.topic, event.subjectId, auditId]);
+    [scope.tenantId, scope.propertyId, randomUUID(), item.topic, item.subjectId, auditId]);
     const saved = await tx.query(`UPDATE pms_app.operations SET result=$6
       WHERE (tenant_id,property_id,actor_id,command,operation_id)=($1,$2,$3,$4,$5)`, [...key, encode(receipt)]);
     if (saved.rowCount !== 1) throw new CommandError('FORBIDDEN');

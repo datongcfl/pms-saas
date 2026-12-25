@@ -160,13 +160,18 @@ export function adjustPrice(db:Database,s:Scope,op:string,id:string,input:Record
   const reason=input.reason.trim();
   if(input.confirmZeroWeightSplit!==undefined&&typeof input.confirmZeroWeightSplit!=='boolean')return invalid();
   const confirmZeroWeightSplit=input.confirmZeroWeightSplit===true;
-  let authorizedBy:string|null=null;
   let actualRoles:readonly string[]=[];
   return runPropertyCommand(db,s,{name:'b01.price_adjust',roles,async authorize(tx,actual){
     const role=activeRole(input.role,actual);
     actualRoles=[role];
-    authorizedBy=s.actorId; // Approved by this authenticated employee's configured role allowance.
   },async execute(tx){
+    return applyCheckedPrice(tx,s,op,id,deltaCents,confirmZeroWeightSplit,reason,actualRoles,'b01.price_adjust');
+  }},op,{id,deltaCents,reason,role:typeof input.role==='string'?input.role:null,...(confirmZeroWeightSplit?{confirmZeroWeightSplit:true}:{})});
+}
+
+// Both the direct action and the two-person queue execute the exact same
+// reservation, zero-weight, posted-night and cumulative-allowance checks.
+export async function checkPriceChange(tx:PoolClient,s:Scope,id:string,deltaCents:number,confirmZeroWeightSplit:boolean){
     const locked=await tx.query('SELECT 1 FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) FOR UPDATE',[...key(s),id]);
     if(!locked.rowCount)throw new B01Error(404,'RESERVATION_NOT_AVAILABLE');
     const v=await priceState(tx,s,id);
@@ -180,11 +185,16 @@ export function adjustPrice(db:Database,s:Scope,op:string,id:string,input:Record
       baselineNightAmounts(raw,baseline,BigInt(baseline.delta)+BigInt(deltaCents),confirmZeroWeightSplit&&(baseline.manual_count===0||baseline.equal_approved===true));
     }}
     const accumulatedAbsCents=int(parsePostgresCents(v.used)+absDeltaCents);
+    const {rows:[version]}=await tx.query('SELECT revision FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3)',[...key(s),id]);
+    return {beforeCents,afterCents,absDeltaCents,accumulatedAbsCents,revision:version.revision};
+}
+export async function applyCheckedPrice(tx:PoolClient,s:Scope,op:string,id:string,deltaCents:number,confirmZeroWeightSplit:boolean,reason:string,actualRoles:readonly string[],command:'b01.price_adjust'|'approval.approve'){
+    const {beforeCents,afterCents,absDeltaCents,accumulatedAbsCents}=await checkPriceChange(tx,s,id,deltaCents,confirmZeroWeightSplit);
     const limit=await scopeLimit(tx,s,actualRoles);
     if(limit!==null&&accumulatedAbsCents>limit)throw new B01Error(403,'PRICE_APPROVAL_REQUIRED');
+    const authorizedBy=s.actorId;
     const adjustmentId=randomUUID();
     await tx.query(`INSERT INTO pms_app.price_adjustments(tenant_id,property_id,reservation_id,id,before_cents,after_cents,delta_cents,abs_delta_cents,reason,source,actor_id,authorized_by,command,operation_id,confirm_zero_weight_split)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'manual',$10,$11,'b01.price_adjust',$12,$13)`,[...key(s),id,adjustmentId,beforeCents,afterCents,deltaCents,absDeltaCents,reason,s.actorId,authorizedBy,op,confirmZeroWeightSplit]);
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'manual',$10,$11,$14,$12,$13)`,[...key(s),id,adjustmentId,beforeCents,afterCents,deltaCents,absDeltaCents,reason,s.actorId,authorizedBy,op,confirmZeroWeightSplit,command]);
     return {receipt:{id:adjustmentId,reservationId:id,beforeCents,afterCents,deltaCents,absDeltaCents,accumulatedAbsCents,authorizedBy,confirmZeroWeightSplit},event:{topic:'pricing.reservation.changed',subjectId:id}};
-  }},op,{id,deltaCents,reason,role:typeof input.role==='string'?input.role:null,...(confirmZeroWeightSplit?{confirmZeroWeightSplit:true}:{})});
 }

@@ -6,6 +6,7 @@ import { API_ROOT, HEALTH_PATH, READY_PATH, type Readiness } from '../../../pack
 import { openDatabase, databaseVersion, type Database } from '../../../packages/storage/src/postgres.js';
 import { allowLocalC01Verification, allowLocalC02Verification, identityConfig, readConfig, startupMessage } from '../../../packages/runtime/src/config.js';
 
+import {closeB07Streams} from './b07-realtime-routes.js';
 import { identityRoutes } from './identity-routes.js';
 
 async function databaseBinding(db: Database): Promise<string | undefined> {
@@ -43,7 +44,7 @@ async function main(): Promise<void> {
       // databaseVersion already checked the complete contiguous migration ledger.
       app.use(API_ROOT, identityRoutes(identity, auth.origin, version >= '0005' ? database : undefined,
         version >= '0006', version >= '0007', version >= '0008', version >= '0009', version >= '0010', version >= '0011',
-        version >= '0012', version >= '0013', version >= '0014', version >= '0015', version >= '0016', version >= '0017', version >= '0018', version >= '0019', version >= '0020'));
+        version >= '0012', version >= '0013', version >= '0014', version >= '0015', version >= '0016', version >= '0017', version >= '0018', version >= '0019', version >= '0020', version >= '0021'));
     }
     app.get(HEALTH_PATH, (_req, res) => res.set('Cache-Control', 'no-store').json({ status: 'alive' }));
     app.get(READY_PATH, async (_req, res) => {
@@ -65,6 +66,7 @@ async function main(): Promise<void> {
     await once(server, 'listening');
     console.log('PMS_API_LISTENING');
     const stop = () => {
+      closeB07Streams();
       server.close(() => void Promise.all([database.end(), identity?.end()]).catch(() => { process.exitCode = 1; }));
       server.closeIdleConnections();
     };

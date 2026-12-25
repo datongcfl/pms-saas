@@ -31,3 +31,6 @@
 .b05-history li {display:grid;gap:.3rem;border-bottom:1px solid #e0d9ca;padding:.5rem 0;overflow-wrap:anywhere}
 .b05-disclose {text-align:left;font-weight:600}
 .b05-gap-block {display:grid;gap:.55rem;border-block:1px solid #e0d9ca;padding-block:.75rem}
+.b07-request{margin-block:12px}.b07-request p:empty{display:none}
+
+.b07-actor-id { overflow-wrap: anywhere; }

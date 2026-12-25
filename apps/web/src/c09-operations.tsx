@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react';
-import { type IdentityView } from './identity-client.js';
+import { ClientIdentityError, type IdentityView } from './identity-client.js';
 import { c09Request, c09ScopeKey, c09CommitEvent, c09OperationStorageKey, useC09Command, useC09Pending, checkC09Pending, methods, categories, operationMessage,
   yuan, yuanToCents, type Category, type Method } from './c09-finance.js';
 import { C09Linked, C09Checkout, type C09MemberOption } from './c09-linked.js';
 import './c09-actions.css';
+import {B07Request} from './b07-approvals.js';
 import {B01PriceAdjustment,B01Convert} from './b01-order-actions.js';
 import {hotelMinute,hotelInput} from './b01-time.js';
 import {B04DailyMisc,B04MiscCharges} from './b04-misc-charges.js';
@@ -11,7 +12,7 @@ import {B02OrderAction,type B02Action} from './b02-order-actions.js';
 
 type Room = { id: string; number: string; typeId: string };
 export type OperationsProps = {
-  view: IdentityView; b01?: boolean; b02?: boolean; b04?:boolean; businessDay: string; room: Room | null; reservationId: string | null; day: string;
+  view: IdentityView; b01?: boolean; b02?: boolean; b04?:boolean; b07?:boolean; businessDay: string; room: Room | null; reservationId: string | null; day: string;
   mode: 'room' | 'audit'; onChange: () => void; onDirty: (dirty: boolean) => void; onClose: () => void;
   rooms?: Room[]; boardVersion?:string|null; hourlyThreshold?:string; linkedGroupId?: string | null; reservationOptions?: C09MemberOption[]; canCheckInRoom?:boolean;
 };
@@ -31,7 +32,7 @@ const canAudit = (view: IdentityView) => view.selected?.roles.some(r => ['manage
 const stateTitle: Record<string,string> = { confirmed:'已预订', checked_in:'在住', checked_out:'已退房', cancelled:'已取消', no_show:'未到' };
 
 type Read<T> = { data: T | null; error: string; pending: boolean };
-export function useC09Read<T>(view: IdentityView, path: string | null, refresh: number|string = 0): Read<T> {
+export function useC09Read<T>(view: IdentityView, path: string | null, refresh: number|string = 0, preserveDraft=false): Read<T> {
   const scope = c09ScopeKey(view);
   const [mutation, onMutation] = useState(0);
   useEffect(() => {
@@ -44,17 +45,26 @@ export function useC09Read<T>(view: IdentityView, path: string | null, refresh: 
     addEventListener(c09CommitEvent, invalidate); addEventListener('storage', crossTab);
     return () => { removeEventListener(c09CommitEvent, invalidate); removeEventListener('storage', crossTab); };
   }, [scope]);
-  const key = scope + ':' + mutation + ':' + view.selectionVersion + ':' + (view.selected?.roles ?? []).join(',') + ':' + path + ':' + refresh;
+  const resource=JSON.stringify([scope,view.selectionVersion,view.selected?.roles??[],path]);
+  const key=JSON.stringify([resource,mutation,refresh]);
+  // Only a mounted, same-scope draft may retain its backing data while a new
+  // read is pending. A changed role/store/order never inherits that snapshot.
+  const last=useRef<{resource:string;data:T}|null>(null);
   const [state,setState] = useState<{key: string; data: T | null; error: string}>({key:'',data:null,error:''});
   useEffect(() => {
     if (path === null) return;
     const abort = new AbortController();
     void c09Request<T>(view,path,{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(10000)])}).then(data => {
-      if (!abort.signal.aborted) setState({key,data,error:''});
-    }).catch(err => { if (!abort.signal.aborted) setState({key,data:null,error:operationMessage(err)}); });
+      if (!abort.signal.aborted) {if(preserveDraft)last.current={resource,data};setState({key,data,error:''});}
+    }).catch(err => {
+      if(abort.signal.aborted)return;
+      const denied=err instanceof ClientIdentityError&&([401,403,404].includes(err.status)||err.code==='STORE_SELECTION_CHANGED');
+      if(denied)last.current=null;
+      setState({key,data:preserveDraft&&last.current?.resource===resource?last.current.data:null,error:operationMessage(err)});
+    });
     return () => abort.abort();
   }, [key]);
-  return { data: state.key === key ? state.data : null, error: state.key === key ? state.error : '',
+  return { data: state.key === key ? state.data : preserveDraft&&last.current?.resource===resource?last.current.data:null, error: state.key === key ? state.error : '',
     pending: path !== null && state.key !== key };
 }
 
@@ -279,7 +289,7 @@ function LockPrice({row,view,onDirty,onChange}:{row:MissingPrice;view:IdentityVi
     <button type="submit" disabled={cents===null||!confirmed||command.busy||!!command.pending}>确认补锁</button><p role="status">{command.message}</p>
   </form>;
 }
-function Audit({view,b04,businessDay,boardVersion,onDirty,onChange}:OperationsProps) {
+function Audit({view,b04,b07,businessDay,boardVersion,onDirty,onChange}:OperationsProps) {
   const [version,setVersion]=useState(0),[confirmation,setConfirmation]=useState<string|null>(null);
   const preview=useC09Read<AuditPreview>(view,'/night-audit/preview',version);
   const snapshot=preview.data&&preview.data.businessDay>=businessDay?preview.data:null;
@@ -320,6 +330,7 @@ function Audit({view,b04,businessDay,boardVersion,onDirty,onChange}:OperationsPr
       <label className="c09-op-check"><input type="checkbox" checked={checked} onChange={e=>{setConfirmation(e.target.checked?stamp:null);onDirty(e.target.checked);}} /> 确认核对当日账目并日结</label>
       <button type="submit" disabled={!checked||command.busy||!!command.pending}>确认执行夜审</button>
     </form>}
+    {b07&&snapshot?.ready&&<B07Request key={stamp} view={view} input={{kind:'night-audit'}} onChange={onChange}/>}
     <p role="status">{command.message}</p>
   </section>;
 }
@@ -331,11 +342,12 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
   const [miscSuccess,setMiscSuccess]=useState('');
   const markDirty=(next:boolean)=>{setDirty(next);onDirty(next);};
   const path=reservationPath(reservationId);
-  const order=useC09Read<Reservation>(view,path,reload);
   const financeVersion=props.b04?JSON.stringify([reload,props.boardVersion]):reload;
-  const account=useC09Read<Account>(view,path+'/account',financeVersion);
-  const nights=useC09Read<{status:'captured'|'not_captured';nights?:Night[]}>(view,path+'/nightly-prices',reload);
-  const folio=useC09Read<{entries:Entry[]}>(view,path+'/folio',financeVersion);
+  const order=useC09Read<Reservation>(view,path,props.b07?financeVersion:reload,props.b07);
+  const account=useC09Read<Account>(view,path+'/account',financeVersion,props.b07);
+  const nights=useC09Read<{status:'captured'|'not_captured';nights?:Night[]}>(view,path+'/nightly-prices',props.b07?financeVersion:reload,props.b07);
+  const folio=useC09Read<{entries:Entry[]}>(view,path+'/folio',financeVersion,props.b07);
+  const checking=!!props.b07&&[order,account,nights,folio].some(read=>read.pending||!!read.error);
   const res=order.data,acct=account.data;
   const refreshed=()=>{setReload(n=>n+1);onChange();};
   const switchPanel=(next:TaskPanel)=>{
@@ -351,6 +363,7 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
   return <section className="c09-op-stack" aria-label="原单办理">
     <Load results={[order,account,nights,folio]} />
     {(order.error||account.error||nights.error||folio.error) && <button type="button" onClick={()=>setReload(n=>n+1)}>重新读取原单</button>}
+    <div inert={checking}>
     {res && <header className="c09-op-card"><h3>{room?.number?room.number+' 房 · ':''}原单</h3>
       <p>{hourly?hotelMinute(res.begin_at):businessDate(res.begin_at)} 至 {hourly?hotelMinute(res.end_at):businessDate(res.end_at)} · {stateTitle[res.status]??res.status}
         {' · '}{res.channel}{res.channel_order_no ? ' '+res.channel_order_no : ''}</p>
@@ -399,7 +412,7 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
     </section>}
     {res?.status==='checked_out'&&panel&&panel!=='receipt'&&panel!=='misc'&&<p className="c09-op-notice" role="status">本单已退房。无需重复结账；原实收可在凭证中核对。</p>}
     {res?.status==='checked_in'&&panel==='check-in'&&<p className="c09-op-notice" role="status">已入住，请勿重复收取押金或房款。</p>}
-    {props.b01&&res&&['confirmed','checked_in'].includes(res.status)&&panel==='price-adjust'&&<B01PriceAdjustment view={view} path={path} onDirty={markDirty} onChange={refreshed}/>}
+    {props.b01&&res&&['confirmed','checked_in'].includes(res.status)&&panel==='price-adjust'&&<B01PriceAdjustment b07={props.b07} view={view} path={path} onDirty={markDirty} onChange={refreshed}/>}
     {hourly&&res?.status==='checked_in'&&panel==='convert'&&<B01Convert view={view} path={path} threshold={props.hourlyThreshold} onDirty={markDirty} onChange={()=>{setPanel(null);refreshed();}}/>}
     {res?.status==='confirmed'&&panel==='assign'&&<Assign view={view} res={res} room={room} rooms={props.rooms??[]} onDirty={markDirty} onChange={refreshed} />}
     {res?.status==='confirmed'&&panel==='check-in'&&acct&&(hourly||nights.data)&&<CheckIn view={view} b01={props.b01} res={res} booked={props.businessDay} account={acct}
@@ -407,9 +420,10 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
     {res&&['confirmed','checked_in'].includes(res.status)&&panel==='folio'&&folio.data&&acct&&
       <Folio key={res.status} view={view} res={res} entries={folio.data.entries} onDirty={markDirty} onChange={refreshed} />}
     {res?.status==='checked_in'&&panel==='checkout'&&folio.data&&acct&&<C09Checkout view={view} hourly={hourly} ids={[res.id]} entries={{[res.id]:folio.data.entries}}
+      sourceReady={!checking} basis={props.b07?JSON.stringify([props.businessDay,res.revision,acct,folio.data.entries]):undefined}
       roomLabels={{[res.id]:room?.number??res.id.slice(0,8)}} onDirty={markDirty} onChange={refreshed} />}
     {res&&showLink&&panel==='linked'&&<C09Linked view={view} orderId={res.id} groupId={props.linkedGroupId??res.linked_group_id??null}
-      rooms={props.rooms??[]} boardVersion={props.b01?props.boardVersion:undefined} reservationOptions={props.reservationOptions??[]} onDirty={markDirty} onChange={refreshed} />}
+      rooms={props.rooms??[]} quoteDay={props.b07?props.businessDay:undefined} boardVersion={props.b01?props.boardVersion:undefined} reservationOptions={props.reservationOptions??[]} onDirty={markDirty} onChange={refreshed} />}
     {res&&panel==='receipt'&&acct&&folio.data&&<section className="c09-op-card c09-op-print"><h3>客账流水凭证</h3>
       <p>{view.selected?.display_name} · {props.businessDay} · {room?.number??''} 房</p><p>订单号 {res.id}</p>
       <Pair label="外部实收净额" value={yuan(acct.externalCents)} /><Pair label="押金抵扣（不计实收）" value={yuan(acct.depositAppliedCents)} />
@@ -418,6 +432,7 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
       {folio.data.entries.map(e=><Pair key={e.id} label={categories[e.category]+' · '+(e.method?methods[e.method]:'内部结转')} value={yuan(e.cents)} />)}
       <button type="button" onClick={()=>window.print()}>打印本单</button>
     </section>}
+    </div>
   </section>;
 }
 

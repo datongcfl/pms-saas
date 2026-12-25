@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useRef, useState, type ReactNode } from 
 import { boundary } from './session-boundary.js';
 import { ClientIdentityError, identityRequest, type IdentityView } from './identity-client.js';
 import { C09Operations, C09PendingRecovery } from './c09-operations.js';
-import { useC09Command } from './c09-finance.js';
+import { approvalFeedbackEvent, c09ScopeKey, useC09Command } from './c09-finance.js';
 import {hotelMinute} from './b01-time.js';
+import { followProperty } from './b07-live.js';
+import { B07Approvals } from './b07-approvals.js';
 import { B06Reports } from './b06-reports.js';
 import { B05Shifts } from './b05-shifts.js';
 import { B01Settings } from './b01-settings.js';
@@ -15,7 +17,7 @@ interface Room {
   maintenance_locked: boolean; revision?:number; status: 'occupied'|'dirty'|'maintenance'|'available'; overduePhysicalHold: boolean;
 }
 interface Order {
-  id: string; room_type_id: string; held_room_id: string|null; assigned_room_id: string|null; kind: string;
+  id: string; revision?:number; room_type_id: string; held_room_id: string|null; assigned_room_id: string|null; kind: string;
   begin_at: string; end_at: string; status: string; channel: string; channel_order_no: string|null;
   linked_group_id: string|null; room_locked: boolean; hourly_grace_minutes?:number|null;
 }
@@ -23,7 +25,7 @@ type Role = 'frontdesk'|'manager'|'admin'|'housekeeping';
 type Block = {roomId:string;begin:string;end:string;kind:'reserved'|'occupied'|'maintenance'|'cleaning';reservationId?:string};
 interface Board {
   tenantId:string;propertyId:string;businessDay:string|null;begin:string|null;days:number;role:Role;
-  canConfirmClean:boolean;version:string;b01?:true;b02?:true;b03?:true;b04?:true;b05?:true;b06?:true;faults?:B03Fault[];
+  canConfirmClean:boolean;version:string;b01?:true;b02?:true;b03?:true;b04?:true;b05?:true;b06?:true;b07?:true;faults?:B03Fault[];
   floors:{id:string;code:string;display_name:string}[];
   roomTypes:{id:string;code:string;display_name:string}[];
   rooms:Room[];reservations?:Order[];
@@ -32,7 +34,7 @@ interface Board {
   blocks:Block[];
 }
 interface History {reservations:Order[];nextCursor:string|null}
-type Drawer = {kind:'room'; roomId:string|null; reservationId:string|null; day:string} | {kind:'service';roomId:string} | {kind:'tasks'|'audit'|'pricing'|'shifts'};
+type Drawer = {kind:'room'; roomId:string|null; reservationId:string|null; day:string} | {kind:'service';roomId:string} | {kind:'tasks'|'audit'|'pricing'|'shifts'|'approvals'};
 type Tab = 'today'|'calendar'|'history'|'summary';
 type Density = 'large'|'normal'|'compact';
 const roles:Record<Role,string>={frontdesk:'前台',manager:'值班经理',admin:'老板 / 管理员',housekeeping:'清扫岗'};
@@ -115,9 +117,23 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
   const [filter,setFilter]=useState<keyof typeof tags|'all'>('all');
   const [query,setQuery]=useState('');
   const [drawer,setDrawer]=useState<Drawer|null>(null);
+  const [approvalMessage,setApprovalMessage]=useState('');
+  const receiptScope=c09ScopeKey(view);
+  useEffect(()=>{
+    const notify=(event:Event)=>{
+      const data=(event as CustomEvent).detail;
+      if(data?.scope===receiptScope&&data?.selection===view.selectionVersion&&data?.role===role&&boundary().stamp===stamp.current)setApprovalMessage(data.message);
+    };
+    addEventListener(approvalFeedbackEvent,notify);return()=>removeEventListener(approvalFeedbackEvent,notify);
+  },[receiptScope,view.selectionVersion,role]);
+  const feedback=approvalMessage&&<aside className="c09-note" data-testid="b07-feedback" role="status">{approvalMessage} <button type="button" onClick={()=>setApprovalMessage('')}>知道了</button></aside>;
   const search=useRef<HTMLInputElement>(null);
   const [refresh,setRefresh]=useState(0);
   const live=useRef<Board|null>(null);
+  const [noticeTick,setNoticeTick]=useState(0),[approvalsTick,setApprovalsTick]=useState(0);
+  const [streamStatus,setStreamStatus]=useState<'connecting'|'retrying'|'live'>('connecting');
+  const scopeRevoked=useRef(false), streamPosition=useRef<string|undefined>(undefined);
+  const b07=board?.b07===true;
   const dirty=useRef(false);
   const canOperate=role!=='housekeeping';
   const opsView={...view,selected:{...property,roles:[role]}};
@@ -129,7 +145,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
   const selection='selectionVersion='+view.selectionVersion;
   const workbench=prefix+'/workbench?'+selection+'&role='+role+'&days='+days;
   const latest=board?.days===days && !error&&online ? board : null;
-  const connection=!online?'离线':error?'连接未确认':latest||dayUnset?'已连接':'正在同步';
+  const connection=!online?'离线':error?'连接未确认':b07&&streamStatus!=='live'?(streamStatus==='retrying'?'正在重连通知':'正在连接通知'):latest||dayUnset?'已连接':'正在同步';
   const day=latest?.businessDay??board?.businessDay??null;
   const changePath=prefix+'/workbench/changes?'+selection+'&role='+role+'&days='+days;
   const closeDrawer=()=>{if (dirty.current&&!window.confirm('放弃当前未提交草稿？')) return; markDirty(false);setDrawer(null);};
@@ -140,12 +156,16 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
     return()=>{removeEventListener('online',update);removeEventListener('offline',update);};
   },[]);
   useEffect(()=>()=>onDirty(false),[onDirty]);
+  const lastRead=useRef('');
+  const readKey=workbench+'#'+refresh;
 
   useEffect(()=>{
     const controller=new AbortController();
-    const active=()=>!controller.signal.aborted&&stamp.current===boundary().stamp;
+    const active=()=>!scopeRevoked.current&&!controller.signal.aborted&&stamp.current===boundary().stamp;
     let timer:ReturnType<typeof setTimeout>;
-    let initialized=false;
+    // Notifications re-read the bounded projection version before loading the
+    // active board. They never fetch paginated history or an inactive store.
+    let initialized=b07&&noticeTick>0&&live.current?.days===days&&lastRead.current===readKey;
     const fail=(e:unknown)=>{
       if(!active()) return;
       live.current=null;
@@ -162,15 +182,35 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         }
         const result=validateBoard(await identityRequest<Board>(workbench,undefined,AbortSignal.any([controller.signal,AbortSignal.timeout(7000)])),view,role,days);
         if(!active()) return;
-        live.current=result; initialized=true;setBoard(result);setError('');setDayUnset(!result.businessDay);
+        live.current=result;lastRead.current=readKey;initialized=true;setBoard(result);setError('');setDayUnset(!result.businessDay);
       }catch(e){fail(e);}
-      finally {if(active())timer=setTimeout(()=>void load(),3500);}
+      finally {if(active()&&(!live.current?.b07||!initialized))timer=setTimeout(()=>void load(),3500);}
     };
     if(online) void load();
     return()=>{controller.abort();clearTimeout(timer);};
   // IdentityPanel remounts on identity or selection changes; don't restart on new view object references.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[workbench,changePath,refresh,online,role,days,markDirty,onScopeChanged]);
+  },[workbench,changePath,refresh,readKey,noticeTick,online,role,days,markDirty,onScopeChanged]);
+
+  useEffect(()=>{
+    if(!b07||!online||scopeRevoked.current)return;
+    const stop=new AbortController();
+    let timer:ReturnType<typeof setTimeout>|undefined,boardChanged=false,approvalsChanged=false;
+    setStreamStatus('connecting');
+    const invalidate=(kind:'workbench'|'approval'|'both')=>{
+      boardChanged ||= kind!=='approval';approvalsChanged ||= kind!=='workbench';
+      if(timer!==undefined)return;
+      timer=setTimeout(()=>{
+        timer=undefined;if(stop.signal.aborted||scopeRevoked.current||stamp.current!==boundary().stamp)return;
+        if(boardChanged)setNoticeTick(v=>v+1);
+        if(approvalsChanged)setApprovalsTick(v=>v+1);
+        boardChanged=false;approvalsChanged=false;
+      },60);
+    };
+    void followProperty({path:prefix+'/realtime',selectionVersion:view.selectionVersion,role,position:streamPosition,signal:stop.signal,status:setStreamStatus,invalidate,
+      revoked:()=>{scopeRevoked.current=true;stop.abort();live.current=null;setBoard(null);setDrawer(null);markDirty(false);onScopeChanged();}});
+    return()=>{stop.abort();clearTimeout(timer);};
+  },[b07,online,prefix,view.selectionVersion,role,markDirty,onScopeChanged]);
 
   function choose(next:Drawer) {
     if (dirty.current&&!window.confirm('放弃当前未提交草稿？')) return;
@@ -207,6 +247,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
   const picked=pickedId?board?.rooms.find(r=>r.id===pickedId):undefined;
   const selectedTask=picked?tasks.find(t=>t.roomId===picked.id):undefined;
   const safeScope=boundary().stamp===stamp.current;
+  const caps=latest??(board?.b07&&safeScope?board:null);
   if(!safeScope) return null;
 
   function taskList() {
@@ -227,7 +268,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
       <div className="c09-brand"><span className="c09-mark" aria-hidden="true">栖</span><div>
         <strong>栖云智宿 PMS</strong>
         <div className="c09-scope"><span data-testid="c09-store">{property.display_name}</span><span className="c09-day" data-testid="c09-day">营业日 {day??'未确认'}{day&&!latest&&(!online||error)?'（上次）':''}</span>
-          <span className="c09-role" data-testid="c09-role">{roles[role]}</span><span className="c09-linkstatus" data-offline={!online||!!error} data-testid="c09-connection" role="status">{connection}</span>
+          <span className="c09-role" data-testid="c09-role">{roles[role]}</span><span className="c09-linkstatus" data-offline={!online||!!error} data-testid="c09-connection" role="status"><span data-testid="b07-connection">{connection}</span></span>
         </div>
       </div></div>
       <div className="c09-row">
@@ -244,12 +285,13 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         {available.map(r=><option key={r} value={r}>{roles[r]}</option>)}
       </select></label>}
     </div>
-    {!drawer&&<C09PendingRecovery view={opsView} onChange={reload}/>}
+    {!drawer&&<>{feedback}<C09PendingRecovery view={opsView} onChange={reload}/></>}
     <div className="c09-layout">
       <nav className="c09-nav" aria-label="工作台导航">
         <button type="button" aria-pressed={tab==='today'} onClick={()=>{setTab('today');setFilter('all');}}>今日房态</button>
         <button type="button" aria-pressed={tab==='calendar'} onClick={()=>{setTab('calendar');setFilter('all');}}>远期排房</button>
         {canOperate&&<button type="button" aria-pressed={tab==='history'} onClick={()=>{setTab('history');setFilter('all');}}>历史订单</button>}
+        {canOperate&&latest?.b07&&<button type="button" data-testid="b07-approvals-open" onClick={()=>choose({kind:'approvals'})}>审批记录</button>}
         {canOperate&&latest?.b05&&<button type="button" data-testid="b05-open" disabled={!day} onClick={()=>choose({kind:'shifts'})}>交接班</button>}
         {(role==='admin'||role==='manager')&&<button type="button" disabled={!latest||!day} onClick={()=>choose({kind:'audit'})}>夜审 / 日核对</button>}
         {role==='admin'&&latest?.b01&&<button type="button" data-testid="b01-settings-open" onClick={()=>choose({kind:'pricing'})}>房价与钟点设置</button>}
@@ -312,13 +354,13 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
       </main>
       <aside className="c09-queue" aria-label="今日前台待办"><h2>今日待办</h2>{drawer?.kind==='tasks'?null:latest?taskList():<p><small>等待房态确认</small></p>}</aside>
     </div>
-    {drawer&&<Dialog title={drawer.kind==='shifts'?'交接班':drawer.kind==='tasks'?'今日待办':drawer.kind==='audit'?'夜审与日核对':drawer.kind==='pricing'?'房价与钟点设置':drawer.kind==='service'?(picked?.room_no??'客房')+' · 房务处理':picked?picked.room_no+' · '+typeName(picked.room_type_id):roomDrawer?.reservationId?'办理原单':'新建预订'}
+    {drawer&&<Dialog title={drawer.kind==='approvals'?'本店审批':drawer.kind==='shifts'?'交接班':drawer.kind==='tasks'?'今日待办':drawer.kind==='audit'?'夜审与日核对':drawer.kind==='pricing'?'房价与钟点设置':drawer.kind==='service'?(picked?.room_no??'客房')+' · 房务处理':picked?picked.room_no+' · '+typeName(picked.room_type_id):roomDrawer?.reservationId?'办理原单':'新建预订'}
       scope={property.display_name+' · 营业日 '+(day??'未确认')+' · '+roles[role]+' · '+connection} onClose={closeDrawer}
       switcher={<>{view.properties.filter(p=>p.property_id!==property.property_id||p.tenant_id!==property.tenant_id).map(p=><button key={p.tenant_id+':'+p.property_id} type="button" title="切换门店" onClick={()=>onSelect(p.tenant_id,p.property_id)}>{p.display_name}</button>)}
       {available.length>1&&<label>岗位 <select aria-label="切换岗位" value={role} onChange={e=>onRole(e.target.value as Role)}>{available.map(r=><option key={r} value={r}>{roles[r]}</option>)}</select></label>}
       <button type="button" onClick={onSignOut}>退出登录</button></>}>
-      <C09PendingRecovery view={opsView} onChange={reload}/>
-      {drawer.kind==='shifts'?(latest?.b05&&canOperate&&day?<B05Shifts view={opsView} day={day} onDirty={markDirty} onChange={reload}/>:<p role="status">门店或连接未确认，暂不能办理交接。</p>):drawer.kind==='service'?(latest?.b03&&picked?<B03RoomServices key={picked.id} view={opsView} role={role} room={picked} task={selectedTask} faults={(latest.faults??[]).filter(f=>f.roomId===picked.id)} onDirty={markDirty} onChange={reload}/>:<p>房态未确认，暂不能办理。</p>):drawer.kind==='tasks'?(latest?taskList():<p>等待房态确认</p>):drawer.kind==='pricing'?(latest?.b01?<B01Settings view={opsView} roomTypes={latest.roomTypes} onDirty={markDirty} onChange={reload}/>:<p>配置未确认，暂不可保存。</p>):<>
+      {feedback}<C09PendingRecovery view={opsView} onChange={reload}/>
+      {drawer.kind==='approvals'?(latest?.b07&&canOperate?<B07Approvals view={opsView} version={approvalsTick} onChange={reload}/>:<p>当前门店尚未确认。</p>):drawer.kind==='shifts'?(latest?.b05&&canOperate&&day?<B05Shifts view={opsView} day={day} onDirty={markDirty} onChange={reload}/>:<p role="status">门店或连接未确认，暂不能办理交接。</p>):drawer.kind==='service'?(latest?.b03&&picked?<B03RoomServices key={picked.id} view={opsView} role={role} room={picked} task={selectedTask} faults={(latest.faults??[]).filter(f=>f.roomId===picked.id)} onDirty={markDirty} onChange={reload}/>:<p>房态未确认，暂不能办理。</p>):drawer.kind==='tasks'?(latest?taskList():<p>等待房态确认</p>):drawer.kind==='pricing'?(latest?.b01?<B01Settings view={opsView} roomTypes={latest.roomTypes} onDirty={markDirty} onChange={reload}/>:<p>配置未确认，暂不可保存。</p>):<>
         {(!latest||!day)&&<p className="c09-note">房态未确认，暂不能办理。连接恢复后请核对原单。</p>}
         {day&&<div inert={!latest}>
         {roomDrawer&&picked&&latest?.b03&&<button type="button" data-testid="b03-open" onClick={()=>choose({kind:'service',roomId:picked.id})}>房务处理</button>}
@@ -328,10 +370,10 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
           // The audit preview owns its date/version lifecycle. An updated board day
           // must not discard a fresh preview that already reflects the audit receipt.
           key={roomDrawer ? 'room:'+(roomDrawer.reservationId??'')+':'+(roomDrawer.roomId??'')+':'+roomDrawer.day : 'audit'}
-          view={opsView} b01={latest?.b01===true} b02={latest?.b02===true} b04={latest?.b04===true} businessDay={day} room={picked?{id:picked.id,number:picked.room_no,typeId:picked.room_type_id}:null}
+          view={opsView} b07={caps?.b07===true} b01={caps?.b01===true} b02={caps?.b02===true} b04={caps?.b04===true} businessDay={day} room={picked?{id:picked.id,number:picked.room_no,typeId:picked.room_type_id}:null}
           rooms={(board?.rooms??[]).filter(r=>r.enabled&&!r.maintenance_locked).map(r=>({id:r.id,number:r.room_no,typeId:r.room_type_id}))}
-          reservationOptions={orders.filter(o=>['confirmed','checked_in'].includes(o.status)&&(!latest?.b01||o.kind==='overnight')).map(o=>({id:o.id,label:(roomById.get(roomIdFor(o))?.room_no??'未排房')+' · '+orderRef(o),status:o.status}))}
-          boardVersion={latest?.version??null} reservationId={roomDrawer?.reservationId??null} hourlyThreshold={hourlyThreshold(pickedOrder)} linkedGroupId={pickedOrder?.linked_group_id??null}
+          reservationOptions={orders.filter(o=>['confirmed','checked_in'].includes(o.status)&&(!latest?.b01||o.kind==='overnight')).map(o=>({id:o.id,label:(roomById.get(roomIdFor(o))?.room_no??'未排房')+' · '+orderRef(o),status:o.status,revision:o.revision,departure:o.end_at}))}
+          boardVersion={caps?.version??null} reservationId={roomDrawer?.reservationId??null} hourlyThreshold={hourlyThreshold(pickedOrder)} linkedGroupId={pickedOrder?.linked_group_id??null}
           canCheckInRoom={!!latest&&!!picked&&picked.enabled&&!picked.maintenance_locked&&picked.status==='available'}
           day={roomDrawer?.day??day} mode={drawer.kind==='audit'?'audit':'room'} onChange={reload} onDirty={markDirty} onClose={closeDrawer}/>}
         </div>}

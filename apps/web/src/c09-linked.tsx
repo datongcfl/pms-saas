@@ -8,7 +8,7 @@ import {
   type Category, type GroupCheckoutInput, type Method, type Refund,
 } from './c09-finance.js';
 
-export type C09MemberOption = { id:string; label:string };
+export type C09MemberOption = { id:string; label:string; revision?:number; departure?:string };
 type Quote = { id:string; kind?:'overnight'|'hourly'; businessDay:string; departure:string; miscNetCents?:number; chargedCents:number; roomCents:number; depositCents:number;
   balanceCents:number; quoteVersion:string; missingNights:boolean };
 type GroupQuote = { quoteVersion:string; quotes:Quote[] };
@@ -23,28 +23,30 @@ const sum=(values:number[])=>values.reduce((acc,value)=>acc+BigInt(value),0n);
 type Entries=Record<string, Entry[]>;
 
 type CheckoutProps={
-  view:IdentityView; ids:string[]; entries:Entries; roomLabels:Record<string,string>; groupId?:string; hourly?:boolean;
+  view:IdentityView; ids:string[]; entries:Entries; roomLabels:Record<string,string>; groupId?:string; hourly?:boolean; basis?:string; sourceReady?:boolean;
   onDirty:(dirty:boolean)=>void; onChange:()=>void;
 };
-export function C09Checkout({view,ids,entries,roomLabels,groupId,hourly,onDirty,onChange}:CheckoutProps) {
-  const [reload,setReload]=useState(0);
+export function C09Checkout({view,ids,entries,roomLabels,groupId,hourly,basis,sourceReady=true,onDirty,onChange}:CheckoutProps) {
+  const [reload,setReload]=useState(0),[reviewedBasis,setReviewedBasis]=useState(basis);
+  const stale=basis!==reviewedBasis, renew=()=>{setReviewedBasis(basis);setReload(v=>v+1);};
   const pre=useC09Read<GroupQuote|Quote>(view,groupId ?
-    gpath(groupId)+'/checkout-preview?reservationIds='+encodeURIComponent(ids.join(',')) : rpath(ids[0])+'/checkout-preview',reload);
+    gpath(groupId)+'/checkout-preview?reservationIds='+encodeURIComponent(ids.join(',')) : rpath(ids[0])+'/checkout-preview',reload,basis!==undefined);
   if (!pre.data) return <section className="c09-op-card"><h3>{groupId?'合并退房预览':'退房预览'}</h3><Load results={[pre]} />
-    {pre.error&&<button type="button" onClick={()=>setReload(v=>v+1)}>重新预览</button>}</section>;
+    {pre.error&&<button type="button" onClick={renew}>重新预览</button>}</section>;
   const quotes='quotes' in pre.data?pre.data.quotes:[pre.data];
-  return <CheckoutForm key={pre.data.quoteVersion} view={view} ids={ids} entries={entries} roomLabels={roomLabels}
+  return <CheckoutForm key={basis===undefined?pre.data.quoteVersion:JSON.stringify([groupId,ids])} quoteReady={sourceReady&&!stale&&!pre.pending&&!pre.error} stale={stale} readError={pre.error} confirmToken={JSON.stringify([pre.data.quoteVersion,reload,reviewedBasis])} view={view} ids={ids} entries={entries} roomLabels={roomLabels}
     quoteVersion={pre.data.quoteVersion} quotes={quotes} groupId={groupId} hourly={hourly}
-    onDirty={onDirty} onChange={onChange} refresh={()=>{onDirty(false);setReload(v=>v+1);}} />;
+    onDirty={onDirty} onChange={onChange} refresh={renew} />;
 }
 
-function CheckoutForm({view,ids,entries,roomLabels,groupId,hourly,quotes,quoteVersion,onDirty,onChange,refresh}:CheckoutProps & {
-  quotes:Quote[];quoteVersion:string;refresh:()=>void;
+function CheckoutForm({view,ids,entries,roomLabels,groupId,hourly,quotes,quoteVersion,onDirty,onChange,refresh,quoteReady,stale,readError,confirmToken}:CheckoutProps & {
+  quotes:Quote[];quoteVersion:string;refresh:()=>void;quoteReady:boolean;stale:boolean;readError:string;confirmToken:string;
 }) {
   const [fees,setFees]=useState<Record<string,string>>({});
   const [refundEnabled,setRefundEnabled]=useState<Record<string,boolean>>({});
   const [amounts,setAmounts]=useState<Record<string,string>>({});
-  const [confirmed,setConfirmed]=useState(false);
+  const [confirmFor,setConfirmFor]=useState<string|null>(null);
+  const confirmed=quoteReady&&confirmFor===confirmToken;
   const command=useC09Command(view,()=>{onDirty(false);onChange();});
   const rowInputs=quotes.map(q=>{
     const isHourly=q.kind===undefined?!!hourly:q.kind==='hourly';
@@ -68,9 +70,9 @@ function CheckoutForm({view,ids,entries,roomLabels,groupId,hourly,quotes,quoteVe
   const oversized=groupId!==undefined&&groupCheckoutOversize(groupId,groupBody,view.selectionVersion);
   const valid=rowInputs.every(r=>r.valid&&r.fee!==null&&!r.q.missingNights&&r.after===0n&&r.netDeposit>=0n) &&
     (!groupId?rowInputs[0].refunds.length<=30:true);
-  const note=()=>{setConfirmed(false);onDirty(true);};
+  const note=()=>{setConfirmFor(null);onDirty(true);};
   function send() {
-    if(!valid||oversized||!confirmed)return;
+    if(!valid||!quoteReady||oversized||!confirmed)return;
     if(groupId)void command.submit(gpath(groupId)+'/checkout','linked.checkout',groupBody);
     else {
       const row=rowInputs[0];
@@ -84,7 +86,9 @@ function CheckoutForm({view,ids,entries,roomLabels,groupId,hourly,quotes,quoteVe
     <h3>{groupId?'本批合并退房核对':'原单退房核对'}</h3>
     {groupId && <p className="c09-op-notice">{c09BatchWarning}</p>}
     <p>这里只登记退款，请在原渠道实际退还后再确认。</p>
-    <button type="button" onClick={refresh}>重新预览结账</button>
+    {stale&&<p role="alert" data-testid="b07-checkout-quote-stale">本单账务或营业日已变化，旧报价不能提交。已保留录入，请重新预览结账并核对。</p>}
+    {readError&&<p role="alert">{readError}，请重新预览结账。</p>}
+    <button type="button" onClick={()=>{setConfirmFor(null);refresh();}}>重新预览结账</button>
     {rowInputs.map(({q,isHourly,early,fee,choices,refunds,netRoom,netDeposit,outstanding,after})=><section key={q.id} className="c09-op-card">
       <h4>{roomLabels[q.id]} 房 · {isHourly?'钟点退房':early?'提前离店':'到期退房'}</h4>
       <p>营业日 {q.businessDay} · 原计划离店 {q.departure}</p>
@@ -108,8 +112,8 @@ function CheckoutForm({view,ids,entries,roomLabels,groupId,hourly,quotes,quoteVe
       {outstanding<0n&&<p className="c09-op-notice">预收房款多于应收，请按原流水核对退款。</p>}
     </section>)}
     {oversized&&<p role="alert" className="c09-op-notice">超出单次退房上限，请减少勾选房间后重新预览，不会自动拆分。</p>}
-    <label className="c09-op-check"><input type="checkbox" disabled={!valid||oversized} checked={confirmed}
-      onChange={e=>{onDirty(true);setConfirmed(e.target.checked);}} /> 确认本次收退已核对，退房后房间转待清扫</label>
+    <label className="c09-op-check"><input type="checkbox" disabled={!quoteReady||!valid||oversized} checked={confirmed}
+      onChange={e=>{onDirty(true);setConfirmFor(e.target.checked?confirmToken:null);}} /> 确认本次收退已核对，退房后房间转待清扫</label>
     <button disabled={!valid||!confirmed||oversized||command.busy||!!command.pending}>{groupId?'确认本批退房':'确认退房'}</button>
     <p role="status">{command.message}</p>
   </form>;
@@ -220,8 +224,8 @@ function GroupFolio({view,group,accounts,entries,roomLabels,ready,onDirty,onChan
   </form>;
 }
 
-export function C09Linked({view,orderId,groupId,rooms,boardVersion,reservationOptions,onDirty,onChange}:{
-  view:IdentityView;orderId:string;groupId:string|null;boardVersion?:string|null;rooms:{id:string;number:string}[];reservationOptions:C09MemberOption[];
+export function C09Linked({view,orderId,groupId,rooms,boardVersion,quoteDay,reservationOptions,onDirty,onChange}:{
+  view:IdentityView;orderId:string;groupId:string|null;boardVersion?:string|null;quoteDay?:string;rooms:{id:string;number:string}[];reservationOptions:C09MemberOption[];
   onDirty:(dirty:boolean)=>void;onChange:()=>void;
 }) {
   const [chosenGroup,setChosenGroup]=useState(groupId??'');
@@ -253,6 +257,11 @@ export function C09Linked({view,orderId,groupId,rooms,boardVersion,reservationOp
   const displayedGroup=permittedDisplay?(group??displayed?.group??null):null;
   const eligible=group?.members.filter(m=>m.status==='checked_in')??[];
   const labels=Object.fromEntries((displayedGroup?.members??[]).map(m=>[m.reservationId,rooms.find(r=>r.id===m.roomId)?.number??m.reservationId.slice(0,8)]));
+  // Active board rows already contain the reservation revision and departure.
+  // If a member is outside this projection, invalidate conservatively instead
+  // of issuing an extra order read or assuming its zero-price extension is unchanged.
+  const quoteMemberStamp=(id:string)=>{const row=reservationOptions.find(v=>v.id===id);
+    return row&&Number.isSafeInteger(row.revision)&&row.departure?[row.revision,row.departure]:['board',boardVersion];};
   return <section className="c09-op-stack" aria-label="联房办理">
     <h3>联房办理</h3><Load results={[read]} />
     {(read.error||(group&&memberFailure===group))&&<div role="alert"><p>联房账务未确认，暂不显示旧账务。</p>
@@ -296,7 +305,9 @@ export function C09Linked({view,orderId,groupId,rooms,boardVersion,reservationOp
       <button type="button" disabled={!selection.length||selection.length>30||selection.some(id=>!entries[id])}
         onClick={()=>setPrepared([...selection].sort())}>合并退房预览</button>
     </section>}
-    {group&&prepared.length>0&&<C09Checkout key={prepared.join(',')} view={view} ids={prepared} entries={entries} roomLabels={labels} groupId={group.group.id}
+    {displayed&&prepared.length>0&&<C09Checkout key={JSON.stringify([chosenGroup,prepared])} view={view} ids={prepared} entries={displayed.entries} roomLabels={labels} groupId={chosenGroup}
+      sourceReady={complete&&prepared.every(id=>displayed.group.members.some(m=>m.reservationId===id&&m.status==='checked_in'))}
+      basis={quoteDay===undefined?undefined:JSON.stringify([quoteDay,prepared.map(id=>[id,quoteMemberStamp(id),displayed.accounts[id],displayed.entries[id],displayed.group.members.find(m=>m.reservationId===id)?.status])])}
       onDirty={onDirty} onChange={refresh} />}
     </>}
   </section>;

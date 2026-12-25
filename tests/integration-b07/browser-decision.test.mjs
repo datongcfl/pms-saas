@@ -1,0 +1,60 @@
+// Real workstation actions, ported from the front-end author's acceptance probe.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {full,DAY,NIGHT2,choose,signIn,eventual,ok,artifact} from './fixture.mjs';
+import {DEPARTURE} from '../integration-b02/helpers.mjs';
+test('two real reception desks submit and approve both kinds; interrupted successful approval uses original operation and authorized payment limits', {timeout:180000},async t=>{
+  const f=await full(t),[a]=f.stores,errors=[],visits=[],contexts=[];
+  async function person(origin,name,title){
+    const ctx=await f.browser.newContext({viewport:{width:1440,height:920}});contexts.push(ctx);
+    const p=await ctx.newPage();p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(12000);
+    p.on('request',r=>visits.push([name,r.method(),new URL(r.url()).pathname]));
+    await signIn(p,origin,name);await choose(p,a,title);await eventual(async()=>await p.getByTestId('b07-connection').innerText()==='已连接','SSE not live');return p;
+  }
+  try{
+  const requester=await person(f.firstApi,a.manager,'值班经理'),judge=await person(f.secondApi,a.owner,'店长');
+  const appId=await (async()=>{
+    await judge.getByTestId('b07-approvals-open').click();await judge.getByText('暂无申请。',{exact:true}).waitFor();
+    await requester.getByRole('button',{name:'夜审 / 日核对'}).click();await requester.getByTestId('b07-request-audit').click();
+    const [result]=await Promise.all([requester.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/approvals')),requester.getByTestId('b07-confirm-request').click()]);
+    const bundle=await result.json();assert.ok([200,201].includes(result.status()),JSON.stringify(bundle));
+    await requester.getByTestId('b07-feedback').getByText(/申请已提交，尚未执行业务/).waitFor();
+    assert.match(await requester.getByTestId('c09-day').textContent(),new RegExp(DAY));
+    const rec=ok(await a.admin.get('approvals',{role:'admin'})).approvals;assert.equal(rec.length,1);return rec[0].id;
+  })();
+  const row=judge.getByTestId('b07-approval-'+appId);await row.waitFor();assert.match(await row.innerText(),/待审批/);
+  await requester.getByRole('button',{name:'关闭操作',exact:true}).click();
+  await requester.getByTestId('b07-approvals-open').click();await requester.getByTestId('b07-approval-'+appId).waitFor();
+  assert.equal(await requester.getByTestId('b07-approve-'+appId).count(),0);
+  let opId;let posted;
+  await judge.route('**/approvals/'+appId+'/approve',async route=>{opId=route.request().headers()['idempotency-key'];posted=(await route.fetch()).status();await route.abort();},{times:1});
+  await judge.getByTestId('b07-approve-'+appId).click();await judge.getByTestId('b07-confirm-decision').click();
+  await judge.getByTestId('c09-pending').waitFor();await eventual(()=>posted===200,'submission not committed');
+  await judge.getByRole('button',{name:'查原操作号'}).click();await judge.getByText('已查回原操作成功回执。',{exact:true}).waitFor();
+  await eventual(async()=> (await requester.getByTestId('b07-approval-'+appId).innerText()).includes('已批准并执行'),'requester missed other API decision');
+  await eventual(async()=>(await judge.getByTestId('c09-day').textContent()).includes(NIGHT2),'approved audit did not refresh board');
+  assert.equal(visits.filter(v=>v[1]==='POST'&&v[2].endsWith('/'+appId+'/approve')).length,1);
+  assert.ok(visits.some(v=>v[2].endsWith('/operations/'+opId)));
+  assert.equal(visits.filter(v=>v[2].endsWith('/history')).length,0);
+  await judge.getByRole('button',{name:'关闭操作',exact:true}).click();
+  await judge.context().setOffline(true);await judge.getByTestId('b07-connection').getByText('离线',{exact:true}).waitFor();
+  await judge.context().setOffline(false);await judge.getByTestId('b07-connection').getByText('已连接',{exact:true}).waitFor();
+  // Independent actor requests an above-limit price change from the actual room.
+  const rid=await a.book(a.room,NIGHT2,DEPARTURE,'B07-01');const clerk=await person(f.firstApi,a.desk,'前台');
+  await clerk.getByTestId('c09-room-101').click();await clerk.getByTestId('b01-price-adjust-open').click();
+  await clerk.getByLabel('差额（元）').fill('0.01');assert.equal(await clerk.getByRole('button',{name:'确认改价',exact:true}).isEnabled(),false);
+  await clerk.getByTestId('b07-request-price').click();await clerk.getByTestId('b07-confirm-request').click();
+  await clerk.getByTestId('b07-feedback').getByText(/申请已提交/).waitFor();
+  clerk.once('dialog',async dlg=>{await dlg.accept();});
+  await clerk.getByRole('button',{name:'关闭操作',exact:true}).click();await clerk.getByTestId('b07-approvals-open').click();
+  const price= (ok(await a.admin.get('approvals',{role:'admin'})).approvals).find(x=>x.reservationId===rid);
+  assert.ok(price);assert.equal(price.status,'pending');assert.equal(price.deltaCents,1);
+  await clerk.getByTestId('b07-approval-'+price.id).waitFor();assert.equal(await clerk.getByTestId('b07-approval-'+appId).count(),0);
+  await judge.getByTestId('b07-approvals-open').click();await judge.getByTestId('b07-approve-'+price.id).click();await judge.getByTestId('b07-confirm-decision').click();
+  await eventual(async()=>(await clerk.getByTestId('b07-approval-'+price.id).innerText()).includes('已批准并执行'),'clerk did not receive own approved price');
+  assert.equal(ok(await a.admin.get('reservations/'+rid+'/price-adjustments',{role:'admin'})).currentTotalCents,price.beforeCents+1);
+
+  assert.deepEqual(errors,[]);
+  await artifact('B07-ui-decisions',{postedApprovalRequests:2,appliedAudit:1,appliedPriceCents:1,disconnectedDecisionRecoveredBySameId:true,noHistoryFetch:true});
+  }finally{for(const c of contexts)await c.close();}
+});
