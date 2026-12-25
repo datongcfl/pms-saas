@@ -25,3 +25,9 @@
 .b04-ledger button {justify-self:start}
 .b04-ledger .c09-op-pair {overflow-wrap:anywhere}
 .b04-id {overflow-wrap:anywhere}
+
+.b05-metrics {display:grid;gap:.15rem}
+.b05-channels,.b05-history {list-style:none;padding:0;margin:0;display:grid;gap:.65rem}
+.b05-history li {display:grid;gap:.3rem;border-bottom:1px solid #e0d9ca;padding:.5rem 0;overflow-wrap:anywhere}
+.b05-disclose {text-align:left;font-weight:600}
+.b05-gap-block {display:grid;gap:.55rem;border-block:1px solid #e0d9ca;padding-block:.75rem}

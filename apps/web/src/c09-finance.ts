@@ -8,6 +8,17 @@ const oversize = '超出单次退房上限，请减少勾选房间，逐批预�
 export function operationMessage(error: unknown): string {
   if (!(error instanceof ClientIdentityError)) return '连接或回执未确认，请先查原操作号，勿重新收款。';
   const messages: Record<string, string> = {
+    SHIFT_AMOUNT_OUT_OF_RANGE:'本次未办理，原账未变。班次累计或备用金与现金合计超出可记录范围，请先核对实际备用金与班次收退，不要重复收款。',
+    SHIFT_PREVIEW_STALE:'这张交班单已过期，未办理。请重新核对最新的班次和收退款，再确认。',
+    SHIFT_SUCCESSOR_AVAILABLE:'本店仍有可接班员工，不能封班。请重新核对后交给接班人。',
+    SHIFT_SUCCESSOR_UNAVAILABLE:'所选员工不再具备本店接班资格，请重新核对候选人员。',
+    SHIFT_TAKEOVER_CONFIRMATION_REQUIRED:'当前当班资格已变化。请重新核对原当班人和实际经办人，确认是否有权接管。',
+    SHIFT_NOT_OPEN:'当前已无在办班次，请重新核对交班状态。',
+    SHIFT_ALREADY_OPEN:'本店已开班，请重新核对当前当班人，不要重复开班。',
+    SHIFT_NOT_OWNER:'只有本班当班人可以交班或封班。',
+    SHIFT_SUCCESSOR_CONFIRMATION_REQUIRED:'接班人身份未确认，请由所选员工本人重新核对并输入密码。',
+    SHIFT_VARIANCE_REASON_REQUIRED:'现金有长短款，请选择与差额相符的原因。',
+    INVALID_SHIFT_INPUT:'未提交。请核对班次、人员、备用金及现金实点金额。',
     DAY_NOT_ARCHIVED:'此营业日没有已归档的日账，请核对日期。',
     INVALID_MISC_REASON:'请选择与本次调整对应的原因。',
     INVALID_MISC_INPUT:'请核对杂费项目、金额及原流水。项目不能含联系方式、证件或控制字符。',
@@ -91,10 +102,10 @@ export function operationMessage(error: unknown): string {
 
 export type C09CommandName = 'inventory.book' | 'inventory.assign' | 'folio.check_in' | 'folio.post' |
   'stay.checkout' | 'linked.create' | 'linked.post' | 'linked.checkout' | 'day.audit' |
-  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert' | 'b02.move' | 'b02.reschedule' | 'b02.extend' | 'b02.cancel' | 'b02.no_show' | 'misc.charge' | 'misc.void' | 'misc.reduce' | 'b03.cleaning_assign' | 'b03.fault_report' | 'b03.fault_resolve' | 'inventory.maintenance' | 'b03.maintenance_release' | 'catalog.room.maintenance';
+  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert' | 'b02.move' | 'b02.reschedule' | 'b02.extend' | 'b02.cancel' | 'b02.no_show' | 'misc.charge' | 'misc.void' | 'misc.reduce' | 'b03.cleaning_assign' | 'b03.fault_report' | 'b03.fault_resolve' | 'inventory.maintenance' | 'b03.maintenance_release' | 'catalog.room.maintenance' | 'shift.open' | 'shift.handover' | 'shift.seal';
 export type C09Pending = { id: string; command: C09CommandName };
 const commandNames: readonly C09CommandName[] = ['inventory.book','inventory.assign','folio.check_in','folio.post','stay.checkout',
-  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert','b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show','misc.charge','misc.void','misc.reduce','b03.cleaning_assign','b03.fault_report','b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance'];
+  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert','b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show','misc.charge','misc.void','misc.reduce','b03.cleaning_assign','b03.fault_report','b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance','shift.open','shift.handover','shift.seal'];
 const storageEvent = 'pms:c09:pending';
 export const c09CommitEvent = 'pms:c09:committed';
 function invalidate(view: IdentityView) {
