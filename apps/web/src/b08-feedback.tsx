@@ -4,6 +4,7 @@ import { c09Request, operationMessage } from './c09-finance.js';
 import { downloadArchive, downloadAttachment, readFileBase64, type Attachment, type FeedbackItem, type FeedbackPage } from './b08-client.js';
 
 type Props = { view: IdentityView; role: string };
+type PendingFeedback = { op: string; description: string; pageName: string; relatedRef: string; lastError: string; attachmentIds: string[] };
 const statuses: Record<string, string> = { pending: '待处理', in_progress: '处理中', resolved: '已解决' };
 const message = (value: unknown) => operationMessage(value);
 
@@ -61,6 +62,8 @@ export function B08Feedback({ view, role }: Props) {
   const op = useRef<{ signature: string; value: string } | null>(null);
   const uploaded = useRef<{ signature: string; ids: string[] } | null>(null);
   const scopeKey = [view.id, view.selected?.tenant_id, view.selected?.property_id, view.selectionVersion, role].join(':');
+  const pendingKey = 'pms.b08.feedback.pending.v1:' + scopeKey;
+  const [pending, setPending] = useState<PendingFeedback | null>(null);
   const key = scopeKey + ':' + (cursor ?? '') + ':' + revision;
   useEffect(() => {
     const controller = new AbortController();
@@ -70,7 +73,23 @@ export function B08Feedback({ view, role }: Props) {
     }).catch(error => { if (!controller.signal.aborted) setPage({ key, error: message(error) }); });
     return () => controller.abort();
   }, [key]);
-  useEffect(() => { setCursor(null); }, [scopeKey]);
+  useEffect(() => {
+    setCursor(null);
+    try { const raw = sessionStorage.getItem(pendingKey); const parsed = raw ? JSON.parse(raw) as PendingFeedback : null;
+      if (parsed && typeof parsed.op === 'string' && Array.isArray(parsed.attachmentIds)) setPending(parsed); else setPending(null);
+    } catch { setPending(null); }
+  }, [scopeKey]);
+  function clearPending() { try { sessionStorage.removeItem(pendingKey); } catch { /* storage unavailable */ } setPending(null); }
+  async function retryPending() {
+    if (!pending || busy) return;
+    setBusy(true); setNotice('');
+    try {
+      await c09Request(view, '/feedback', { body: { role, description: pending.description, pageName: pending.pageName,
+        relatedRef: pending.relatedRef, lastError: pending.lastError, appVersion: 'web-b09', attachmentIds: pending.attachmentIds }, op: pending.op });
+      clearPending(); op.current = null; uploaded.current = null; setRevision(value => value + 1);
+      setNotice('反馈已提交，我们会按本店处理流程跟进。');
+    } catch (error) { setNotice(message(error)); } finally { setBusy(false); }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -80,7 +99,7 @@ export function B08Feedback({ view, role }: Props) {
     if (files.length > 5) { setNotice('最多上传 5 张截图。'); return; }
     if (files.some(file => file.size > 5 * 1024 * 1024)) { setNotice('每张截图不能超过 5 MiB。'); return; }
     setBusy(true); setNotice('');
-    const signature = JSON.stringify([description, pageName, relatedRef, lastError, files.map(file => [file.name, file.size, file.type])]);
+    const signature = JSON.stringify([description, pageName, relatedRef, lastError, files.map(file => [file.name, file.size, file.type, file.lastModified])]);
     if (op.current?.signature !== signature) op.current = { signature, value: crypto.randomUUID() };
     if (uploaded.current?.signature !== signature) uploaded.current = { signature, ids: [] };
     try {
@@ -91,7 +110,10 @@ export function B08Feedback({ view, role }: Props) {
         const attachment = await c09Request<Attachment>(view, '/attachments', { body: { role, originalName: file.name, mimeType: file.type || 'application/octet-stream', dataBase64 } });
         attachmentIds[index] = attachment.id;
       }
-      await c09Request(view, '/feedback', { body: { role, description, pageName, relatedRef, lastError, appVersion: 'web-b09', attachmentIds }, op: op.current.value });
+      const record: PendingFeedback = { op: op.current.value, description, pageName, relatedRef, lastError, attachmentIds: [...attachmentIds] };
+      sessionStorage.setItem(pendingKey, JSON.stringify(record)); setPending(record);
+      await c09Request(view, '/feedback', { body: { role, description, pageName, relatedRef, lastError, appVersion: 'web-b09', attachmentIds }, op: record.op });
+      clearPending();
       op.current = null; uploaded.current = null; setDescription(''); setRelatedRef(''); setLastError(''); setFiles([]);
       form.reset(); setNotice('反馈已提交，我们会按本店处理流程跟进。'); setRevision(value => value + 1);
     } catch (error) { setNotice(message(error)); } finally { setBusy(false); }
@@ -101,13 +123,18 @@ export function B08Feedback({ view, role }: Props) {
     <div className="c09-op-card">
       <h3>提交问题反馈</h3>
       <p><small>截图只供本店提交人或店长查看；页面错误信息请勿填写住客电话、证件等隐私。</small></p>
+      {pending && <div className="c09-note" data-testid="b08-feedback-pending" role="alert">
+        <p>有一笔反馈提交结果未确认。为避免重复提交，请先重试查回；也可明确放弃后重新填写。</p>
+        <button type="button" data-testid="b08-feedback-retry" disabled={busy} onClick={() => void retryPending()}>重试提交 / 查回</button>
+        <button type="button" data-testid="b08-feedback-discard" disabled={busy} onClick={() => { clearPending(); op.current = null; uploaded.current = null; }}>放弃待确认并新填</button>
+      </div>}
       <form onSubmit={submit} aria-label="提交问题反馈">
         <label>问题描述 <textarea aria-label="问题描述" required maxLength={300} value={description} disabled={busy} onChange={e => setDescription(e.target.value)} /></label>
         <label>所在页面 <input aria-label="所在页面" required maxLength={80} value={pageName} disabled={busy} onChange={e => setPageName(e.target.value)} /></label>
         <label>关联订单或房号（可选） <input aria-label="关联订单或房号" maxLength={100} value={relatedRef} disabled={busy} onChange={e => setRelatedRef(e.target.value)} /></label>
         <label>页面错误信息（可选） <input aria-label="页面错误信息" maxLength={200} value={lastError} disabled={busy} onChange={e => setLastError(e.target.value)} /></label>
         <label>截图（最多 5 张，每张 ≤5 MiB） <input aria-label="截图" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp" disabled={busy} onChange={e => setFiles(Array.from(e.currentTarget.files ?? []))} /></label>
-        <button type="submit" className="c09-primary" disabled={busy} data-testid="b08-feedback-submit">{busy ? '正在提交…' : '提交反馈'}</button>
+        <button type="submit" className="c09-primary" disabled={busy || !!pending} data-testid="b08-feedback-submit">{busy ? '正在提交…' : '提交反馈'}</button>
         {busy && <p role="status">正在上传截图并提交，请稍候…</p>}
         {notice && <p role={notice.startsWith('反馈已提交') ? 'status' : 'alert'} data-testid="b08-feedback-notice">{notice}</p>}
       </form>

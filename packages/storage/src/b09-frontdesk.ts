@@ -6,13 +6,13 @@ import { stayAccount } from './settlement.js';
 type Scope = Parameters<typeof withEmployeeScope>[1];
 const dateRe = /^\d{4}-\d{2}-\d{2}$/;
 const fail = (status: number, code: string) => new InventoryError(status, code);
+const validDay = (day: string) => { if (!dateRe.test(day)) return false; try { return new Date(day + 'T00:00:00Z').toISOString().slice(0, 10) === day; } catch { return false; } };
 
 // Read-only landing counts and active stay accounts for the working role.
 // "Arrivals" uses the frozen arrival date; "departures" uses the settlement
 // business day. Both are counts, never inferred from the current room status.
 export async function frontdeskOverview(database: Database, s: Scope, day: string) {
-  if (!dateRe.test(day) || new Date(day + 'T00:00:00Z').toISOString().slice(0, 10) !== day
-    || !s.activeRole || !(bookingRoles as readonly string[]).includes(s.activeRole)) {
+  if (!validDay(day) || !s.activeRole || !(bookingRoles as readonly string[]).includes(s.activeRole)) {
     throw fail(422, 'INVALID_DAY');
   }
   const base = await withEmployeeScope(database, s, async tx => {

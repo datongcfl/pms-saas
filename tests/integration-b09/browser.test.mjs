@@ -19,7 +19,7 @@ test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, 
   const deskPage=await f.browser.newPage({viewport:{width:1440,height:900}});
   await signIn(deskPage,s.api,s.desk);await choose(deskPage,s,'前台');
   await deskPage.getByTestId('b08-feedback-open').click();
-  const panel=deskPage.getByTestId('b08-feedback');await panel.waitFor();
+  let panel=deskPage.getByTestId('b08-feedback');await panel.waitFor();
   await panel.getByLabel('问题描述').fill('B09 界面提交的合成反馈');
   await panel.getByLabel('页面错误信息').fill('synthetic UI error');
   await panel.getByLabel('截图').setInputFiles({name:'ui-shot.png',mimeType:'image/png',buffer:Buffer.from(PNG,'base64')});
@@ -27,10 +27,15 @@ test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, 
   await deskPage.route('**/properties/*/feedback*',async route=>{if(route.request().method()==='POST'&&!dropped){dropped=true;await route.fetch();await route.abort();}else await route.continue();});
   await panel.getByTestId('b08-feedback-submit').click();
   await panel.getByTestId('b08-feedback-notice').waitFor({timeout:15000});
-  await panel.getByTestId('b08-feedback-submit').click();
+  await deskPage.getByRole('button',{name:'关闭操作'}).click();
+  await deskPage.getByTestId('b08-feedback-open').click();
+  panel=deskPage.getByTestId('b08-feedback');await panel.waitFor();
+  await panel.getByTestId('b08-feedback-pending').waitFor();
+  await panel.getByTestId('b08-feedback-retry').click();
   await panel.getByTestId('b08-feedback-notice').filter({hasText:'反馈已提交'}).waitFor({timeout:15000});
   await panel.getByText('B09 界面提交的合成反馈').waitFor();
   const row=(await f.root.query('SELECT id FROM pms_app.feedback_reports WHERE description=$1',['B09 界面提交的合成反馈'])).rows[0];assert.ok(row);
+  assert.equal((await f.root.query('SELECT count(*)::int n FROM pms_app.feedback_reports WHERE description=$1',['B09 界面提交的合成反馈'])).rows[0].n,1);
   const attachment=(await f.root.query('SELECT id,original_name FROM pms_app.attachments WHERE feedback_id=$1',[row.id])).rows[0];assert.equal(attachment.original_name,'ui-shot.png');
   const [download]=await Promise.all([deskPage.waitForEvent('download'),panel.getByTestId('b08-download-'+attachment.id).click()]);
   assert.equal(download.suggestedFilename(),'ui-shot.png');
