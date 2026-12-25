@@ -85,10 +85,10 @@ function validateBoard(b:Board,view:IdentityView,role:Role,days:number):Board {
   return b;
 }
 function dialogClose(n:HTMLDialogElement|null) {if (n?.open) n.close();}
-function Dialog({scope,title,children,onClose,switcher}:{scope:string;title:string;children:ReactNode;onClose:()=>void;switcher:ReactNode}) {
+function Dialog({scope,title,children,onClose,switcher,variant='drawer'}:{scope:string;title:string;children:ReactNode;onClose:()=>void;switcher:ReactNode;variant?:'drawer'|'booking'}) {
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{const current=dialog.current;current?.showModal();return()=>dialogClose(current);},[]);
-  return <dialog ref={dialog} className="c09-panel" aria-labelledby="c09-dialog-title" onCancel={event=>{event.preventDefault();onClose();}}>
+  return <dialog ref={dialog} className="c09-panel" data-variant={variant} aria-labelledby="c09-dialog-title" onCancel={event=>{event.preventDefault();onClose();}}>
     <div className="c09-panel-head"><div><small>{scope}</small><h2 id="c09-dialog-title">{title}</h2></div><div className="c09-row">{switcher}<button type="button" onClick={onClose} aria-label="关闭操作">关闭</button></div></div>
     <div className="c09-panel-body">{children}</div>
   </dialog>;
@@ -121,6 +121,8 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
   const [span,setSpan]=useState<7|30>(7);
   const [group,setGroup]=useState<'floor'|'type'>('floor');
   const [filter,setFilter]=useState<keyof typeof tags|'all'>('all');
+  const [roomTypeFilter,setRoomTypeFilter]=useState('all');
+  const [floorFilter,setFloorFilter]=useState('all');
   const [query,setQuery]=useState('');
   const [drawer,setDrawer]=useState<Drawer|null>(null);
   const [approvalMessage,setApprovalMessage]=useState('');
@@ -243,12 +245,14 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
   for(const f of latest?.faults??[]){const existing=faultByRoom.get(f.roomId);if(existing)existing.push(f);else faultByRoom.set(f.roomId,[f]);}
   const hasBlocking=(roomId:string)=>faultByRoom.get(roomId)?.some(f=>f.impact==='blocking')??false;
   const roomStatus=(r:Room)=>classify(r,forRoom(r.id),day,hasBlocking(r.id));
-  const list=rooms.filter(r=>(filter==='all'||filter===roomStatus(r))&&(!searchKey || [r.room_no,typeName(r.room_type_id)].some(v=>v.toLowerCase().includes(searchKey))||forRoom(r.id).some(orderSearch)));
+  const faceted=rooms.filter(r=>(floorFilter==='all'||r.floor_id===floorFilter)&&(roomTypeFilter==='all'||r.room_type_id===roomTypeFilter));
+  const list=faceted.filter(r=>(filter==='all'||filter===roomStatus(r))&&(!searchKey || [r.room_no,typeName(r.room_type_id)].some(v=>v.toLowerCase().includes(searchKey))||forRoom(r.id).some(orderSearch)));
   const tasks=latest?.cleaningOrders??[];
   const arrivals=orders.filter(o=>o.status==='confirmed'&&dayOf(o.begin_at)===day);
   const departures=orders.filter(o=>o.status==='checked_in'&&day&&dayOf(o.end_at)<=day);
   const roomDrawer=drawer?.kind==='room'?drawer:null;
   const pickedOrder=roomDrawer?.reservationId?orders.find(o=>o.id===roomDrawer.reservationId):undefined;
+  const bookingModal=canOperate&&roomDrawer!==null&&!roomDrawer.reservationId;
   // After a B02 move the same original-order drawer follows its actual room;
   // the old room's cleaning task remains independently available in Today's tasks.
   const pickedId=drawer?.kind==='service'?drawer.roomId:latest?.b02&&pickedOrder&&['confirmed','checked_in'].includes(pickedOrder.status)?orderRoom(pickedOrder):roomDrawer?.roomId;
@@ -344,13 +348,19 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         {online&&!error&&!latest&&!dayUnset&&<p role="status">正在读取房态…</p>}
         {dayUnset&&<p className="c09-note">营业日未初始化，暂不能办理订单。</p>}
         {dayUnset&&online&&role==='admin'&&<InitializeDay view={opsView} onChange={reload}/>}
+        {latest&&day&&(tab==='today'||tab==='calendar')&&<div className="c09-row c09-filters" aria-label="楼层与房型筛选">
+          <label>楼层 <select aria-label="按楼层筛选" data-testid="c10-floor-filter" value={floorFilter} onChange={e=>setFloorFilter(e.target.value)}>
+            <option value="all">全部楼层</option>{latest.floors.map(f=><option key={f.id} value={f.id}>{f.display_name}</option>)}</select></label>
+          <label>房型 <select aria-label="按房型筛选" data-testid="c10-roomtype-filter" value={roomTypeFilter} onChange={e=>setRoomTypeFilter(e.target.value)}>
+            <option value="all">全部房型</option>{latest.roomTypes.map(t=><option key={t.id} value={t.id}>{t.display_name}</option>)}</select></label>
+        </div>}
         {latest&&day&&tab==='today'&&<>
           <div className="c09-row c09-controls"><div className="c09-row" aria-label="房间分组">
             <button type="button" aria-pressed={group==='floor'} onClick={()=>setGroup('floor')}>按楼层</button>
             <button type="button" aria-pressed={group==='type'} onClick={()=>setGroup('type')}>按房型</button></div>
             <div className="c09-row" aria-label="房卡密度">{([['large','大号'],['normal','标准'],['compact','紧凑']] as const).map(([d,label])=><button type="button" key={d} data-testid={'c09-density-'+d} aria-pressed={density===d} onClick={()=>setDensity(d)}>{label}</button>)}</div>
           </div>
-          <div className="c09-row c09-legend">{(['all',...Object.keys(tags).filter(k=>k!=='blocked'||latest.b03)] as (keyof typeof tags|'all')[]).map(k=><button type="button" key={k} aria-pressed={k===filter} onClick={()=>setFilter(k)}>{k==='all'?'全部':tags[k]} {k==='all'?rooms.length:rooms.filter(r=>roomStatus(r)===k).length}</button>)}</div>
+          <div className="c09-row c09-legend">{(['all',...Object.keys(tags).filter(k=>k!=='blocked'||latest.b03)] as (keyof typeof tags|'all')[]).map(k=><button type="button" key={k} data-kind={k} aria-pressed={k===filter} onClick={()=>setFilter(k)}>{k==='all'?'全部':tags[k]} {k==='all'?faceted.length:faceted.filter(r=>roomStatus(r)===k).length}</button>)}</div>
           {list.length===0&&<p className="c09-note">没有符合条件的客房。</p>}
           {[...new Set(list.map(r=>group==='floor'?r.floor_id:r.room_type_id))].map(g=>{
             const groupRooms=list.filter(r=>(group==='floor'?r.floor_id:r.room_type_id)===g);
@@ -371,15 +381,16 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         </>}
         {tab==='calendar'&&<div className="c09-row" aria-label="排房区间">{([7,30] as const).map(n=><button type="button" key={n} data-testid={'c09-calendar-'+n} aria-pressed={n===span} onClick={()=>setSpan(n)}>{n} 天</button>)}</div>}
         {latest&&day&&tab==='calendar'&&<>
-          <p><small>退房日不占当晚；本表可横向滚动。创建预订仍需核对全段房晚。</small></p>
-          <div className="c09-table-scroll" tabIndex={0} aria-label={span+'天排房表'}>
-            <table><thead><tr><th scope="col">房号</th>{visibleDays.map(d=><th key={d} scope="col">{displayDate(d)}</th>)}</tr></thead>
+          <p><small>甘特视图 · 退房日不占当晚；本表可横向滚动。创建预订仍需核对全段房晚。</small></p>
+          <div className="c09-table-scroll c10-gantt" tabIndex={0} aria-label={span+'天排房表'}>
+            <table><thead><tr><th scope="col">房号</th>{visibleDays.map(d=><th key={d} scope="col" data-today={d===day}>{displayDate(d)}</th>)}</tr></thead>
               <tbody>{list.map(r=><tr key={r.id}><th scope="row">{r.room_no}</th>{visibleDays.map(d=>{
                 const block=latest.blocks.find(x=>x.roomId===r.id&&overlapsDay(x,d));
                 const order=block?.reservationId?orders.find(o=>o.id===block.reservationId):forRoom(r.id).find(o=>['confirmed','checked_in'].includes(o.status)&&dayOf(o.begin_at)<=d&&d<dayOf(o.end_at));
                 const unavailable=!r.enabled||r.maintenance_locked||block?.kind==='maintenance'||(r.overduePhysicalHold&&order?.status!=='checked_in')||(d===day&&r.status!=='available'&&!order);
                 const label=order?(order.status==='checked_in'?'在住':'已订'):unavailable?'暂不可排':block?(block.kind==='occupied'?'在住':block.kind==='cleaning'?'待扫':'已占用'):'可核价';
-                return <td key={d}>{canOperate&&(order||(!unavailable&&!block))?<button type="button" data-busy={!!order} aria-label={r.room_no+' '+displayDate(d)+' '+label} onClick={()=>openRoom(r.id,order?.id??null,d)}>{label}</button>:<small>{label}</small>}</td>;
+                const state=order?(order.status==='checked_in'?'stay':'arrive'):block?(block.kind==='cleaning'?'dirty':block.kind==='maintenance'?'maint':'stay'):unavailable?'maint':!r.enabled||r.maintenance_locked?'maint':'clean';
+                return <td key={d} data-state={state}>{canOperate&&(order||(!unavailable&&!block))?<button type="button" data-busy={!!order} aria-label={r.room_no+' '+displayDate(d)+' '+label} onClick={()=>openRoom(r.id,order?.id??null,d)}>{label}</button>:<small>{label}</small>}</td>;
               })}</tr>)}</tbody>
             </table>
           </div>
@@ -399,7 +410,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         <div id="c10-queue-body" className="c10-queue-body">{drawer?.kind==='tasks'?null:latest?taskList():<p><small>等待房态确认</small></p>}</div>
       </aside>
     </div>
-    {drawer&&<Dialog title={drawer.kind==='unsettled'?'未结清订单':drawer.kind==='feedback'?'问题反馈':drawer.kind==='approvals'?'本店审批':drawer.kind==='shifts'?'交接班':drawer.kind==='tasks'?'今日待办':drawer.kind==='audit'?'夜审与日核对':drawer.kind==='pricing'?'房价与钟点设置':drawer.kind==='service'?(picked?.room_no??'客房')+' · 房务处理':picked?picked.room_no+' · '+typeName(picked.room_type_id):roomDrawer?.reservationId?'办理原单':'新建预订'}
+    {drawer&&<Dialog variant={bookingModal?'booking':'drawer'} title={drawer.kind==='unsettled'?'未结清订单':drawer.kind==='feedback'?'问题反馈':drawer.kind==='approvals'?'本店审批':drawer.kind==='shifts'?'交接班':drawer.kind==='tasks'?'今日待办':drawer.kind==='audit'?'夜审与日核对':drawer.kind==='pricing'?'房价与钟点设置':drawer.kind==='service'?(picked?.room_no??'客房')+' · 房务处理':picked?picked.room_no+' · '+typeName(picked.room_type_id):roomDrawer?.reservationId?'办理原单':'新建预订'}
       scope={property.display_name+' · 营业日 '+(day??'未确认')+' · '+roles[role]+' · '+connection} onClose={closeDrawer}
       switcher={<>{view.properties.filter(p=>p.property_id!==property.property_id||p.tenant_id!==property.tenant_id).map(p=><button key={p.tenant_id+':'+p.property_id} type="button" title="切换门店" onClick={()=>onSelect(p.tenant_id,p.property_id)}>{p.display_name}</button>)}
       {available.length>1&&<label>岗位 <select aria-label="切换岗位" value={role} onChange={e=>onRole(e.target.value as Role)}>{available.map(r=><option key={r} value={r}>{roles[r]}</option>)}</select></label>}
