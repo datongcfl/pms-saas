@@ -252,7 +252,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
   const departures=orders.filter(o=>o.status==='checked_in'&&day&&dayOf(o.end_at)<=day);
   const roomDrawer=drawer?.kind==='room'?drawer:null;
   const pickedOrder=roomDrawer?.reservationId?orders.find(o=>o.id===roomDrawer.reservationId):undefined;
-  const bookingModal=roomDrawer!==null&&!roomDrawer.reservationId;
+  const bookingModal=canOperate&&roomDrawer!==null&&!roomDrawer.reservationId;
   // After a B02 move the same original-order drawer follows its actual room;
   // the old room's cleaning task remains independently available in Today's tasks.
   const pickedId=drawer?.kind==='service'?drawer.roomId:latest?.b02&&pickedOrder&&['confirmed','checked_in'].includes(pickedOrder.status)?orderRoom(pickedOrder):roomDrawer?.roomId;

@@ -56,10 +56,17 @@ test('B10-2 room cards, filters, gantt, centered booking, 520 drawer and 80mm pr
   await page.emulateMedia({media:'print'});
   const printed=await page.locator('.c09-op-print').evaluate(el=>{
     const r=el.getBoundingClientRect(),b=el.querySelector('button');
-    return {width:r.width,visibility:getComputedStyle(el).visibility,buttonDisplay:b?getComputedStyle(b).display:''};
+    return {width:r.width,visibility:getComputedStyle(el).visibility,buttonDisplay:b?getComputedStyle(b).display:'',
+      clientWidth:el.clientWidth,scrollWidth:el.scrollWidth};
   });
   assert.ok(Math.abs(printed.width-80*96/25.4)<2,'receipt width '+printed.width);
   assert.equal(printed.visibility,'visible');assert.equal(printed.buttonDisplay,'none');
+  assert.ok(printed.scrollWidth<=printed.clientWidth+1,'receipt content clipped: '+printed.scrollWidth+' > '+printed.clientWidth);
+  const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true});
+  const mediaBox=pdf.toString('latin1').match(/\/MediaBox\s*\[([^\]]+)\]/);
+  assert.ok(mediaBox,'PDF MediaBox not found');
+  const pointWidth=mediaBox[1].trim().split(/\s+/).map(Number).slice(0,4);
+  assert.ok(Math.abs((pointWidth[2]-pointWidth[0])-80*72/25.4)<1.2,'PDF page width is not 80mm: '+mediaBox[1]);
   await page.emulateMedia({media:'screen'});
   await page.getByRole('button',{name:'关闭操作'}).click();
 
