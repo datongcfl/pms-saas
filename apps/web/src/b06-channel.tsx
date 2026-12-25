@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {B08ExportsPanel} from './b08-exports.js';
 import type {IdentityView} from './identity-client.js';
 import {useC09Read} from './c09-operations.js';
 import {useC09Command} from './c09-finance.js';
@@ -80,6 +81,7 @@ export function B06Channel({view,role,from,to,revision,onDirty,onScopeChanged}:P
       {(cursor||page.nextCursor)&&<p className="c09-row">{!!cursor&&<button type="button" onClick={()=>setCursor('')}>回第一页</button>}
         {page.nextCursor&&<button type="button" onClick={()=>setCursor(page.nextCursor!)}>下一页</button>}</p>}
     </>}
+    <B08ExportsPanel view={view} role={role} kind="channel" from={from} to={to} scope="store" channel={channel}/>
     {edit&&<Editor edit={edit} view={view} role={role} done={updated} close={()=>setEdit(null)} onDirty={onDirty}/>}
   </section>;
 }

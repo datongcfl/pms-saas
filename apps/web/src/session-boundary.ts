@@ -80,6 +80,16 @@ export function hasSharedBoundaryStorage(): boolean {
 }
 
 export function beginLogout(): string {
+  // Feedback recovery drafts contain free text and references for the signed-in
+  // employee. A shared front-desk terminal must not keep them after logout.
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith('pms.b08.feedback.pending.v1:')) keys.push(key);
+    }
+    for (const key of keys) sessionStorage.removeItem(key);
+  } catch { /* storage unavailable: nothing can be read or retained */ }
   const existing = boundary().pending;
   if (existing) return existing;
   const marker = next('lock');

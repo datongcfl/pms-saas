@@ -5,7 +5,8 @@ import type {withEmployeeScope} from '../../../packages/storage/src/scope.js';
 import {choiceVersion,uid,type Role} from '../../../packages/identity/src/types.js';
 import {verifyPassword} from '../../../packages/identity/src/secrets.js';
 import {bookingRoles} from '../../../packages/storage/src/inventory.js';
-import {closeShift,openShift,shiftPreview,shiftHistory,type ShiftStaff} from '../../../packages/storage/src/b05-shifts.js';
+import {closeShift,openShift,shiftPreview,shiftHistory,shiftDetail,type ShiftStaff} from '../../../packages/storage/src/b05-shifts.js';
+import {frontdeskOverview} from '../../../packages/storage/src/b09-frontdesk.js';
 
 type Scope=Parameters<typeof withEmployeeScope>[1]&{propertyVersion:number};
 type Access=<T>(req:Request,version:number,run:(scope:Scope,identity:PoolClient)=>Promise<T>,roles:readonly Role[],propertyId:string,wrongPropertyStatus?:403|409)=>Promise<T>;
@@ -29,6 +30,28 @@ export function registerShiftRoutes(router:Router,db:Database,wrap:Wrap,body:(r:
  }));
  router.get(base+'/history',wrap(async(req,res)=>{
    res.json(await access(req,selected(req),s=>shiftHistory(db,s,req.query.cursor),bookingRoles,uid(req.params.p),403));
+ }));
+ router.get(base+'/overview',wrap(async(req,res)=>{
+   const day=typeof req.query.day==='string'?req.query.day:'';
+   res.json(await access(req,selected(req),s=>frontdeskOverview(db,s,day),bookingRoles,uid(req.params.p),403));
+ }));
+ router.get(base+'/:id',wrap(async(req,res)=>{
+   res.json(await access(req,selected(req),s=>shiftDetail(db,s,uid(req.params.id)),bookingRoles,uid(req.params.p),403));
+ }));
+ router.get(base+'/:id/export',wrap(async(req,res)=>{
+   const detail=await access(req,selected(req),s=>shiftDetail(db,s,uid(req.params.id)),bookingRoles,uid(req.params.p),403);
+   const cell=(value:unknown)=>{const text=value===null||value===undefined?'':String(value);return /[",\r\n]/.test(text)?'"'+text.replaceAll('"','""')+'"':text;};
+   const rows=[
+     ['班次ID',detail.shiftId],['营业日',detail.businessDay],['封班时间',detail.closedAt],['原当班员工编号',detail.ownerId],
+     ['实际经办员工编号',detail.actorId],['接班人员工编号',detail.successorId],['类型',detail.kind],
+     ['备用金(分)',detail.openingCashCents],['应有现金(分)',detail.expectedCashCents],['实点现金(分)',detail.countedCashCents],
+     ['长短款(分)',detail.varianceCents],['班次净实收(分)',detail.netCents],['其中现金净额(分)',detail.cashNetCents],
+     ['差异原因',detail.discrepancyReason],['封班原因',detail.closeReason],
+   ];
+   const lines=[['明细序号','流水ID','订单ID','房间ID','类别','支付方式','金额(分)','发生时间']];
+   detail.lines.forEach((line:any,index:number)=>lines.push([index+1,line.folioId,line.reservationId,line.roomId,line.category,line.method??'',line.cents,line.createdAt]));
+   const csv=[...rows,[''],...lines].map(row=>row.map(cell).join(',')).join('\r\n')+'\r\n';
+   res.set({'Content-Type':'text/csv; charset=utf-8','Content-Disposition':`attachment; filename="shift-${detail.shiftId}.csv"`,'Cache-Control':'no-store'}).send('\ufeff'+csv);
  }));
  for(const kind of ['open','handover','seal'] as const)router.post(base+'/'+kind,wrap(async(req,res)=>{
    const input=body(req),op=uid(req.get('Idempotency-Key'));

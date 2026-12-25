@@ -160,3 +160,33 @@ export function shiftHistory(db:Database,s:Scope,cursor:unknown){
    return {items,nextCursor:rows.length>30?rows[29].shiftId:null};
  });
 }
+
+// A closed shift's own allocated external receipts, in the same access scope
+// as history. The closure summary is never used to invent individual lines.
+export function shiftDetail(db:Database,s:Scope,id:string): Promise<any>{
+ const shiftId=uid(id);
+ return withEmployeeScope(db,s,async(tx,roles)=>{
+  const active=await projection(tx,s,roles);
+  const all=active==='manager'||active==='admin';
+  const closure=await tx.query(`SELECT c.shift_id AS "shiftId",c.actor_id AS "actorId",c.owner_id AS "ownerId",
+     c.takeover_reason AS "takeoverReason",c.successor_id AS "successorId",c.kind,c.closed_at AS "closedAt",
+     to_char(c.business_day,'YYYY-MM-DD') AS "businessDay",c.opening_cash_cents,c.expected_cash_cents,
+     c.counted_cash_cents,c.variance_cents,c.net_cents,c.cash_net_cents,c.discrepancy_reason AS "discrepancyReason",
+     c.close_reason AS "closeReason",c.summary
+    FROM pms_app.shift_closures c WHERE (c.tenant_id,c.property_id,c.shift_id)=($1,$2,$3)
+     AND ($4::boolean OR c.owner_id=$5 OR c.successor_id=$5 OR c.actor_id=$5)`,[...key(s),shiftId,all,s.actorId]);
+  if(closure.rowCount!==1)throw fail('SHIFT_NOT_FOUND',404);
+  const lines=await tx.query(`SELECT f.id AS "folioId",f.reservation_id AS "reservationId",f.room_id AS "roomId",
+     f.room_type_id AS "roomTypeId",f.category,f.method,f.cents::text AS cents,f.created_at AS "createdAt"
+    FROM pms_app.shift_receipt_allocations a
+    JOIN pms_app.folio_entries f ON (f.tenant_id,f.property_id,f.id)=(a.tenant_id,a.property_id,a.folio_id)
+    WHERE (a.tenant_id,a.property_id,a.shift_id)=($1,$2,$3)
+    ORDER BY f.created_at,f.id`,[...key(s),shiftId]);
+  const c=closure.rows[0] as Record<string,any>;
+  return {...c,
+   openingCashCents:safe(c.opening_cash_cents),expectedCashCents:safe(c.expected_cash_cents),
+   countedCashCents:safe(c.counted_cash_cents),varianceCents:safe(c.variance_cents),
+   netCents:safe(c.net_cents),cashNetCents:safe(c.cash_net_cents),
+   lines:lines.rows.map(row=>({...row,cents:safe(row.cents)}))};
+ });
+}
