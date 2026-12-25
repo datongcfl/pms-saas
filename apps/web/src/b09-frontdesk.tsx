@@ -5,6 +5,7 @@ import { yuan } from './c09-math.js';
 
 type Overview = {
   businessDay: string; arrivalsCount: number; departuresCount: number;
+  unsettledTotal: number; unsettledTruncated: boolean;
   unsettled: { reservationId: string; roomId: string; roomNo: string | null; channelOrderNo: string | null; kind: string;
     postedBalanceCents: number; plannedBalanceCents: number | null; settlementClosed: boolean }[];
 };
@@ -16,6 +17,7 @@ export function B09Frontdesk({ view, role, day, onOpen }: { view: IdentityView; 
     {read.data && <>
       <p data-testid="b09-counts"><b>今日入住 {read.data.arrivalsCount} 笔</b> · <b>今日退房 {read.data.departuresCount} 笔</b></p>
       <p><small>入住按到店日、退房按结账营业日统计；未结清列表只放在住订单，金额只读。</small></p>
+      {read.data.unsettledTruncated && <p role="status" data-testid="b09-unsettled-truncated">仅显示前 {read.data.unsettled.length} 条，共 {read.data.unsettledTotal} 条在住订单。</p>}
       {read.data.unsettled.length === 0 ? <p data-testid="b09-unsettled-empty">暂无未结清订单。</p> : <ul data-testid="b09-unsettled-list">
         {read.data.unsettled.map(row => <li key={row.reservationId}>
           <b>{row.roomNo ?? '未排房'} · {row.channelOrderNo ?? '订单尾段 ' + row.reservationId.slice(-8)}</b>

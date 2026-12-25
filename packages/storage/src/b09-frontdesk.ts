@@ -11,7 +11,8 @@ const fail = (status: number, code: string) => new InventoryError(status, code);
 // "Arrivals" uses the frozen arrival date; "departures" uses the settlement
 // business day. Both are counts, never inferred from the current room status.
 export async function frontdeskOverview(database: Database, s: Scope, day: string) {
-  if (!dateRe.test(day) || !s.activeRole || !(bookingRoles as readonly string[]).includes(s.activeRole)) {
+  if (!dateRe.test(day) || new Date(day + 'T00:00:00Z').toISOString().slice(0, 10) !== day
+    || !s.activeRole || !(bookingRoles as readonly string[]).includes(s.activeRole)) {
     throw fail(422, 'INVALID_DAY');
   }
   const base = await withEmployeeScope(database, s, async tx => {
@@ -21,7 +22,9 @@ export async function frontdeskOverview(database: Database, s: Scope, day: strin
         AND r.status IN ('checked_in','checked_out')
         AND (r.begin_at AT TIME ZONE 'Asia/Shanghai')::date=$3::date) AS "arrivalsCount",
       (SELECT count(*)::int FROM pms_app.stay_settlements st WHERE (st.tenant_id,st.property_id)=($1,$2)
-        AND st.business_day=$3::date) AS "departuresCount"`, [s.tenantId, s.propertyId, day]);
+        AND st.business_day=$3::date) AS "departuresCount",
+      (SELECT count(*)::int FROM pms_app.reservations r WHERE (r.tenant_id,r.property_id)=($1,$2)
+        AND r.status='checked_in') AS "unsettledTotal"`, [s.tenantId, s.propertyId, day]);
     const active = await tx.query(`SELECT r.id AS "reservationId",r.held_room_id AS "roomId",rm.room_no AS "roomNo",
         r.channel_order_no AS "channelOrderNo",r.kind
       FROM pms_app.reservations r LEFT JOIN pms_app.rooms rm
@@ -36,5 +39,6 @@ export async function frontdeskOverview(database: Database, s: Scope, day: strin
     unsettled.push({ ...row, postedBalanceCents: account.postedBalanceCents,
       plannedBalanceCents: account.plannedBalanceCents ?? null, settlementClosed: account.settlementClosed === true });
   }
-  return { businessDay: day, arrivalsCount: base.arrivalsCount as number, departuresCount: base.departuresCount as number, unsettled };
+  return { businessDay: day, arrivalsCount: base.arrivalsCount as number, departuresCount: base.departuresCount as number,
+    unsettledTotal: base.unsettledTotal as number, unsettledTruncated: (base.unsettledTotal as number) > unsettled.length, unsettled };
 }

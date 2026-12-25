@@ -75,6 +75,7 @@ export function registerB08(router: Router, db: Database, wrap: Wrap, body: (req
       'Content-Type': 'application/zip',
       'Content-Length': String(zip.content.length),
       'Content-Disposition': disposition(zip.originalName),
+      'X-Archive-Count': String(zip.count),
       'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
     });
     res.end(zip.content);

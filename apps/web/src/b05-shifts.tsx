@@ -13,7 +13,7 @@ type Preview={
   summary:Summary|null;unattributedPrior:boolean;
 };
 type Closed={shiftId:string;ownerId:string;actorId:string;takeoverReason:'owner_ineligible'|null;successorId:string|null;closedAt:string;businessDay:string;
-  openingCashCents:number;expectedCashCents:number;countedCashCents:number;varianceCents:number;netCents:number;cashNetCents:number;kind:'handover'|'seal'};
+  openingCashCents:number;expectedCashCents:number;countedCashCents:number;varianceCents:number;netCents:number;cashNetCents:number;kind:'handover'|'seal';summary?:Summary|null};
 type History={items:Closed[];nextCursor:string|null};
 type Props={view:IdentityView;day:string;onDirty:(next:boolean)=>void;onChange:()=>void};
 const reasonLabels={count_short:'实点短款，已复点',count_over:'实点长款，已复点',other:'其他差异，已复点'};
@@ -73,6 +73,7 @@ function ClosedHistory({view,role,refresh}:{view:IdentityView;role:string;refres
         {r.actorId&&r.actorId!==r.ownerId&&<small>实际办理员工编号 {r.actorId} · 原当班人已失去资格</small>}{r.successorId&&<small>接班员工编号 {r.successorId}</small>}
         <Pair label="班次净实收" value={yuan(r.netCents)}/><Pair label="应有现金 / 实点" value={yuan(r.expectedCashCents)+' / '+yuan(r.countedCashCents)}/>
         <Pair label="长短款（实点 − 应有）" value={yuan(r.varianceCents)}/>
+        {validSummary(r.summary??null)&&<ChannelSummary sum={r.summary!}/>}
         <ShiftDetailPanel view={view} role={role} shiftId={r.shiftId}/>
       </li>)}</ul>)}
       <div className="c09-op-inline">{cursor&&<button type="button" onClick={()=>setCursor(null)}>回到第一页</button>}

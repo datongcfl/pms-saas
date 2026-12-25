@@ -23,8 +23,11 @@ test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, 
   await panel.getByLabel('问题描述').fill('B09 界面提交的合成反馈');
   await panel.getByLabel('页面错误信息').fill('synthetic UI error');
   await panel.getByLabel('截图').setInputFiles({name:'ui-shot.png',mimeType:'image/png',buffer:Buffer.from(PNG,'base64')});
+  let dropped=false;
+  await deskPage.route('**/properties/*/feedback*',async route=>{if(route.request().method()==='POST'&&!dropped){dropped=true;await route.fetch();await route.abort();}else await route.continue();});
   await panel.getByTestId('b08-feedback-submit').click();
   await panel.getByTestId('b08-feedback-notice').waitFor({timeout:15000});
+  await panel.getByTestId('b08-feedback-submit').click();
   await panel.getByTestId('b08-feedback-notice').filter({hasText:'反馈已提交'}).waitFor({timeout:15000});
   await panel.getByText('B09 界面提交的合成反馈').waitFor();
   const row=(await f.root.query('SELECT id FROM pms_app.feedback_reports WHERE description=$1',['B09 界面提交的合成反馈'])).rows[0];assert.ok(row);
@@ -46,6 +49,7 @@ test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, 
   await eventual(async()=>{const r=await f.root.query('SELECT status,admin_note FROM pms_app.feedback_reports WHERE id=$1',[row.id]);return r.rows[0].status==='in_progress'&&r.rows[0].admin_note==='B09 已核对，处理中';},'admin status was not saved',10000);
   const [zip]=await Promise.all([adminPage.waitForEvent('download'),adminPage.getByTestId('b08-archive-download').click()]);
   assert.match(zip.suggestedFilename(),/\.zip$/);
+  await adminPanel.getByTestId('b08-feedback-notice').filter({hasText:'共 1 张'}).waitFor();
   await adminPage.getByRole('button',{name:'关闭操作'}).click();
   await adminPage.getByTestId('b06-open').click();
   await adminPage.getByTestId('b08-export-panel').waitFor({timeout:15000});

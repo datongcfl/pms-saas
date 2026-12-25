@@ -37,10 +37,16 @@ export async function downloadAttachment(view: IdentityView, role: string, attac
     { role, selectionVersion: String(view.selectionVersion) });
   save(blob, attachment.originalName);
 }
-export async function downloadArchive(view: IdentityView, role: string) {
-  const blob = await file('/properties/' + encodeURIComponent(view.selected!.property_id) + '/feedback/screenshots/archive',
-    { role, selectionVersion: String(view.selectionVersion) });
+export async function downloadArchive(view: IdentityView, role: string): Promise<number> {
+  const stamp = boundary().stamp;
+  const response = await fetch(API_ROOT + '/properties/' + encodeURIComponent(view.selected!.property_id) + '/feedback/screenshots/archive?' +
+    new URLSearchParams({ role, selectionVersion: String(view.selectionVersion) }), { credentials: 'same-origin', cache: 'no-store' });
+  if (!response.ok) throw await errorCode(response);
+  const count = Number(response.headers.get('X-Archive-Count'));
+  const blob = await response.blob();
+  if (boundary().stamp !== stamp || boundary().pending) throw new ClientIdentityError(409, 'STORE_SELECTION_CHANGED');
   save(blob, '反馈截图归档.zip');
+  return Number.isSafeInteger(count) && count >= 0 ? count : 0;
 }
 export function readFileBase64(input: File): Promise<string> {
   return new Promise((resolve, reject) => {

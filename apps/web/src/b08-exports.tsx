@@ -3,17 +3,19 @@ import type { IdentityView } from './identity-client.js';
 import { c09Request, operationMessage } from './c09-finance.js';
 import { downloadAttachment, type ExportItem, type ExportReceipt } from './b08-client.js';
 
-type Props = { view: IdentityView; role: 'admin' | 'manager'; kind: 'operating' | 'channel'; from: string; to: string; scope: 'store' | 'group' };
+type Props = { view: IdentityView; role: 'admin' | 'manager'; kind: 'operating' | 'channel'; from: string; to: string; scope: 'store' | 'group'; channel?: string };
 type ExportPage = { items: ExportItem[] };
 const kindName = { operating: '经营报表', channel: '渠道核账' } as const;
 
-export function B08ExportsPanel({ view, role, kind, from, to, scope }: Props) {
-  const signature = JSON.stringify([view.id, view.selected?.tenant_id, view.selected?.property_id, view.selectionVersion, role, kind, from, to, scope]);
-  const [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
+export function B08ExportsPanel({ view, role, kind, from, to, scope, channel = '' }: Props) {
+  const signature = JSON.stringify([view.id, view.selected?.tenant_id, view.selected?.property_id, view.selectionVersion, role, kind, from, to, scope, channel]);
+  const [busySig, setBusySig] = useState<string | null>(null), [notice, setNotice] = useState('');
   const [receipt, setReceipt] = useState<ExportReceipt | null>(null), [reload, setReload] = useState(0);
   const [listed, setListed] = useState<{ key: string; items?: ExportItem[]; error?: boolean }>({ key: '' });
   const pending = useRef<{ signature: string; value: string } | null>(null);
-  useEffect(() => { setReceipt(null); setNotice(''); }, [signature]);
+  const request = useRef<AbortController | null>(null), latestSignature = useRef(signature); latestSignature.current = signature;
+  const busy = busySig === signature;
+  useEffect(() => { request.current?.abort(); request.current = null; setReceipt(null); setNotice(''); setBusySig(null); }, [signature]);
   useEffect(() => {
     const controller = new AbortController(), key = signature + ':' + reload;
     void c09Request<ExportPage>(view, '/exports?role=' + encodeURIComponent(role), { signal: controller.signal })
@@ -23,14 +25,17 @@ export function B08ExportsPanel({ view, role, kind, from, to, scope }: Props) {
   }, [signature, reload]);
   async function run() {
     if (busy || scope === 'group') return;
-    setBusy(true); setNotice('');
+    const sig = signature, controller = new AbortController();
+    request.current?.abort(); request.current = controller; setBusySig(sig); setNotice('');
     if (pending.current?.signature !== signature) pending.current = { signature, value: crypto.randomUUID() };
     try {
       const result = await c09Request<ExportReceipt>(view, kind === 'operating' ? '/exports/operating' : '/exports/channel', {
-        body: { role, from, to }, op: pending.current.value,
+        signal: controller.signal, body: { role, from, to, ...(kind === 'channel' && channel ? { channel } : {}) }, op: pending.current.value,
       });
+      if (latestSignature.current !== sig) return;
       pending.current = null; setReceipt(result); setNotice('导出文件已生成，请在下方下载。'); setReload(value => value + 1);
-    } catch (error) { setNotice(operationMessage(error)); } finally { setBusy(false); }
+    } catch (error) { if (latestSignature.current === sig) setNotice(operationMessage(error)); }
+    finally { if (latestSignature.current === sig) setBusySig(null); if (request.current === controller) request.current = null; }
   }
   async function download(attachment: { id: string; originalName: string }) {
     setNotice('');

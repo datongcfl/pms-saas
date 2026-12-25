@@ -59,6 +59,7 @@ export function B08Feedback({ view, role }: Props) {
   const [relatedRef, setRelatedRef] = useState(''), [lastError, setLastError] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const op = useRef<{ signature: string; value: string } | null>(null);
+  const uploaded = useRef<{ signature: string; ids: string[] } | null>(null);
   const scopeKey = [view.id, view.selected?.tenant_id, view.selected?.property_id, view.selectionVersion, role].join(':');
   const key = scopeKey + ':' + (cursor ?? '') + ':' + revision;
   useEffect(() => {
@@ -81,15 +82,17 @@ export function B08Feedback({ view, role }: Props) {
     setBusy(true); setNotice('');
     const signature = JSON.stringify([description, pageName, relatedRef, lastError, files.map(file => [file.name, file.size, file.type])]);
     if (op.current?.signature !== signature) op.current = { signature, value: crypto.randomUUID() };
+    if (uploaded.current?.signature !== signature) uploaded.current = { signature, ids: [] };
     try {
-      const attachmentIds: string[] = [];
-      for (const file of files) {
+      const attachmentIds = uploaded.current.ids;
+      for (const [index, file] of files.entries()) {
+        if (attachmentIds[index]) continue;
         const dataBase64 = await readFileBase64(file);
-        const uploaded = await c09Request<Attachment>(view, '/attachments', { body: { role, originalName: file.name, mimeType: file.type || 'application/octet-stream', dataBase64 } });
-        attachmentIds.push(uploaded.id);
+        const attachment = await c09Request<Attachment>(view, '/attachments', { body: { role, originalName: file.name, mimeType: file.type || 'application/octet-stream', dataBase64 } });
+        attachmentIds[index] = attachment.id;
       }
       await c09Request(view, '/feedback', { body: { role, description, pageName, relatedRef, lastError, appVersion: 'web-b09', attachmentIds }, op: op.current.value });
-      op.current = null; setDescription(''); setRelatedRef(''); setLastError(''); setFiles([]);
+      op.current = null; uploaded.current = null; setDescription(''); setRelatedRef(''); setLastError(''); setFiles([]);
       form.reset(); setNotice('反馈已提交，我们会按本店处理流程跟进。'); setRevision(value => value + 1);
     } catch (error) { setNotice(message(error)); } finally { setBusy(false); }
   }
@@ -110,7 +113,7 @@ export function B08Feedback({ view, role }: Props) {
       </form>
     </div>
     <div className="c09-op-card">
-      <div className="c09-row"><h3>{admin ? '本店问题反馈' : '我的问题反馈'}</h3>{admin && <button type="button" data-testid="b08-archive-download" onClick={async () => { try { setNotice(''); await downloadArchive(view, role); setNotice('截图归档已开始下载。'); } catch (error) { setNotice(message(error)); } }}>下载截图归档</button>}</div>
+      <div className="c09-row"><h3>{admin ? '本店问题反馈' : '我的问题反馈'}</h3>{admin && <button type="button" data-testid="b08-archive-download" onClick={async () => { try { setNotice(''); const count = await downloadArchive(view, role); setNotice('截图归档已开始下载，共 ' + count + ' 张。'); } catch (error) { setNotice(message(error)); } }}>下载截图归档</button>}</div>
       {page.key !== key && <p role="status">正在读取反馈记录…</p>}
       {page.key === key && page.error && <p role="alert">{page.error} <button type="button" onClick={() => setRevision(value => value + 1)}>重试</button></p>}
       {rows && rows.length === 0 && <p>暂无反馈记录。</p>}
