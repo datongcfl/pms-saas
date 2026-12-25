@@ -1,0 +1,100 @@
+name: Agent Handoff Labels
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize, converted_to_draft]
+  issue_comment:
+    types: [created]
+
+concurrency:
+  group: agent-handoff-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+permissions:
+  pull-requests: write
+  issues: write
+
+jobs:
+  sync-handoff-label:
+    runs-on: ubuntu-latest
+    if: >-
+      (
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.actor == 'datongcfl'
+      ) || (
+        github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request &&
+        github.actor == 'datongcfl' &&
+        github.event.comment.author_association == 'OWNER'
+      )
+    steps:
+      - name: Sync agent handoff labels
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const ALL = [
+              'agent:ready-for-review',
+              'agent:reviewing',
+              'agent:changes-requested',
+              'agent:approved',
+            ];
+
+            async function setOnly(issue_number, targetLabel) {
+              const { data: current } = await github.rest.issues.listLabelsOnIssue({
+                owner,
+                repo,
+                issue_number,
+              });
+              const names = new Set(current.map((l) => l.name));
+              for (const name of ALL) {
+                if (name !== targetLabel && names.has(name)) {
+                  try {
+                    await github.rest.issues.removeLabel({ owner, repo, issue_number, name });
+                  } catch (err) {
+                    if (err.status !== 404) throw err;
+                  }
+                }
+              }
+              if (targetLabel && !names.has(targetLabel)) {
+                await github.rest.issues.addLabels({
+                  owner,
+                  repo,
+                  issue_number,
+                  labels: [targetLabel],
+                });
+              }
+            }
+
+            if (context.eventName === 'pull_request') {
+              const pr = context.payload.pull_request;
+              const action = context.payload.action;
+              if (action === 'converted_to_draft' || pr.draft) {
+                await setOnly(pr.number, null);
+                core.info(`PR #${pr.number} is draft; cleared ready/reviewing/approved labels.`);
+                return;
+              }
+              // Non-draft PR opened, reopened, marked ready, or pushed with a new commit:
+              // invalidate any stale approval/changes-requested and queue for SHA-bound review.
+              await setOnly(pr.number, 'agent:ready-for-review');
+              core.info(`PR #${pr.number} (${pr.head.sha.slice(0, 8)}) labeled agent:ready-for-review.`);
+              return;
+            }
+
+            if (context.eventName === 'issue_comment') {
+              const issue_number = context.payload.issue.number;
+              const firstLine = (context.payload.comment.body || '').trim().split(/\r?\n/)[0].trim();
+              if (firstLine === '/ready') {
+                const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
+                if (pr.state !== 'open' || pr.draft) {
+                  core.info(`PR #${issue_number} is closed or draft; ignoring /ready.`);
+                  return;
+                }
+                await setOnly(issue_number, 'agent:ready-for-review');
+                core.info(`Owner command /ready applied agent:ready-for-review on PR #${issue_number}.`);
+              } else if (firstLine === '/pause-review') {
+                await setOnly(issue_number, null);
+                core.info(`Owner command /pause-review cleared agent labels on PR #${issue_number}.`);
+              }
+            }
