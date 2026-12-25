@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { IdentityView } from './identity-client.js';
+import { ClientIdentityError, type IdentityView } from './identity-client.js';
 import { c09Request, operationMessage } from './c09-finance.js';
 import { downloadArchive, downloadAttachment, readFileBase64, type Attachment, type FeedbackItem, type FeedbackPage } from './b08-client.js';
 
@@ -7,6 +7,9 @@ type Props = { view: IdentityView; role: string };
 type PendingFeedback = { op: string; description: string; pageName: string; relatedRef: string; lastError: string; attachmentIds: string[] };
 const statuses: Record<string, string> = { pending: '待处理', in_progress: '处理中', resolved: '已解决' };
 const message = (value: unknown) => operationMessage(value);
+const definiteRejection = (value: unknown) => value instanceof ClientIdentityError
+  && [400, 401, 403, 404, 409, 413, 422].includes(value.status)
+  && !['STORE_SELECTION_CHANGED', 'OPERATION_CONFLICT', 'REQUEST_FAILED'].includes(value.code);
 
 function FeedbackRow({ item, view, role, onChanged, onMessage }: { item: FeedbackItem; view: IdentityView; role: string; onChanged: () => void; onMessage: (value: string) => void }) {
   const admin = role === 'admin';
@@ -62,6 +65,8 @@ export function B08Feedback({ view, role }: Props) {
   const op = useRef<{ signature: string; value: string } | null>(null);
   const uploaded = useRef<{ signature: string; ids: string[] } | null>(null);
   const scopeKey = [view.id, view.selected?.tenant_id, view.selected?.property_id, view.selectionVersion, role].join(':');
+  const scopeRef = useRef(scopeKey); scopeRef.current = scopeKey;
+  const formRef = useRef<HTMLFormElement>(null);
   const pendingKey = 'pms.b08.feedback.pending.v1:' + scopeKey;
   const [pending, setPending] = useState<PendingFeedback | null>(null);
   const key = scopeKey + ':' + (cursor ?? '') + ':' + revision;
@@ -75,6 +80,8 @@ export function B08Feedback({ view, role }: Props) {
   }, [key]);
   useEffect(() => {
     setCursor(null);
+    setBusy(false); setNotice(''); setDescription(''); setPageName('前台工作台'); setRelatedRef(''); setLastError(''); setFiles([]);
+    op.current = null; uploaded.current = null;
     try { const raw = sessionStorage.getItem(pendingKey); const parsed = raw ? JSON.parse(raw) as PendingFeedback : null;
       if (parsed && typeof parsed.op === 'string' && Array.isArray(parsed.attachmentIds)) setPending(parsed); else setPending(null);
     } catch { setPending(null); }
@@ -82,13 +89,20 @@ export function B08Feedback({ view, role }: Props) {
   function clearPending() { try { sessionStorage.removeItem(pendingKey); } catch { /* storage unavailable */ } setPending(null); }
   async function retryPending() {
     if (!pending || busy) return;
+    const startScope = scopeKey;
     setBusy(true); setNotice('');
     try {
       await c09Request(view, '/feedback', { body: { role, description: pending.description, pageName: pending.pageName,
         relatedRef: pending.relatedRef, lastError: pending.lastError, appVersion: 'web-b09', attachmentIds: pending.attachmentIds }, op: pending.op });
+      if (scopeRef.current !== startScope) return;
       clearPending(); op.current = null; uploaded.current = null; setRevision(value => value + 1);
+      setDescription(''); setRelatedRef(''); setLastError(''); setFiles([]); formRef.current?.reset();
       setNotice('反馈已提交，我们会按本店处理流程跟进。');
-    } catch (error) { setNotice(message(error)); } finally { setBusy(false); }
+    } catch (error) {
+      if (scopeRef.current !== startScope) return;
+      if (definiteRejection(error)) clearPending();
+      setNotice(message(error));
+    } finally { if (scopeRef.current === startScope) setBusy(false); }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -98,6 +112,7 @@ export function B08Feedback({ view, role }: Props) {
     if (!description.trim()) { setNotice('请填写问题描述。'); return; }
     if (files.length > 5) { setNotice('最多上传 5 张截图。'); return; }
     if (files.some(file => file.size > 5 * 1024 * 1024)) { setNotice('每张截图不能超过 5 MiB。'); return; }
+    const startScope = scopeKey;
     setBusy(true); setNotice('');
     const signature = JSON.stringify([description, pageName, relatedRef, lastError, files.map(file => [file.name, file.size, file.type, file.lastModified])]);
     if (op.current?.signature !== signature) op.current = { signature, value: crypto.randomUUID() };
@@ -108,15 +123,23 @@ export function B08Feedback({ view, role }: Props) {
         if (attachmentIds[index]) continue;
         const dataBase64 = await readFileBase64(file);
         const attachment = await c09Request<Attachment>(view, '/attachments', { body: { role, originalName: file.name, mimeType: file.type || 'application/octet-stream', dataBase64 } });
+        if (scopeRef.current !== startScope) return;
         attachmentIds[index] = attachment.id;
       }
+      if (scopeRef.current !== startScope) return;
       const record: PendingFeedback = { op: op.current.value, description, pageName, relatedRef, lastError, attachmentIds: [...attachmentIds] };
-      sessionStorage.setItem(pendingKey, JSON.stringify(record)); setPending(record);
+      try { sessionStorage.setItem(pendingKey, JSON.stringify(record)); } catch { /* in-memory pending only if storage is unavailable */ }
+      setPending(record);
       await c09Request(view, '/feedback', { body: { role, description, pageName, relatedRef, lastError, appVersion: 'web-b09', attachmentIds }, op: record.op });
+      if (scopeRef.current !== startScope) return;
       clearPending();
       op.current = null; uploaded.current = null; setDescription(''); setRelatedRef(''); setLastError(''); setFiles([]);
       form.reset(); setNotice('反馈已提交，我们会按本店处理流程跟进。'); setRevision(value => value + 1);
-    } catch (error) { setNotice(message(error)); } finally { setBusy(false); }
+    } catch (error) {
+      if (scopeRef.current !== startScope) return;
+      if (definiteRejection(error)) clearPending();
+      setNotice(message(error));
+    } finally { if (scopeRef.current === startScope) setBusy(false); }
   }
   const rows = page.key === key ? page.data?.items : undefined;
   return <section data-testid="b08-feedback" aria-label="问题反馈">
@@ -128,7 +151,7 @@ export function B08Feedback({ view, role }: Props) {
         <button type="button" data-testid="b08-feedback-retry" disabled={busy} onClick={() => void retryPending()}>重试提交 / 查回</button>
         <button type="button" data-testid="b08-feedback-discard" disabled={busy} onClick={() => { clearPending(); op.current = null; uploaded.current = null; }}>放弃待确认并新填</button>
       </div>}
-      <form onSubmit={submit} aria-label="提交问题反馈">
+      <form ref={formRef} onSubmit={submit} aria-label="提交问题反馈">
         <label>问题描述 <textarea aria-label="问题描述" required maxLength={300} value={description} disabled={busy} onChange={e => setDescription(e.target.value)} /></label>
         <label>所在页面 <input aria-label="所在页面" required maxLength={80} value={pageName} disabled={busy} onChange={e => setPageName(e.target.value)} /></label>
         <label>关联订单或房号（可选） <input aria-label="关联订单或房号" maxLength={100} value={relatedRef} disabled={busy} onChange={e => setRelatedRef(e.target.value)} /></label>

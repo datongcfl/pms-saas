@@ -56,3 +56,8 @@ export function readFileBase64(input: File): Promise<string> {
     reader.readAsDataURL(input);
   });
 }
+export async function downloadShiftCsv(view: IdentityView, role: string, shiftId: string) {
+  const blob = await file('/properties/' + encodeURIComponent(view.selected!.property_id) + '/shifts/' + encodeURIComponent(shiftId) + '/export',
+    { role, selectionVersion: String(view.selectionVersion) });
+  save(blob, 'shift-' + shiftId + '.csv');
+}

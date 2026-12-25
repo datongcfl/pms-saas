@@ -12,9 +12,8 @@ const validDay = (day: string) => { if (!dateRe.test(day)) return false; try { r
 // "Arrivals" uses the frozen arrival date; "departures" uses the settlement
 // business day. Both are counts, never inferred from the current room status.
 export async function frontdeskOverview(database: Database, s: Scope, day: string) {
-  if (!validDay(day) || !s.activeRole || !(bookingRoles as readonly string[]).includes(s.activeRole)) {
-    throw fail(422, 'INVALID_DAY');
-  }
+  if (!s.activeRole || !(bookingRoles as readonly string[]).includes(s.activeRole)) throw fail(403, 'STORE_ROLE_REQUIRED');
+  if (!validDay(day)) throw fail(422, 'INVALID_DAY');
   const base = await withEmployeeScope(database, s, async tx => {
     await tx.query("SELECT set_config('pms.active_role',$1,true)", [s.activeRole]);
     const counts = await tx.query(`SELECT

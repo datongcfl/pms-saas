@@ -3,6 +3,7 @@ import { type IdentityView } from './identity-client.js';
 import { c09CommitEvent, c09OperationStorageKey, c09ScopeKey, c09Request, methods, operationMessage, useC09Command, yuan, yuanToCents } from './c09-finance.js';
 import { Load, Pair, useC09Read } from './c09-operations.js';
 import { hotelMinute } from './b01-time.js';
+import { downloadShiftCsv } from './b08-client.js';
 
 type StaffOption={userId:string;label:string};
 type MethodTotals={method:string;receivedCents:number;refundedCents:number;netCents:number;count:number};
@@ -86,7 +87,9 @@ type ShiftDetailLine={folioId:string;reservationId:string;roomId:string;category
 type ShiftDetailData={shiftId:string;businessDay:string;closedAt:string;ownerId:string;actorId:string;successorId:string|null;lines:ShiftDetailLine[]};
 function ShiftDetailPanel({view,role,shiftId}:{view:IdentityView;role:string;shiftId:string}){
   const [open,setOpen]=useState(false),[data,setData]=useState<ShiftDetailData|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState('');
+  const [downloading,setDownloading]=useState(false),[downloadError,setDownloadError]=useState('');
   useEffect(()=>{
+    setData(null); setDownloadError('');
     if(!open)return;
     const controller=new AbortController();setLoading(true);setError('');
     void c09Request<ShiftDetailData>(view,'/shifts/'+encodeURIComponent(shiftId)+'?role='+encodeURIComponent(role),{signal:controller.signal})
@@ -94,7 +97,10 @@ function ShiftDetailPanel({view,role,shiftId}:{view:IdentityView;role:string;shi
     return()=>controller.abort();
   },[open,shiftId,role,view.selectionVersion,view.selected?.property_id]);
   if(!open)return <button type="button" data-testid={'b05-detail-open-'+shiftId} onClick={()=>setOpen(true)}>查看班次明细</button>;
-  const href='/api/saas/v1/properties/'+encodeURIComponent(view.selected!.property_id)+'/shifts/'+encodeURIComponent(shiftId)+'/export?'+new URLSearchParams({role,selectionVersion:String(view.selectionVersion)});
+  async function exportCsv(){
+    if(downloading)return; setDownloading(true); setDownloadError('');
+    try{await downloadShiftCsv(view,role,shiftId);}catch(e){setDownloadError(operationMessage(e));}finally{setDownloading(false);}
+  }
   return <div className="c09-op-card" data-testid="b05-shift-detail">
     <div className="c09-row"><b>本班逐笔归集明细</b><button type="button" onClick={()=>setOpen(false)}>收起明细</button></div>
     {loading&&!data&&<p role="status">正在读取班次明细…</p>}
@@ -105,7 +111,8 @@ function ShiftDetailPanel({view,role,shiftId}:{view:IdentityView;role:string;shi
         <table><thead><tr>{['发生时间','类别','支付方式','金额','订单ID','房间ID'].map(x=><th key={x} scope="col">{x}</th>)}</tr></thead>
           <tbody>{data.lines.map(line=><tr key={line.folioId}><th scope="row">{hotelMinute(line.createdAt)}</th><td>{line.category}</td><td>{line.method??'内部结转'}</td>
             <td>{yuan(line.cents)}</td><td>{line.reservationId}</td><td>{line.roomId}</td></tr>)}</tbody></table></div>}
-      <p><a href={href} data-testid="b05-shift-export">下载本班明细（CSV）</a></p>
+      <p><button type="button" disabled={downloading} data-testid="b05-shift-export" onClick={()=>void exportCsv()}>{downloading?'正在导出…':'下载本班明细（CSV）'}</button></p>
+      {downloadError&&<p role="alert" data-testid="b05-shift-export-error">{downloadError}</p>}
     </>}
   </div>;
 }

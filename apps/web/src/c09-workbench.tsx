@@ -427,10 +427,6 @@ function HistoryPanel({url,search,onOpen}:{url:string;search:string;onOpen:(orde
   </section>;
 }
 interface OwnerStore {propertyId:string;displayName:string;businessDay:string|null;occupied:number;dirty:number;roomCount:number;externalCents:number|null}
-function LiveSummary({url}:{url:string}){
-  const [open,setOpen]=useState(false);
-  return <details className="b06-live" onToggle={e=>setOpen(e.currentTarget.open)}><summary>查看各店当前营业日实收（未结）</summary>{open&&<OwnerSummary url={url}/>}</details>;
-}
 function OwnerSummary({url}:{url:string}){
   const [data,setData]=useState<OwnerStore[]|null>(null);
   const [error,setError]=useState(false);

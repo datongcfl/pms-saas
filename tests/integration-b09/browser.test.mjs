@@ -7,6 +7,8 @@ import {preview,begin,hand,PASS} from '../integration-b05/fixture.mjs';
 
 test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, archives and exports',{timeout:240000},async t=>{
   const f=await full(t),s=f.stores[0];
+  const noRole=await s.admin.get('shifts/overview',{day:s.day});
+  assert.equal(noRole.status,403);assert.equal(noRole.data.code,'STORE_ROLE_REQUIRED');
   await begin(s.admin,0,'admin');
   const orderId=await s.book(s.room,s.day,'2027-04-11','B09-OVERVIEW-1');
   await checkIn(s.admin,orderId,s.room,{roomPaymentCents:100,roomPaymentMethod:'cash'});
@@ -39,6 +41,20 @@ test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, 
   const attachment=(await f.root.query('SELECT id,original_name FROM pms_app.attachments WHERE feedback_id=$1',[row.id])).rows[0];assert.equal(attachment.original_name,'ui-shot.png');
   const [download]=await Promise.all([deskPage.waitForEvent('download'),panel.getByTestId('b08-download-'+attachment.id).click()]);
   assert.equal(download.suggestedFilename(),'ui-shot.png');
+  await panel.getByLabel('问题描述').fill('B09 校验拒绝不锁死');
+  await panel.getByLabel('所在页面').fill('   ');
+  await panel.getByTestId('b08-feedback-submit').click();
+  await panel.getByTestId('b08-feedback-notice').filter({hasText:'请填写问题描述、所在页面和有效内容。'}).waitFor({timeout:15000});
+  assert.equal(await panel.getByTestId('b08-feedback-pending').count(),0);
+  assert.equal(await panel.getByTestId('b08-feedback-submit').isEnabled(),true);
+  await panel.getByLabel('所在页面').fill('前台工作台');
+  await panel.getByLabel('问题描述').fill('B09 退出后草稿不得残留');
+  dropped=false;
+  await panel.getByTestId('b08-feedback-submit').click();
+  await panel.getByTestId('b08-feedback-pending').waitFor({timeout:15000});
+  await deskPage.getByRole('dialog').getByRole('button',{name:'退出登录'}).click();
+  await deskPage.waitForFunction(()=>!document.querySelector('[data-testid="b08-feedback"]'));
+  assert.equal(await deskPage.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith('pms.b08.feedback.pending.v1:')).length),0);
   await deskPage.close();
 
   const adminPage=await f.browser.newPage({viewport:{width:1440,height:900}});
@@ -47,9 +63,10 @@ test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, 
   await adminPage.getByTestId('b08-feedback-open').click();
   const adminPanel=adminPage.getByTestId('b08-feedback');await adminPanel.waitFor();
   await adminPanel.getByText('B09 界面提交的合成反馈').waitFor();
-  await adminPanel.getByLabel('处理状态').selectOption('in_progress');
-  await adminPanel.getByLabel('处理备注').fill('B09 已核对，处理中');
-  await adminPanel.getByTestId('b08-save-status-'+row.id).click();
+  const adminRow=adminPanel.getByTestId('b08-feedback-'+row.id);
+  await adminRow.getByLabel('处理状态').selectOption('in_progress');
+  await adminRow.getByLabel('处理备注').fill('B09 已核对，处理中');
+  await adminRow.getByTestId('b08-save-status-'+row.id).click();
   await adminPanel.getByText('处理状态已保存。').waitFor({timeout:15000});
   await eventual(async()=>{const r=await f.root.query('SELECT status,admin_note FROM pms_app.feedback_reports WHERE id=$1',[row.id]);return r.rows[0].status==='in_progress'&&r.rows[0].admin_note==='B09 已核对，处理中';},'admin status was not saved',10000);
   const [zip]=await Promise.all([adminPage.waitForEvent('download'),adminPage.getByTestId('b08-archive-download').click()]);
@@ -76,6 +93,13 @@ test('B09 feedback UI: staff submits and downloads a screenshot; admin handles, 
   await adminPage.getByTestId('b05-detail-open-'+shiftId).click();
   const detail=adminPage.getByTestId('b05-shift-detail');await detail.waitFor();
   await detail.getByText('本班逐笔归集明细').waitFor();
+  let exportFailed=false;
+  await adminPage.route('**/shifts/*/export*',async route=>{if(!exportFailed){exportFailed=true;await route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({code:'STORE_SELECTION_CHANGED'})});}else await route.continue();});
+  const pathBefore=new URL(adminPage.url()).pathname;
+  await detail.getByTestId('b05-shift-export').click();
+  const exportError=detail.getByTestId('b05-shift-export-error');await exportError.waitFor({timeout:15000});
+  assert.ok((await exportError.innerText()).length>0);
+  assert.equal(new URL(adminPage.url()).pathname,pathBefore);
   const [csv]=await Promise.all([adminPage.waitForEvent('download'),detail.getByTestId('b05-shift-export').click()]);
   assert.equal(csv.suggestedFilename(),'shift-'+shiftId+'.csv');
   const csvText=await (await import('node:fs/promises')).readFile(await csv.path(),'utf8');
