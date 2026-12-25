@@ -2,6 +2,7 @@ import { allowLocalC01Verification, allowLocalC02Verification, readConfig, start
 import { openDatabase, databaseVersion } from '../../../packages/storage/src/postgres.js';
 
 import { consumeNext } from '../../../packages/storage/src/outbox.js';
+import { processAttachmentDeletion } from '../../../packages/storage/src/b08-feedback.js';
 
 function scopes(value = '') {
   return value === '' ? [] : value.split(',').map(pair => {
@@ -42,6 +43,10 @@ async function main(): Promise<void> {
           if (stopped) break;
           try { await consumeNext(database, scope, handlers); }
           catch { console.error('PMS_WORKER_QUEUE_UNAVAILABLE'); }
+          if (version >= '0023') {
+            try { await processAttachmentDeletion(database, scope); }
+            catch { console.error('PMS_WORKER_B08_DELETE_RETRY'); }
+          }
         }
       })().finally(schedule);
     }, 1000);
