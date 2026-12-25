@@ -15,9 +15,22 @@ test('authorized users can open audited results at 1440/1024/390; frontdesk/hous
     await trigger.click();await page.getByTestId('b06-report').waitFor();
     await page.getByTestId('b06-from').fill(DAY);await page.getByTestId('b06-to').fill(DAY);
     if(role==='admin')await page.getByTestId('b06-scope').selectOption('group');
-    const [r]=await Promise.all([page.waitForResponse(x=>x.request().method()==='GET' && x.url().includes('reports/operating')&&x.url().includes(DAY)),page.getByTestId('b06-query').click()]);
-    assert.equal(r.status(),200);const v=await r.json();assert.equal(v.totals.roomRevenueCents,12050);assert.equal(v.stores.length,role==='admin'?2:1);
+    const path=role==='admin'?'/me/reports/operating':'/properties/'+s.scope.propertyId+'/reports/operating';
+    const exactQuery=x=>{const u=new URL(x.url());return x.request().method()==='GET'&&u.pathname==='/api/saas/v1'+path&&u.searchParams.get('from')===DAY&&u.searchParams.get('to')===DAY&&u.searchParams.get('role')===role;};
+    const count=role==='admin'?2:1;
+    // Scope selection can auto-query. First wait for that result so the explicit
+    // refresh below observes its own request, not the preceding scope change.
+    await page.getByTestId('b06-result').getByText(new RegExp(count+' 家门店')).waitFor();
+    const [r]=await Promise.all([page.waitForResponse(exactQuery),page.getByTestId('b06-query').click()]);
+    assert.equal(r.status(),200);
     await eventual(async()=>/120\.50/.test(await page.getByTestId('b06-total').innerText()),'employee could not see the actual archived total');
+    assert.match(await page.getByTestId('b06-result').innerText(),new RegExp(count+' 家门店'));
+    // Chromium may discard a prior auto-query's CDP response body. Verify the
+    // same immutable report via the logged-in context's own read: no CDP body
+    // lifetime dependency and no different account, scope, date or write.
+    const read=await ctx.request.get(r.url());
+    try{assert.equal(read.status(),200);const v=await read.json();assert.equal(v.totals.roomRevenueCents,12050);assert.equal(v.stores.length,count);}
+    finally{await read.dispose();}
    }else{assert.equal(await trigger.count(),0);assert.equal(await page.getByTestId('b06-report').count(),0);}
    for(const width of [1440,1024,390]){
     await page.setViewportSize({width,height:860});
