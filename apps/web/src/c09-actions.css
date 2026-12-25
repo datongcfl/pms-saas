@@ -18,3 +18,10 @@
   .c09-op-print {position:fixed;inset:0;align-content:start;overflow:visible}
   .c09-op-print button {display:none}
 }
+
+.b04-ledger {list-style:none;padding:0;margin:0;display:grid;gap:.75rem}
+.b04-ledger li {display:grid;gap:.25rem;min-width:0;padding:.2rem 0 .65rem;border-bottom:1px solid #ebe6dc}
+.b04-ledger li:last-child {border-bottom:none}
+.b04-ledger button {justify-self:start}
+.b04-ledger .c09-op-pair {overflow-wrap:anywhere}
+.b04-id {overflow-wrap:anywhere}

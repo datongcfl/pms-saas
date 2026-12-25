@@ -6,22 +6,23 @@ import { C09Linked, C09Checkout, type C09MemberOption } from './c09-linked.js';
 import './c09-actions.css';
 import {B01PriceAdjustment,B01Convert} from './b01-order-actions.js';
 import {hotelMinute,hotelInput} from './b01-time.js';
+import {B04DailyMisc,B04MiscCharges} from './b04-misc-charges.js';
 import {B02OrderAction,type B02Action} from './b02-order-actions.js';
 
 type Room = { id: string; number: string; typeId: string };
 export type OperationsProps = {
-  view: IdentityView; b01?: boolean; b02?: boolean; businessDay: string; room: Room | null; reservationId: string | null; day: string;
+  view: IdentityView; b01?: boolean; b02?: boolean; b04?:boolean; businessDay: string; room: Room | null; reservationId: string | null; day: string;
   mode: 'room' | 'audit'; onChange: () => void; onDirty: (dirty: boolean) => void; onClose: () => void;
   rooms?: Room[]; boardVersion?:string|null; hourlyThreshold?:string; linkedGroupId?: string | null; reservationOptions?: C09MemberOption[]; canCheckInRoom?:boolean;
 };
 export type Account = { id: string; status: string; roomId: string | null; plannedCents: number; chargedCents: number;
   externalCents: number; roomPaymentCents: number; bookingDepositHeldCents: number; stayDepositHeldCents: number;
-  depositAppliedCents: number; postedBalanceCents: number; earlyCheckoutFeeCents?: number; depositWaived?: boolean; legacyHourly?:boolean; };
+  depositAppliedCents: number; postedBalanceCents: number; miscNetCents?:number; pendingCollectionCents?:number; pendingRefundCents?:number; settlementClosed?:boolean; earlyCheckoutFeeCents?: number; depositWaived?: boolean; legacyHourly?:boolean; };
 export type Entry = { id: string; category: Category; cents: string; method: Method | null; original_id: string | null; transfer_id: string | null };
 type Night = { date: string; cents: number; source?: string };
 type Reservation = { id: string; kind?:string; status: string; revision: number; room_type_id: string; assigned_room_id: string | null;
   begin_at: string; end_at: string; room_locked: boolean; linked_group_id?: string | null; channel: string; channel_order_no: string | null };
-type TaskPanel = B02Action | 'price-adjust' | 'convert' | 'check-in' | 'assign' | 'folio' | 'checkout' | 'linked' | 'receipt';
+type TaskPanel = B02Action | 'misc' | 'price-adjust' | 'convert' | 'check-in' | 'assign' | 'folio' | 'checkout' | 'linked' | 'receipt';
 const reservationPath = (id: string) => '/reservations/' + encodeURIComponent(id);
 const plusDay = (date: string) => date ? new Date(Date.parse(date + 'T00:00:00Z') + 86400000).toISOString().slice(0,10) : '';
 function businessDate(iso: string): string { return new Date(Date.parse(iso) + 28800000).toISOString().slice(0, 10); }
@@ -278,7 +279,7 @@ function LockPrice({row,view,onDirty,onChange}:{row:MissingPrice;view:IdentityVi
     <button type="submit" disabled={cents===null||!confirmed||command.busy||!!command.pending}>确认补锁</button><p role="status">{command.message}</p>
   </form>;
 }
-function Audit({view,businessDay,onDirty,onChange}:OperationsProps) {
+function Audit({view,b04,businessDay,boardVersion,onDirty,onChange}:OperationsProps) {
   const [version,setVersion]=useState(0),[confirmation,setConfirmation]=useState<string|null>(null);
   const preview=useC09Read<AuditPreview>(view,'/night-audit/preview',version);
   const snapshot=preview.data&&preview.data.businessDay>=businessDay?preview.data:null;
@@ -305,6 +306,7 @@ function Audit({view,businessDay,onDirty,onChange}:OperationsProps) {
     <h3>夜审预览</h3><Load results={[preview]} />
     <button type="button" onClick={refresh}>刷新夜审预览</button>
     {preview.data&&!snapshot&&<p role="status">等待当前营业日的夜审预览，暂不能日结。</p>}
+    {b04&&<B04DailyMisc key={businessDay} view={view} day={businessDay} version={boardVersion}/>}
     {snapshot && <Pair label="营业日" value={snapshot.businessDay} />}
     {snapshot?.hourlyPostedCents!==undefined&&<Pair label={'已结钟点房应收（'+(snapshot.hourlyPostedCount??0)+' 单）'} value={yuan(snapshot.hourlyPostedCents)}/>}
     {!!snapshot?.unsettledHourly?.length&&<div className="c09-op-notice" role="alert"><b>有未结钟点房，暂不能日结。</b>
@@ -326,17 +328,20 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
   const {view,reservationId,onDirty,room,onChange}=props;
   const [panel,setPanel]=useState<TaskPanel|null>(null),[reload,setReload]=useState(0);
   const [dirty,setDirty]=useState(false);
+  const [miscSuccess,setMiscSuccess]=useState('');
   const markDirty=(next:boolean)=>{setDirty(next);onDirty(next);};
   const path=reservationPath(reservationId);
-  const order=useC09Read<Reservation>(view,path,reload), account=useC09Read<Account>(view,path+'/account',reload);
+  const order=useC09Read<Reservation>(view,path,reload);
+  const financeVersion=props.b04?JSON.stringify([reload,props.boardVersion]):reload;
+  const account=useC09Read<Account>(view,path+'/account',financeVersion);
   const nights=useC09Read<{status:'captured'|'not_captured';nights?:Night[]}>(view,path+'/nightly-prices',reload);
-  const folio=useC09Read<{entries:Entry[]}>(view,path+'/folio',reload);
+  const folio=useC09Read<{entries:Entry[]}>(view,path+'/folio',financeVersion);
   const res=order.data,acct=account.data;
   const refreshed=()=>{setReload(n=>n+1);onChange();};
   const switchPanel=(next:TaskPanel)=>{
     if (next===panel) return;
     if (dirty && !window.confirm('切换办理步骤会清空这一页尚未提交的录入。继续？')) return;
-    markDirty(false);setPanel(next);
+    markDirty(false);setMiscSuccess('');setPanel(next);
   };
   const hourly=props.b01&&res?.kind==='hourly';
   const b02Panel=panel!==null&&['move','reschedule','extend','cancel','no_show'].includes(panel);
@@ -354,6 +359,7 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
         {res.status==='confirmed' && <><button type="button" onClick={()=>switchPanel('assign')}>单笔排房</button>
           <button type="button" onClick={()=>switchPanel('check-in')}>原单办理入住</button></>}
         {['confirmed','checked_in'].includes(res.status) && <button type="button" onClick={()=>switchPanel('folio')}>客账收退款</button>}
+        {props.b04&&['checked_in','checked_out'].includes(res.status)&&<button type="button" data-testid="b04-misc-open" onClick={()=>switchPanel('misc')}>{res.status==='checked_out'?'杂费明细':'手工杂费'}</button>}
         {res.status==='checked_in' && <button type="button" onClick={()=>switchPanel('checkout')}>退房预览</button>}
         {props.b02&&['confirmed','checked_in'].includes(res.status)&&<button type="button" data-testid="b02-move-open" onClick={()=>switchPanel('move')}>换房</button>}
         {props.b02&&res.kind!=='hourly'&&res.status==='confirmed'&&<button type="button" data-testid="b02-reschedule-open" onClick={()=>switchPanel('reschedule')}>改期</button>}
@@ -372,18 +378,26 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
         action={panel as B02Action} onDirty={markDirty} onChange={refreshed}/>}
     {props.b02&&res?.kind==='hourly'&&['confirmed','checked_in'].includes(res.status)&&!panel&&<p>钟点单不办理跨天改期；超时请核对转全天或退房重开。</p>}
     {props.b02&&res&&['cancelled','no_show'].includes(res.status)&&<p role="status">本单已终结，原占用已释放，不可再次入住或修改。</p>}
+    {panel==='misc'&&miscSuccess&&<p role="status" data-testid="b04-success">{miscSuccess}</p>}
+    {props.b04&&res&&['checked_in','checked_out'].includes(res.status)&&panel==='misc'&&
+      <B04MiscCharges key={[view.selectionVersion,res.id,props.businessDay].join(':')} view={view} day={props.businessDay} orderId={res.id}
+        version={props.boardVersion} writable={res.status==='checked_in'} onDirty={v=>{if(v)setMiscSuccess('');markDirty(v);}}
+        onSuccess={msg=>{setMiscSuccess(msg);markDirty(false);refreshed();}}/>}
     {acct && !panel && <section className="c09-op-card"><h3>冻结价与客账</h3>
       {acct.legacyHourly&&<p role="alert">旧钟点单没有冻结价格，请核对原始凭证。</p>}
-      {props.b01&&!acct.legacyHourly&&<Pair label={hourly?'本单钟点应收':'本单应收（含有效改价）'} value={yuan(acct.plannedCents)}/>}
+      {props.b01&&!acct.legacyHourly&&<Pair label={props.b04?'合同房费（含有效改价，不含杂费）':hourly?'本单钟点应收':'本单应收（含有效改价）'} value={yuan(acct.plannedCents)}/>}
       {nights.data?.nights?.map(n=><Pair key={n.date} label={n.date+' 冻结房价'} value={yuan(n.cents)} />)}
-      <Pair label="客账已发生应收" value={yuan(acct.chargedCents)} /><Pair label="外部实收净额" value={yuan(acct.externalCents)} />
+      <Pair label="客账已发生应收" value={yuan(acct.chargedCents)} />
+      {props.b04&&<Pair label="其中：手工杂费净额" value={yuan(acct.miscNetCents)}/>}
+      <Pair label="外部实收净额" value={yuan(acct.externalCents)} />
       <Pair label="已收房款" value={yuan(acct.roomPaymentCents)} /><Pair label="预订定金在押" value={yuan(acct.bookingDepositHeldCents)} />
       <Pair label="入住押金在押" value={yuan(acct.stayDepositHeldCents)} /><Pair label="已抵扣押金" value={yuan(acct.depositAppliedCents)} />
-      <Pair label="已记账待补 / 待退" value={yuan(Math.max(0,acct.postedBalanceCents))+' / '+yuan(Math.max(0,-acct.postedBalanceCents))} />
+      {acct.settlementClosed&&<Pair label="原退房结算" value="已结清"/>}
+      {acct.settlementClosed?<Pair label="退房后新增待退款（未支付）" value={yuan(acct.pendingRefundCents)}/>:<Pair label="已记账待补 / 待退" value={yuan(Math.max(0,acct.postedBalanceCents))+' / '+yuan(Math.max(0,-acct.postedBalanceCents))} />}
       {acct.depositWaived&&<p>本单已确认免押。</p>}
       {acct.status==='checked_out'&&<p>已退房，原实收保留，不要重复结账。</p>}
     </section>}
-    {res?.status==='checked_out'&&panel&&panel!=='receipt'&&<p className="c09-op-notice" role="status">本单已退房。无需重复结账；原实收可在凭证中核对。</p>}
+    {res?.status==='checked_out'&&panel&&panel!=='receipt'&&panel!=='misc'&&<p className="c09-op-notice" role="status">本单已退房。无需重复结账；原实收可在凭证中核对。</p>}
     {res?.status==='checked_in'&&panel==='check-in'&&<p className="c09-op-notice" role="status">已入住，请勿重复收取押金或房款。</p>}
     {props.b01&&res&&['confirmed','checked_in'].includes(res.status)&&panel==='price-adjust'&&<B01PriceAdjustment view={view} path={path} onDirty={markDirty} onChange={refreshed}/>}
     {hourly&&res?.status==='checked_in'&&panel==='convert'&&<B01Convert view={view} path={path} threshold={props.hourlyThreshold} onDirty={markDirty} onChange={()=>{setPanel(null);refreshed();}}/>}
@@ -399,6 +413,8 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
     {res&&panel==='receipt'&&acct&&folio.data&&<section className="c09-op-card c09-op-print"><h3>客账流水凭证</h3>
       <p>{view.selected?.display_name} · {props.businessDay} · {room?.number??''} 房</p><p>订单号 {res.id}</p>
       <Pair label="外部实收净额" value={yuan(acct.externalCents)} /><Pair label="押金抵扣（不计实收）" value={yuan(acct.depositAppliedCents)} />
+      {props.b04&&<><Pair label="客账已发生应收" value={yuan(acct.chargedCents)} /><Pair label="其中：手工杂费净额（非收款）" value={yuan(acct.miscNetCents)} /></>}
+      {acct.settlementClosed&&<Pair label="原退房已结清 · 后续新增待退款（未支付）" value={yuan(acct.pendingRefundCents)}/>}
       {folio.data.entries.map(e=><Pair key={e.id} label={categories[e.category]+' · '+(e.method?methods[e.method]:'内部结转')} value={yuan(e.cents)} />)}
       <button type="button" onClick={()=>window.print()}>打印本单</button>
     </section>}

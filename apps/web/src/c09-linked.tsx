@@ -9,7 +9,7 @@ import {
 } from './c09-finance.js';
 
 export type C09MemberOption = { id:string; label:string };
-type Quote = { id:string; kind?:'overnight'|'hourly'; businessDay:string; departure:string; chargedCents:number; roomCents:number; depositCents:number;
+type Quote = { id:string; kind?:'overnight'|'hourly'; businessDay:string; departure:string; miscNetCents?:number; chargedCents:number; roomCents:number; depositCents:number;
   balanceCents:number; quoteVersion:string; missingNights:boolean };
 type GroupQuote = { quoteVersion:string; quotes:Quote[] };
 type Txn = { id:string; category:Category; cents:string; method:Method; originalTransactionId:string|null; businessDay:string|null;
@@ -89,7 +89,7 @@ function CheckoutForm({view,ids,entries,roomLabels,groupId,hourly,quotes,quoteVe
       <h4>{roomLabels[q.id]} 房 · {isHourly?'钟点退房':early?'提前离店':'到期退房'}</h4>
       <p>营业日 {q.businessDay} · 原计划离店 {q.departure}</p>
       {q.missingNights&&<p className="c09-op-notice" role="alert">有已住房晚未完成夜审，暂不退房。</p>}
-      <Pair label="已审房费" value={yuan(q.chargedCents)} /><Pair label="预收房款" value={yuan(q.roomCents)} />
+      {q.miscNetCents!==undefined?<><Pair label="已发生应收（含杂费）" value={yuan(q.chargedCents)} /><Pair label="其中：手工杂费净额" value={yuan(q.miscNetCents)} /></>:<Pair label="已审房费" value={yuan(q.chargedCents)} />}<Pair label="预收房款" value={yuan(q.roomCents)} />
       <Pair label="当前在押" value={yuan(q.depositCents)} />
       {early&&<Amount label="提前退房违约金（元，可填 0）" value={fees[q.id]??''} set={v=>{note();setFees({...fees,[q.id]:v});}} />}
       {choices.length>0 && <fieldset><legend>按原渠道退款</legend>
@@ -147,7 +147,11 @@ function GroupFolio({view,group,accounts,entries,roomLabels,ready,onDirty,onChan
   const weight=(id:string)=>{
     if(category!=='room_payment')return 0;
     const a=accounts[id];
-    return a?Math.max(0,a.plannedCents-a.roomPaymentCents):0;
+    if(!a)return 0;
+    // 0018: use the server's current per-room outstanding amount, including
+    // hand-posted charges. Older schemas retain their original allocation.
+    if(a.miscNetCents!==undefined)return Math.max(0,a.pendingCollectionCents??0);
+    return Math.max(0,a.plannedCents-a.roomPaymentCents);
   };
   function proportional(value:string,equal=false) {
     if(!ready)return;
