@@ -4,6 +4,7 @@ import { ClientIdentityError, identityRequest, type IdentityView } from './ident
 import { C09Operations, C09PendingRecovery } from './c09-operations.js';
 import { useC09Command } from './c09-finance.js';
 import {hotelMinute} from './b01-time.js';
+import { B06Reports } from './b06-reports.js';
 import { B05Shifts } from './b05-shifts.js';
 import { B01Settings } from './b01-settings.js';
 import { B03RoomServices,type B03Fault,type B03Cleaning } from './b03-room-services.js';
@@ -22,7 +23,7 @@ type Role = 'frontdesk'|'manager'|'admin'|'housekeeping';
 type Block = {roomId:string;begin:string;end:string;kind:'reserved'|'occupied'|'maintenance'|'cleaning';reservationId?:string};
 interface Board {
   tenantId:string;propertyId:string;businessDay:string|null;begin:string|null;days:number;role:Role;
-  canConfirmClean:boolean;version:string;b01?:true;b02?:true;b03?:true;b04?:true;b05?:true;faults?:B03Fault[];
+  canConfirmClean:boolean;version:string;b01?:true;b02?:true;b03?:true;b04?:true;b05?:true;b06?:true;faults?:B03Fault[];
   floors:{id:string;code:string;display_name:string}[];
   roomTypes:{id:string;code:string;display_name:string}[];
   rooms:Room[];reservations?:Order[];
@@ -252,7 +253,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         {canOperate&&latest?.b05&&<button type="button" data-testid="b05-open" disabled={!day} onClick={()=>choose({kind:'shifts'})}>交接班</button>}
         {(role==='admin'||role==='manager')&&<button type="button" disabled={!latest||!day} onClick={()=>choose({kind:'audit'})}>夜审 / 日核对</button>}
         {role==='admin'&&latest?.b01&&<button type="button" data-testid="b01-settings-open" onClick={()=>choose({kind:'pricing'})}>房价与钟点设置</button>}
-        {role==='admin'&&<button type="button" aria-pressed={tab==='summary'} onClick={()=>setTab('summary')}>门店汇总</button>}
+        {(role==='admin'||(role==='manager'&&latest?.b06))&&<button type="button" data-testid={latest?.b06?'b06-open':undefined} aria-pressed={tab==='summary'} onClick={()=>setTab('summary')}>门店汇总</button>}
       </nav>
       <main className="c09-main">
         <div className="c09-hero">
@@ -306,7 +307,8 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
           {canOperate&&<OrderResults title="未排房订单" orders={orders.filter(o=>o.status==='confirmed'&&!o.assigned_room_id&&(!searchKey||orderSearch(o)))} onOpen={o=>openRoom(orderRoom(o),o.id,day)}/>}
         </>}
         {latest&&canOperate&&tab==='history'&&<HistoryPanel url={prefix+'/history?'+selection} search={searchKey} onOpen={o=>day&&openRoom(orderRoom(o),o.id,day)}/>}
-        {latest&&role==='admin'&&tab==='summary'&&<OwnerSummary url={'/me/summary?'+selection}/>}
+        {latest&&tab==='summary'&&(role==='admin'||role==='manager')&&latest.b06&&<B06Reports view={opsView} role={role} day={day} onDirty={markDirty} onScopeChanged={onScopeChanged}/>}
+        {latest&&role==='admin'&&tab==='summary'&&(latest.b06?<LiveSummary key={selection} url={'/me/summary?'+selection+'&role=admin'}/>:<OwnerSummary url={'/me/summary?'+selection}/>)}
       </main>
       <aside className="c09-queue" aria-label="今日前台待办"><h2>今日待办</h2>{drawer?.kind==='tasks'?null:latest?taskList():<p><small>等待房态确认</small></p>}</aside>
     </div>
@@ -379,6 +381,10 @@ function HistoryPanel({url,search,onOpen}:{url:string;search:string;onOpen:(orde
   </section>;
 }
 interface OwnerStore {propertyId:string;displayName:string;businessDay:string|null;occupied:number;dirty:number;roomCount:number;externalCents:number|null}
+function LiveSummary({url}:{url:string}){
+  const [open,setOpen]=useState(false);
+  return <details className="b06-live" onToggle={e=>setOpen(e.currentTarget.open)}><summary>查看各店当前营业日实收（未结）</summary>{open&&<OwnerSummary url={url}/>}</details>;
+}
 function OwnerSummary({url}:{url:string}){
   const [data,setData]=useState<OwnerStore[]|null>(null);
   const [error,setError]=useState(false);

@@ -1,3 +1,6 @@
+import {reportAccess} from '../../../packages/storage/src/b06-reports.js';
+import {registerB06} from './b06-routes.js';
+import {channelCommands} from '../../../packages/storage/src/b06-channel.js';
 import {registerShiftRoutes} from './b05-routes.js';
 import {listMisc,writeMisc,miscRoles} from '../../../packages/storage/src/b04-misc.js';
 import {registerRoomCare} from './b03-routes.js';
@@ -29,7 +32,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false,b06Ready=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -118,14 +121,14 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     // Hold the identity selection/access row through the scoped catalog
     // transaction, so switch/logout cannot race the authorized command.
     const catalogAccess = (workingRole: (req: Request) => unknown) => <T>(req: Request, version: number, run: (s: {
-      tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; activeRole?: Role;
+      tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; activeRole?: Role;
     }, identity:PoolClient) => Promise<T>, roles:readonly Role[]=['admin'], expectedProperty?:string,wrongPropertyStatus:403|409=409) => identityTransaction(db, async tx => {
       const { s, scope } = await requireStoreRoles(tx, cookie(req), version,roles);
       if (expectedProperty && expectedProperty!==scope.property_id) throw new InventoryError(wrongPropertyStatus,wrongPropertyStatus===403?'SCOPE_DENIED':'STORE_SELECTION_CHANGED');
       const requested=b03Ready?workingRole(req):undefined;
       if(requested!==undefined && (!roles.includes(requested as Role)||!scope.roles.includes(requested as Role)))throw new InventoryError(403,'STORE_ROLE_REQUIRED');
       return run({tenantId: scope.tenant_id, propertyId: scope.property_id, actorId:s.user_id,
-        authorizationVersion:scope.membership_version, propertyVersion:scope.property_version,b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,activeRole:requested as Role|undefined},tx);
+        authorizationVersion:scope.membership_version, propertyVersion:scope.property_version,b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,activeRole:requested as Role|undefined},tx);
     });
     // Bind role semantics at route registration. Never infer a working role from a
     // business field inside the shared store-authorization transaction.
@@ -145,6 +148,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         const value=req.query.selectionVersion;
         return choiceVersion(typeof value==='string'&&/^\d+$/.test(value)?Number(value):NaN);
       };
+      if(b06Ready)registerB06(router,catalogDb,wrap,body,selectedVersion,withWorkingRole);
       if(b05Ready)registerShiftRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,throttle);
       if(b04Ready){
         const base='/properties/:p/reservations/:r/misc-charges';
@@ -221,6 +225,10 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         router.get('/me/summary',wrap(async(req,res)=>{
           res.json(await identityTransaction(db,async tx=>{
             const {s,scope}=await requireStoreRoles(tx,cookie(req),selectedVersion(req),['admin']);
+            // An explicit lesser working role cannot use the old admin summary.
+            // Preserve the pre-0020 input for a single-role admin only.
+            if(b06Ready && req.query.role!=='admin' && (req.query.role!==undefined||scope.roles.length!==1))
+              throw new IdentityError(403,'STORE_ADMIN_REQUIRED');
             const stores=[];
             for(const allowed of (await properties(tx,s.user_id)).filter(v=>v.tenant_id===scope.tenant_id&&v.roles.includes('admin'))){
               const hold=await tx.query('SELECT 1 FROM pms_identity.property_access WHERE tenant_id=$1 AND property_id=$2 AND user_id=$3 AND version=$4 AND enabled FOR SHARE',[allowed.tenant_id,allowed.property_id,s.user_id,allowed.property_version]);
@@ -331,9 +339,10 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
           const b03Roles=b03Ready && Object.hasOwn(roomCareRoles,command)?roomCareRoles[command as keyof typeof roomCareRoles]:null;
           const b04Roles=b04Ready && Object.hasOwn(miscRoles,command)?miscRoles[command as keyof typeof miscRoles]:null;
           const b05Roles=b05Ready&&['shift.open','shift.seal','shift.handover'].includes(command)?bookingRoles:null;
-          if(!b05Roles&&!b04Roles&&!b03Roles&&!(b02Ready&&['b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show'].includes(command))&&!b01Operation&&!(workbenchReady&&(command==='inventory.book'||command==='inventory.assign'))&&command!=='folio.check_in'&&command!=='folio.post'&&!(linkedReady&&(command==='linked.create'||command==='linked.post'||command==='linked.checkout'))&&!(settlementReady&&(command==='stay.checkout'||command==='day.audit'||command==='day.initialize'||command==='night.price_lock'||command==='cleaning.confirm'||command==='cleaning.permission')))throw new InventoryError(422,'INVALID_COMMAND');
-          const roles=b05Roles??b04Roles??b03Roles??(b01Ready&&b01Config?['admin'] as const:command==='day.audit'||command==='night.price_lock'?['admin','manager'] as const:command==='day.initialize'||command==='cleaning.permission'?['admin'] as const:command==='cleaning.confirm'?(b03Ready?b03CleaningRoles:cleaningRoles):bookingRoles);
-          const result=await withWorkingRole(req,selectedVersion(req),scope=>findPropertyCommandResult(catalogDb,scope,{name:command,roles,...(command==='cleaning.confirm'?{authorize:cleaningAuthorization(scope)}:{})},uid(req.params.op)),roles,uid(req.params.p));
+          const b06Roles=b06Ready&&channelCommands.some(c=>c===command)?['admin','manager'] as const:null;
+          if(!b06Roles&&!b05Roles&&!b04Roles&&!b03Roles&&!(b02Ready&&['b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show'].includes(command))&&!b01Operation&&!(workbenchReady&&(command==='inventory.book'||command==='inventory.assign'))&&command!=='folio.check_in'&&command!=='folio.post'&&!(linkedReady&&(command==='linked.create'||command==='linked.post'||command==='linked.checkout'))&&!(settlementReady&&(command==='stay.checkout'||command==='day.audit'||command==='day.initialize'||command==='night.price_lock'||command==='cleaning.confirm'||command==='cleaning.permission')))throw new InventoryError(422,'INVALID_COMMAND');
+          const roles=b06Roles??b05Roles??b04Roles??b03Roles??(b01Ready&&b01Config?['admin'] as const:command==='day.audit'||command==='night.price_lock'?['admin','manager'] as const:command==='day.initialize'||command==='cleaning.permission'?['admin'] as const:command==='cleaning.confirm'?(b03Ready?b03CleaningRoles:cleaningRoles):bookingRoles);
+          const result=await withWorkingRole(req,selectedVersion(req),scope=>findPropertyCommandResult(catalogDb,scope,{name:command,roles,...(b06Roles?{authorize:(tx:PoolClient,r:readonly Role[])=>reportAccess(tx,scope,r)}:{}),...(command==='cleaning.confirm'?{authorize:cleaningAuthorization(scope)}:{})},uid(req.params.op)),roles,uid(req.params.p));
           res.json(result===null?{status:'unknown'}:{status:'completed',result});
         }));
         router.post('/properties/:p/reservations/:r/check-in',wrap(async(req,res)=>{

@@ -41,6 +41,7 @@ export function runPropertyCommand(
   return withEmployeeScope(database, scope, async (tx, roles) => {
     if (!definition.roles.some(role => roles.includes(role))) throw new CommandError('FORBIDDEN');
     await definition.authorize?.(tx,roles);
+    if (scope.b06Ready) await tx.query("SELECT set_config('pms.b06_write_version','0020',true)");
     if (scope.b05Ready) await tx.query("SELECT set_config('pms.b05_write_version','0019',true)");
     if (scope.b04Ready) await tx.query("SELECT set_config('pms.b04_write_version','0018',true)");
     if (scope.b03Ready) await tx.query("SELECT set_config('pms.b03_write_version','0017',true)");

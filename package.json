@@ -34,7 +34,8 @@
     "test:integration:b02": "node --test --test-concurrency=1 tests/integration-b02/*.test.mjs",
     "test:integration:b03": "node --test --test-concurrency=1 tests/integration-b03/*.test.mjs",
     "test:integration:b04": "node --test --test-concurrency=1 tests/integration-b04/*.test.mjs",
-    "test:integration:b05": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b05/*.test.mjs"
+    "test:integration:b05": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b05/*.test.mjs",
+    "test:integration:b06": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b06/*.test.mjs"
   },
   "dependencies": {
     "express": "5.2.1",

@@ -1,0 +1,1 @@
+export function isoDay(s:string) {if(s<'1000-01-01'||!/^\d{4}-\d\d-\d\d$/.test(s))return false; const n=Date.parse(s+'T00:00:00Z');return Number.isFinite(n)&&new Date(n).toISOString().slice(0,10)===s;}

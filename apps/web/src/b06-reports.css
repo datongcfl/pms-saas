@@ -1,0 +1,36 @@
+.b06-report { min-width: 0; margin-block: 0 1.5rem; }
+.b06-report h2,.b06-report h3 { margin-block: 0 .4rem; }
+.b06-report p { margin-block: .45rem .85rem; }
+.b06-report small { color: var(--c09-muted); font-size: 12px; }
+.b06-filters,.b06-entry { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin: 12px 0; }
+.b06-report label { display: grid; gap: 4px; min-width: 0; }
+.b06-report input,.b06-report select { min-width: 0; max-width:100%; }
+.b06-report section + section,.b06-report details { margin-block-start: 14px; }
+.b06-report summary { cursor: pointer; padding: 8px 0; font-weight: 650; }
+.b06-caption { margin: 16px 0 6px; border-block-start: 1px solid var(--c09-line); padding-block-start: 12px; }
+.b06-kpis { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(124px,100%),1fr)); gap: 10px 16px; margin: 12px 0; }
+.b06-kpis>div { min-width: 0; }
+.b06-kpis dt,.b06-report th { font-size: 13px; font-weight: 600; }
+.b06-kpis dd { margin: 2px 0 0; font-size: clamp(16px,2.1vw,24px); font-weight: 650; color: var(--c09-green); line-height: 1.3; overflow-wrap: anywhere; }
+.b06-report th,.b06-report td,.b06-kpis { font-variant-numeric: tabular-nums; }
+.b06-scroll { max-width: 100%; overflow-x:auto; }
+.b06-scroll:focus-visible { outline: 2px solid var(--c09-green); outline-offset:1px; }
+.b06-report table { font-size: 13px; width: 100%; border-collapse: collapse; }
+.b06-report th,.b06-report td { text-align: start; padding: 7px 8px; border-block-end: 1px solid var(--c09-line); white-space: nowrap; }
+.b06-report thead { color: var(--c09-muted); background: var(--c09-white); }
+.b06-entry { border-inline-start: 2px solid var(--c09-line); padding-inline-start: 10px; }
+.b06-report .b06-warning { color: #874812; }
+@media (max-width:500px) {
+ .b06-filters label,.b06-entry label { flex: 1 1 120px; }
+ .b06-filters button,.b06-entry button { width: auto; }
+ .b06-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+.b06-entry fieldset { width:100%; min-width:0; border:0; padding:0; display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr)); }
+.b06-entry legend { padding:0; margin:0 0 6px; font-weight:600; }
+.b06-entry .c09-op-check { display:flex; align-items:center; gap:6px; }
+.b06-scroll details { white-space:normal; min-width:7rem; overflow-wrap:anywhere; }
+.b06-live { border-block-start:1px solid var(--c09-line); padding-top:10px; }
+.b06-live > summary { cursor:pointer; font-weight:600; }
+
+.b06-swipe {display:none;}
+@media(max-width:1100px){.b06-swipe{display:block;}}
