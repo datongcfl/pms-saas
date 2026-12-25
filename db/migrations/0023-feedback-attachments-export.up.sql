@@ -76,6 +76,9 @@ CREATE POLICY b08_attachment_select ON pms_app.attachments FOR SELECT TO pms_web
       AND r.user_id::text=current_setting('pms.actor_id',true) AND r.role='admin')
     )
   ))
+  OR (purpose='report_export' AND current_setting('pms.active_role',true)='admin' AND EXISTS(
+   SELECT 1 FROM pms_app.property_roles r WHERE (r.tenant_id,r.property_id)=(attachments.tenant_id,attachments.property_id)
+    AND r.user_id::text=current_setting('pms.actor_id',true) AND r.role='admin'))
  )
 );
 CREATE POLICY b08_attachment_insert ON pms_app.attachments FOR INSERT TO pms_web_runtime WITH CHECK(
@@ -98,9 +101,11 @@ CREATE TABLE pms_app.report_exports(
  attachment_id uuid NOT NULL,
  requested_by uuid NOT NULL REFERENCES pms_app.users(id),
  operation_id uuid NOT NULL,
+ authorization_version integer NOT NULL CHECK(authorization_version>0),
+ property_version integer NOT NULL CHECK(property_version>0),
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(tenant_id,property_id,id),
- UNIQUE(tenant_id,property_id,requested_by,operation_id),
+ UNIQUE(tenant_id,property_id,requested_by,operation_id,kind),
  FOREIGN KEY(tenant_id,property_id,attachment_id) REFERENCES pms_app.attachments(tenant_id,property_id,id)
 );
 CREATE INDEX b08_exports_property ON pms_app.report_exports(tenant_id,property_id,created_at DESC,id DESC);
@@ -147,6 +152,8 @@ GRANT SELECT,INSERT,UPDATE ON pms_app.attachment_tickets TO pms_web_runtime;
 CREATE TABLE pms_app.attachment_deletion_jobs(
  tenant_id uuid NOT NULL,property_id uuid NOT NULL,id uuid NOT NULL,attachment_id uuid NOT NULL,
  requested_by uuid NOT NULL REFERENCES pms_app.users(id),
+ authorization_version integer NOT NULL CHECK(authorization_version>0),
+ property_version integer NOT NULL CHECK(property_version>0),
  status text NOT NULL DEFAULT 'pending' CHECK(status IN('pending','done','failed')),
  attempts integer NOT NULL DEFAULT 0 CHECK(attempts>=0),
  last_error text,
@@ -156,6 +163,7 @@ CREATE TABLE pms_app.attachment_deletion_jobs(
  FOREIGN KEY(tenant_id,property_id,attachment_id) REFERENCES pms_app.attachments(tenant_id,property_id,id)
 );
 CREATE INDEX b08_deletion_jobs_pending ON pms_app.attachment_deletion_jobs(tenant_id,property_id,status,created_at);
+CREATE UNIQUE INDEX b08_deletion_one_pending ON pms_app.attachment_deletion_jobs(tenant_id,property_id,attachment_id) WHERE status='pending';
 ALTER TABLE pms_app.attachment_deletion_jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE pms_app.attachment_deletion_jobs FORCE ROW LEVEL SECURITY;
 CREATE POLICY b08_deletion_select ON pms_app.attachment_deletion_jobs FOR SELECT TO pms_web_runtime USING(
@@ -179,6 +187,24 @@ CREATE POLICY b08_attachment_worker ON pms_app.attachments FOR SELECT TO pms_wor
 CREATE POLICY b08_attachment_worker_update ON pms_app.attachments FOR UPDATE TO pms_worker_runtime
  USING(pms_app.in_scope(tenant_id,property_id)) WITH CHECK(pms_app.in_scope(tenant_id,property_id));
 GRANT SELECT,UPDATE ON pms_app.attachments TO pms_worker_runtime;
+
+-- Worker rechecks the requester's current enabled state, admin role and the
+-- exact grant versions recorded when the deletion was requested. Function-owner
+-- read policies (C09) let this definer query those identity rows; values are
+-- transaction-local and disappear with the worker transaction.
+CREATE FUNCTION pms_app.b08_deletion_requester_valid(
+ job_tenant uuid,job_property uuid,requester uuid,job_authorization integer,job_property_version integer
+) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+ IF current_setting('pms.tenant_id',true) IS DISTINCT FROM job_tenant::text
+   OR current_setting('pms.property_id',true) IS DISTINCT FROM job_property::text THEN RETURN false; END IF;
+ PERFORM set_config('pms.actor_id',requester::text,true);
+ PERFORM set_config('pms.authorization_version',job_authorization::text,true);
+ PERFORM set_config('pms.property_version',job_property_version::text,true);
+ RETURN pms_app.employee_can_access(job_tenant,job_property,true);
+END $$;
+REVOKE ALL ON FUNCTION pms_app.b08_deletion_requester_valid(uuid,uuid,uuid,integer,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pms_app.b08_deletion_requester_valid(uuid,uuid,uuid,integer,integer) TO pms_worker_runtime;
 
 CREATE OR REPLACE FUNCTION pms_app.require_b03_write_version() RETURNS trigger LANGUAGE plpgsql
  SECURITY INVOKER SET search_path=pg_catalog AS $$

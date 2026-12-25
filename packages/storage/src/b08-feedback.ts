@@ -11,6 +11,7 @@ export const b08Roles = ['admin', 'manager', 'frontdesk', 'housekeeping'] as con
 const roleOrder = new Set<Role>(b08Roles);
 const uuidRe = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const fail = (status: number, code: string) => new InventoryError(status, code);
+const digestText = (value: string) => createHash('sha256').update(value).digest('hex');
 const text = (value: unknown, max: number) => typeof value === 'string' ? value.trim().slice(0, max + 1) : '';
 const iso = (value: unknown) => value instanceof Date ? value.toISOString() : typeof value === 'string' ? value : null;
 const toBytes = (value: unknown) => typeof value === 'bigint' ? Number(value) : typeof value === 'string' ? Number(value) : value as number;
@@ -73,7 +74,7 @@ export async function listAttachments(database: Database, s: Scope, feedbackId?:
   if (feedbackId !== undefined && !uuidRe.test(feedbackId)) throw fail(422, 'INVALID_ATTACHMENT_QUERY');
   return withEmployeeScope(database, s, async tx => {
     await putRole(tx, role);
-    const result = await tx.query(`SELECT * FROM pms_app.attachments
+    const result = await tx.query(`SELECT id,feedback_id,purpose,original_name,mime_type,bytes,sha256,uploaded_by,created_at,deleted_at FROM pms_app.attachments
       WHERE tenant_id=$1 AND property_id=$2 AND ($3::uuid IS NULL OR feedback_id=$3)
       ORDER BY created_at DESC,id DESC LIMIT 200`, [s.tenantId, s.propertyId, feedbackId ?? null]);
     return { items: result.rows.map(meta) };
@@ -128,10 +129,16 @@ export async function requestAttachmentDeletion(database: Database, s: Scope, at
     if (attachment.rowCount !== 1) throw fail(404, 'ATTACHMENT_NOT_FOUND');
     const existing = await tx.query("SELECT id FROM pms_app.attachment_deletion_jobs WHERE tenant_id=$1 AND property_id=$2 AND attachment_id=$3 AND status='pending' LIMIT 1", [s.tenantId, s.propertyId, attachmentId]);
     if (existing.rowCount) return { jobId: existing.rows[0].id as string, status: 'pending' };
+    if (s.propertyVersion === undefined) throw fail(409, 'STORE_SELECTION_CHANGED');
     const id = randomUUID();
-    await tx.query(`INSERT INTO pms_app.attachment_deletion_jobs(tenant_id,property_id,id,attachment_id,requested_by)
-      VALUES($1,$2,$3,$4,$5)`, [s.tenantId, s.propertyId, id, attachmentId, s.actorId]);
-    return { jobId: id, status: 'pending' };
+    const inserted = await tx.query(`INSERT INTO pms_app.attachment_deletion_jobs
+      (tenant_id,property_id,id,attachment_id,requested_by,authorization_version,property_version)
+      VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING id`,
+    [s.tenantId, s.propertyId, id, attachmentId, s.actorId, s.authorizationVersion, s.propertyVersion]);
+    if (inserted.rowCount) return { jobId: id, status: 'pending' };
+    const racing = await tx.query("SELECT id FROM pms_app.attachment_deletion_jobs WHERE tenant_id=$1 AND property_id=$2 AND attachment_id=$3 AND status='pending' LIMIT 1", [s.tenantId, s.propertyId, attachmentId]);
+    if (racing.rowCount) return { jobId: racing.rows[0].id as string, status: 'pending' };
+    throw fail(409, 'DELETION_REQUEST_CONFLICT');
   });
 }
 
@@ -141,21 +148,45 @@ export async function processAttachmentDeletion(database: Database, s: {tenantId
   let failedJob: string | undefined;
   try {
     return await withWorkerScope(database, s, async tx => {
-      const job = await tx.query(`SELECT id,attachment_id FROM pms_app.attachment_deletion_jobs
+      const job = await tx.query(`SELECT id,attachment_id,requested_by,authorization_version,property_version FROM pms_app.attachment_deletion_jobs
         WHERE tenant_id=$1 AND property_id=$2 AND status='pending'
         ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`, [s.tenantId, s.propertyId]);
       if (!job.rowCount) return false;
       failedJob = job.rows[0].id as string;
+      const valid = await tx.query('SELECT pms_app.b08_deletion_requester_valid($1,$2,$3,$4,$5) AS valid',
+        [s.tenantId, s.propertyId, job.rows[0].requested_by, job.rows[0].authorization_version, job.rows[0].property_version]);
+      if (valid.rows[0]?.valid !== true) {
+        await tx.query("UPDATE pms_app.attachment_deletion_jobs SET status='failed',attempts=attempts+1,last_error='B08_DELETION_REQUESTER_REVOKED',completed_at=clock_timestamp() WHERE tenant_id=$1 AND property_id=$2 AND id=$3", [s.tenantId, s.propertyId, job.rows[0].id]);
+        return true;
+      }
       await tx.query('UPDATE pms_app.attachments SET content=NULL,deleted_at=clock_timestamp() WHERE tenant_id=$1 AND property_id=$2 AND id=$3 AND deleted_at IS NULL', [s.tenantId, s.propertyId, job.rows[0].attachment_id]);
       await tx.query("UPDATE pms_app.attachment_deletion_jobs SET status='done',attempts=attempts+1,completed_at=clock_timestamp(),last_error=NULL WHERE tenant_id=$1 AND property_id=$2 AND id=$3", [s.tenantId, s.propertyId, job.rows[0].id]);
       return true;
     });
   } catch (error) {
     if (failedJob) {
-      try { await withWorkerScope(database, s, async tx => { await tx.query("UPDATE pms_app.attachment_deletion_jobs SET attempts=attempts+1,last_error='B08_DELETE_FAILED' WHERE tenant_id=$1 AND property_id=$2 AND id=$3 AND status='pending'", [s.tenantId, s.propertyId, failedJob]); }); } catch { /* the task remains pending and is retried */ }
+      try { await withWorkerScope(database, s, async tx => { await tx.query("UPDATE pms_app.attachment_deletion_jobs SET attempts=attempts+1,last_error='B08_DELETE_FAILED',status=CASE WHEN attempts+1>=3 THEN 'failed' ELSE 'pending' END,completed_at=CASE WHEN attempts+1>=3 THEN clock_timestamp() ELSE completed_at END WHERE tenant_id=$1 AND property_id=$2 AND id=$3 AND status='pending'", [s.tenantId, s.propertyId, failedJob]); }); } catch { /* the task remains pending and is retried */ }
     }
     throw error;
   }
+}
+
+export async function listAttachmentDeletionJobs(database: Database, s: Scope, attachmentId: string) {
+  const role = active(s);
+  if (role !== 'admin') throw fail(403, 'STORE_ADMIN_REQUIRED');
+  if (!uuidRe.test(attachmentId)) throw fail(422, 'INVALID_ATTACHMENT');
+  return withEmployeeScope(database, s, async tx => {
+    await putRole(tx, role);
+    const rows = await tx.query(`SELECT id,status,attempts,last_error,requested_by,created_at,completed_at
+      FROM pms_app.attachment_deletion_jobs
+      WHERE tenant_id=$1 AND property_id=$2 AND attachment_id=$3 ORDER BY created_at DESC,id DESC LIMIT 50`,
+    [s.tenantId, s.propertyId, attachmentId]);
+    return { items: rows.rows.map(row => ({
+      id: row.id as string, status: row.status as string, attempts: row.attempts as number,
+      lastError: row.last_error as string | null, requestedBy: row.requested_by as string,
+      createdAt: iso(row.created_at), completedAt: iso(row.completed_at),
+    })) };
+  });
 }
 
 export async function createFeedback(database: Database, s: Scope, raw: Record<string, unknown>, operationId: string) {
@@ -171,6 +202,10 @@ export async function createFeedback(database: Database, s: Scope, raw: Record<s
   const rawIds = raw.attachmentIds ?? [];
   if (!Array.isArray(rawIds) || rawIds.length > 5 || rawIds.some(v => typeof v !== 'string' || !uuidRe.test(v)) || new Set(rawIds).size !== rawIds.length) throw fail(422, 'INVALID_FEEDBACK_ATTACHMENTS');
   const ids = [...(rawIds as string[])].sort();
+  const commandInput = {
+    feedbackId: operationId, descriptionDigest: digestText(description), pageNameDigest: digestText(pageName),
+    relatedRefDigest: digestText(relatedRef), lastErrorDigest: digestText(lastError), appVersion, attachmentIds: ids.join(','),
+  };
   return runPropertyCommand(database, s, {
     name: 'feedback.create', roles: b08Roles,
     async authorize(tx, roles) { if (!s.activeRole || !roles.includes(s.activeRole)) throw fail(403, 'STORE_ROLE_REQUIRED'); await putRole(tx, s.activeRole); },
@@ -187,7 +222,7 @@ export async function createFeedback(database: Database, s: Scope, raw: Record<s
       await tx.query(`INSERT INTO pms_app.feedback_reports
         (tenant_id,property_id,id,reporter_id,description,page_name,related_ref,last_error,app_version)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [s.tenantId, s.propertyId, feedbackId, s.actorId, String(input.description), String(input.pageName), String(input.relatedRef) || null, String(input.lastError) || null, String(input.appVersion)]);
+      [s.tenantId, s.propertyId, feedbackId, s.actorId, description, pageName, relatedRef || null, lastError || null, appVersion]);
       if (idList.length) {
         const linked = await tx.query(`UPDATE pms_app.attachments SET feedback_id=$1 WHERE tenant_id=$2 AND property_id=$3 AND uploaded_by=$4 AND feedback_id IS NULL AND id=ANY($5::uuid[])`,
           [feedbackId, s.tenantId, s.propertyId, s.actorId, idList]);
@@ -195,7 +230,7 @@ export async function createFeedback(database: Database, s: Scope, raw: Record<s
       }
       return { receipt: { feedbackId, status: 'pending', attachmentCount: idList.length }, event: { topic: 'feedback.created', subjectId: feedbackId } };
     },
-  }, operationId, { feedbackId: operationId, description, pageName, relatedRef, lastError, appVersion, attachmentIds: ids.join(',') });
+  }, operationId, commandInput);
 }
 
 export async function listFeedback(database: Database, s: Scope, query: Record<string, unknown>) {
@@ -205,18 +240,18 @@ export async function listFeedback(database: Database, s: Scope, query: Record<s
   let before: [string,string] | null = null;
   if (query.cursor !== undefined) {
     if (typeof query.cursor !== 'string') throw fail(422, 'INVALID_FEEDBACK_QUERY');
-    try { const parsed = JSON.parse(Buffer.from(query.cursor, 'base64url').toString('utf8')); if (!Array.isArray(parsed) || parsed.length !== 2 || typeof parsed[0] !== 'string' || typeof parsed[1] !== 'string' || !uuidRe.test(parsed[1]) || Number.isNaN(Date.parse(parsed[0]))) throw new Error(); before = [parsed[0], parsed[1]]; }
+    try { const parsed = JSON.parse(Buffer.from(query.cursor, 'base64url').toString('utf8')); if (!Array.isArray(parsed) || parsed.length !== 2 || typeof parsed[0] !== 'string' || typeof parsed[1] !== 'string' || !uuidRe.test(parsed[1]) || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?[+-]\d{2}(?::\d{2})?$/.test(parsed[0])) throw new Error(); before = [parsed[0], parsed[1]]; }
     catch { throw fail(422, 'INVALID_FEEDBACK_QUERY'); }
   }
   return withEmployeeScope(database, s, async tx => {
     await putRole(tx, role);
-    const rows = await tx.query(`SELECT * FROM pms_app.feedback_reports WHERE tenant_id=$1 AND property_id=$2
+    const rows = await tx.query(`SELECT *, created_at::text AS cursor_ts FROM pms_app.feedback_reports WHERE tenant_id=$1 AND property_id=$2
       ${before ? 'AND (created_at,id)<($3::timestamptz,$4::uuid)' : ''}
       ORDER BY created_at DESC,id DESC LIMIT $${before ? 5 : 3}`,
     before ? [s.tenantId, s.propertyId, before[0], before[1], limit + 1] : [s.tenantId, s.propertyId, limit + 1]);
     const visible = rows.rows.slice(0, limit);
     const ids = visible.map((r: any) => r.id);
-    const attachments = ids.length ? await tx.query('SELECT * FROM pms_app.attachments WHERE tenant_id=$1 AND property_id=$2 AND feedback_id=ANY($3::uuid[]) ORDER BY created_at,id', [s.tenantId, s.propertyId, ids]) : { rows: [] as any[] };
+    const attachments = ids.length ? await tx.query('SELECT id,feedback_id,purpose,original_name,mime_type,bytes,sha256,uploaded_by,created_at,deleted_at FROM pms_app.attachments WHERE tenant_id=$1 AND property_id=$2 AND feedback_id=ANY($3::uuid[]) ORDER BY created_at,id', [s.tenantId, s.propertyId, ids]) : { rows: [] as any[] };
     const byId = new Map<string, any>();
     for (const a of attachments.rows) { const list = byId.get(a.feedback_id) ?? []; list.push(meta(a)); byId.set(a.feedback_id, list); }
     const items = visible.map((r: any) => ({
@@ -225,7 +260,7 @@ export async function listFeedback(database: Database, s: Scope, query: Record<s
       status: r.status as string, adminNote: r.admin_note as string, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), attachments: byId.get(r.id) ?? [],
     }));
     const last = visible.at(-1);
-    const nextCursor = rows.rows.length > limit && last ? Buffer.from(JSON.stringify([iso(last.created_at), last.id])).toString('base64url') : null;
+    const nextCursor = rows.rows.length > limit && last ? Buffer.from(JSON.stringify([last.cursor_ts, last.id])).toString('base64url') : null;
     return { items, nextCursor };
   });
 }
@@ -240,9 +275,9 @@ export async function updateFeedbackStatus(database: Database, s: Scope, raw: Re
     name: 'feedback.update', roles: ['admin'],
     async authorize(tx, roles) { if (!s.activeRole || !roles.includes(s.activeRole)) throw fail(403, 'STORE_ADMIN_REQUIRED'); await putRole(tx, s.activeRole); },
     async execute(tx, input) {
-      const updated = await tx.query('UPDATE pms_app.feedback_reports SET status=$4,admin_note=$5,updated_at=clock_timestamp() WHERE tenant_id=$1 AND property_id=$2 AND id=$3 RETURNING id', [s.tenantId, s.propertyId, input.id, input.status, input.adminNote]);
+      const updated = await tx.query('UPDATE pms_app.feedback_reports SET status=$4,admin_note=$5,updated_at=clock_timestamp() WHERE tenant_id=$1 AND property_id=$2 AND id=$3 RETURNING id', [s.tenantId, s.propertyId, input.id, input.status, adminNote]);
       if (updated.rowCount !== 1) throw fail(404, 'FEEDBACK_NOT_FOUND');
       return { receipt: { feedbackId: String(input.id), status: String(input.status) }, event: { topic: 'feedback.updated', subjectId: String(input.id) } };
     },
-  }, operationId, { id, status: String(status), adminNote });
+  }, operationId, { id, status: String(status), adminNoteDigest: digestText(adminNote) });
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import test from 'node:test';
 import {full,upload,rawGetFile,ok,eventual,PNG} from './fixture.mjs';
 
@@ -25,11 +25,13 @@ test('B08 feedback, per-store attachments, permissions, short-lived tickets and 
 
   const c=await upload(desk,'frontdesk','second.png');
   const body={role:'frontdesk',description:'扫码按钮没有响应（合成验收）',pageName:'前台工作台',relatedRef:'SYN-ORDER-B08',lastError:'synthetic demo failure',appVersion:'b08-test',attachmentIds:[a.id,c.id]};
-  const operation=(await import('node:crypto')).randomUUID();
+  const operation=randomUUID();
   const made=await desk.post('feedback',body,operation);assert.equal(made.status,201);
   const feedbackId=made.data.feedbackId;assert.equal(made.data.status,'pending');
   const replay=await desk.post('feedback',body,operation);assert.equal(replay.status,201);assert.deepEqual(replay.data,made.data);
   assert.equal((await f.root.query('SELECT count(*)::int n FROM pms_app.feedback_reports')).rows[0].n,1,'same operation does not create a second feedback');
+  const receipt=await desk.get('operations/'+operation,{command:'feedback.create',role:'frontdesk'});
+  assert.equal(receipt.status,200,JSON.stringify(receipt.data));assert.equal(receipt.data.status,'completed');assert.deepEqual(receipt.data.result,made.data);
   const mine=ok(await desk.get('feedback',{role:'frontdesk'}));
   const found=mine.items.find(x=>x.id===feedbackId);assert.ok(found);assert.equal(found.attachments.length,2);
   assert.deepEqual(found.attachments.map(x=>x.id).sort(),[a.id,c.id].sort());
@@ -42,10 +44,18 @@ test('B08 feedback, per-store attachments, permissions, short-lived tickets and 
   assert.equal(ok(await manager.get('attachments',{role:'manager'})).items.length,0,'linked screenshot still not manager-readable');
   assert.ok(ok(await s.admin.get('attachments',{role:'admin'})).items.some(x=>x.id===a.id));
   assert.equal((await manager.post('feedback/'+feedbackId+'/status',{role:'manager',status:'in_progress',adminNote:'不应成功'})).status,403);
-  const changed=ok(await s.admin.post('feedback/'+feedbackId+'/status',{role:'admin',status:'in_progress',adminNote:'已收到，正在处理'}));
+  const updateKey=randomUUID();
+  const changed=ok(await s.admin.post('feedback/'+feedbackId+'/status',{role:'admin',status:'in_progress',adminNote:'已收到，正在处理'},updateKey));
   assert.equal(changed.status,'in_progress');
   const after=ok(await desk.get('feedback',{role:'frontdesk'})).items.find(x=>x.id===feedbackId);
   assert.equal(after.status,'in_progress');assert.equal(after.adminNote,'已收到，正在处理');
+  const updateReceipt=await s.admin.get('operations/'+updateKey,{command:'feedback.update',role:'admin'});
+  assert.equal(updateReceipt.status,200);assert.equal(updateReceipt.data.status,'completed');
+  const opText=(await f.root.query("SELECT input::text AS x FROM pms_app.operations WHERE command IN ('feedback.create','feedback.update')")).rows.map(x=>x.x).join('\n');
+  for(const marker of ['扫码按钮没有响应','synthetic demo failure','SYN-ORDER-B08','已收到，正在处理']) assert.equal(opText.includes(marker),false,'operations.input must not persist raw text: '+marker);
+  assert.ok(opText.includes('descriptionDigest'));assert.ok(opText.includes('adminNoteDigest'));
+  const sideText=(await f.root.query("SELECT coalesce((SELECT string_agg(to_jsonb(e)::text,'' ORDER BY id) FROM pms_app.audit_events e),'')||coalesce((SELECT string_agg(to_jsonb(o)::text,'' ORDER BY id) FROM pms_app.outbox o),'') AS x")).rows[0].x;
+  assert.equal(sideText.includes('扫码按钮没有响应'),false);assert.equal(sideText.includes('synthetic demo failure'),false);
 
   const ticket=ok(await desk.post('attachments/'+a.id+'/download-tickets',{role:'frontdesk'}));
   assert.ok(ticket.expiresAt);assert.ok(ticket.ticket.length>=40);

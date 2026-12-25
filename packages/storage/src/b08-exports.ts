@@ -80,6 +80,8 @@ type ExportInput = { kind: 'operating' | 'channel'; originalName: string; conten
 
 async function saveExport(database: Database, s: Scope, input: ExportInput) {
   const role = active(s);
+  if (s.propertyVersion === undefined) throw fail(409, 'STORE_SELECTION_CHANGED');
+  if (input.content.length > 5 * 1024 * 1024) throw fail(413, 'EXPORT_TOO_LARGE');
   const exportId = randomUUID(), attachmentId = randomUUID();
   const sha256 = createHash('sha256').update(input.content).digest('hex');
   const objectKey = `${s.tenantId}/${s.propertyId}/${attachmentId}`;
@@ -91,8 +93,8 @@ async function saveExport(database: Database, s: Scope, input: ExportInput) {
         (tenant_id,property_id,id,purpose,original_name,mime_type,bytes,sha256,object_key,uploaded_by,content)
         VALUES($1,$2,$3,'report_export',$4,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',$5,$6,$7,$8,$9)`,
       [s.tenantId, s.propertyId, attachmentId, input.originalName, input.content.length, sha256, objectKey, s.actorId, input.content]);
-      await tx.query(`INSERT INTO pms_app.report_exports(tenant_id,property_id,id,kind,params,attachment_id,requested_by,operation_id)
-        VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8)`, [s.tenantId, s.propertyId, exportId, input.kind, JSON.stringify(input.params), attachmentId, s.actorId, input.operationId]);
+      await tx.query(`INSERT INTO pms_app.report_exports(tenant_id,property_id,id,kind,params,attachment_id,requested_by,operation_id,authorization_version,property_version)
+        VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10)`, [s.tenantId, s.propertyId, exportId, input.kind, JSON.stringify(input.params), attachmentId, s.actorId, input.operationId, s.authorizationVersion, s.propertyVersion]);
       return { receipt: { exportId, attachmentId, kind: input.kind, bytes: input.content.length, sha256, originalName: input.originalName },
         event: { topic: 'export.created', subjectId: exportId } };
     },

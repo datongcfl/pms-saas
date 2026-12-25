@@ -6,28 +6,29 @@
 
 1. **问题反馈**：本店在职员工可提交一条问题反馈，包含简短问题描述、所在页面、可选关联订单/房号、可选页面错误信息；最多 5 张截图（仅 PNG/JPEG/GIF/WebP，单张 ≤ 5 MiB，服务端按文件头确认类型）。提交人必须能回看自己的反馈；店长/管理员（admin）可看本店全部反馈，并把状态从 `pending` 改为 `in_progress`、`resolved`，填写处理备注。
 2. **附件**：反馈截图是受控附件。每张附件在数据库有元数据（原文件名、大小、MIME、SHA-256、上传人、所属门店、所属反馈），不公开原始路径。
-3. **短时下载**：员工先向本店附件申请一次性短时下载票（默认 120 秒）；领取时**再次**校验当前账号、门店、岗位/反馈权限与授权版本。切店、换岗、停用账号或收回授权后，旧票立即失效。下载响应私有、禁止缓存。
-4. **删除**：删除附件不立即物理抹除业务证据；由管理员确认后被记录为删除任务，由 Worker 在权限重新核对后执行，任务状态和重试原因可查。未执行完前不能把删除报成成功。
+3. **短时下载**：员工先向本店附件申请一次性短时下载票（默认 120 秒）；领取时**再次**校验当前账号、门店、工作角色、反馈权限与授权版本。切店、岗位被收回、停用账号或授权版本变化后，旧票立即失效。仅在同一账号仍保留原岗位时切换工作角色不算授权变更，切回原岗位的旧票仍可用。下载响应私有、禁止缓存。
+4. **删除**：删除附件不立即物理抹除业务证据；由管理员确认后被记录为删除任务（保存请求人的授权版本与门店版本），由 Worker 在执行前重新核对请求人仍启用、仍是本店 admin 且版本未变；否则标为失败并写明原因，不删除内容。任务状态、尝试次数和重试原因可由 admin 查询。未执行完前不能把删除报成成功。
 5. **打印**：沿用 C09 的浏览器原生打印，补齐账单打印视图，固定显示门店名、营业日、订单号、房间号与金额明细；不接实体打印机，不声称静默出纸。
 6. **导出**：管理员/授权经理可按当前岗位导出 B06 已有的经营报表及渠道核账明细为 `.xlsx`。导出使用服务端当前合法岗位/门店过滤后的同一份报表数据，**金额只用整数分，逐分与报表一致**；导出文件本身作为受控附件保存，使用短时下载票领取；每次导出有补全回执和审计。**本批只做当前已选单店的导出；组级导出不在本批，留给后续单独批准。**
 
 ## 入口（草案）
 
-接口前缀 `/api/saas/v1/properties/:p`，每个请求带实际 `role`、`selectionVersion`；写命令带 `Idempotency-Key`。
+接口前缀 `/api/saas/v1/properties/:p`，每个请求带实际 `role`、`selectionVersion`。反馈提交/状态和导出经 command 台账，带 `Idempotency-Key`；上传、领票、删除申请不承诺幂等。
 
 反馈：
 
-- `POST /feedback`：`description,pageName,relatedRef,lastError,appVersion,attachments[]`（附件是先上传得到的附件 ID；只允许本人）。
-- `GET /feedback`：admin 看本店全部，普通员工只看本人提交；按稳定 ID 游标分页。
+- `POST /feedback`：`description,pageName,relatedRef,lastError,appVersion,attachmentIds[]`（附件是先上传得到的附件 ID；只允许本人）。
+- `GET /feedback`：admin 看本店全部，普通员工只看本人提交；按 `created_at,id` 的微秒精度游标分页。
 - `POST /feedback/:id/status`：admin 改状态与 `adminNote`。
 
 附件：
 
-- `POST /attachments`：上传一张图片（请求正文为二进制 + 元数据头；服务端验证 MIME 文件头、大小、摘要）；返回 `attachmentId`。
+- `POST /attachments`：JSON 提交 `originalName,mimeType,dataBase64` 上传一张图片（服务端验证 MIME 文件头、大小、摘要）；返回附件元数据。
 - `GET /attachments`：本店有权附件清单（只列元数据，不列对象键）。
 - `POST /attachments/:id/download-tickets`：生成本人可用的短时下载票。领取前复核当前权限。
 - `GET /attachments/download/:ticket?role=&selectionVersion=`：领取已生成票的附件字节；过期/撤权/切店/换岗后拒绝。
 - `POST /attachments/:id/deletion-requests`：admin 申请删除；Worker 执行，保留任务记录。
+- `GET /attachments/:id/deletion-requests`：admin 查看该附件的删除任务、状态、尝试次数、`lastError` 与完成时间。
 - `GET /feedback/screenshots/archive?role=admin&selectionVersion=`：admin 领取全部现有反馈截图的 ZIP 和 `manifest.json`；逐文件含反馈 ID、附件 ID、大小、MIME、SHA-256；缺字节或摘要不符时拒绝生成“完整”归档。
 
 导出：
@@ -40,9 +41,9 @@
 ## 安全与边界
 
 - 所有新表启用 `FORCE ROW LEVEL SECURITY`，以 `(tenant_id, property_id)` 为范围键；跨店对象 ID 默认拒绝。数据访问不依赖前端传店，不以客户端传入的 URL 代替权限检查。
-- 对象键按 `tenant_id/property_id/随机附件 ID` 生成，**不使用原文件名作为路径**；不同店同名文件不会覆盖，原文件名只作显示和下载响应头。
+- 对象键按 `tenant_id/property_id/随机附件 ID` 生成，**不使用原文件名作为路径**；不同店同名文件不会覆盖，原文件名只作显示和下载响应头。当前合成环境把截图字节放在私有 `attachments` 行（bytea）中作为对象存储适配器，没有接真实 S3/对象存储。
 - 下载票、导出记录、删除任务都绑定操作时的候选人、门店和授权版本；权限变化后旧票不能复用。票只保存在服务端表，URL 不藏长期凭据。
-- 审计、错误、事件、导出与日志中不写明文手机号、证件号、密码、原始错误全文或对象存储密钥。反馈内容和截图只允许被授权的本店 admin 和提交人读取。
+- 审计、错误、事件、导出与日志中不写明文手机号、证件号、密码、原始错误全文或对象存储密钥。反馈原文只保存在 `feedback_reports`；操作台账只存摘要。反馈内容和截图只允许被授权的本店 admin 和提交人读取。
 - `statement_timeout` 保持 1500ms 不动，不新增 BYPASSRLS，不对既有 RLS 放宽。新写命令仍走 `operations` 同号原回执和旧写版本门禁（0022 → 0023）。
 - 这一批不做真实对象存储、真实打印、短信/邮件外发、病毒扫描、公开分享链接、AI 分析、平台跨店客服、真实经营数据导出、组级导出或 UI 页面；`V1.1` 的利润汇总/成本明细 xlsx 与 OTA Excel 批量导入核销不在 B08 首批，留待单独批准。界面入口由 B09 按本批接口补齐。
 - 只用合成数据和临时 PostgreSQL 17 / Chromium；真实酒店 Windows 实机、实体打印机、真实历史库、真实支付、生产与试点均不由此验收。

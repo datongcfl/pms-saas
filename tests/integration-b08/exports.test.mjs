@@ -24,6 +24,8 @@ test('B08 operating xlsx is a store-filtered report copy, cents-exact, idempoten
   assert.equal(result.kind,'operating');assert.ok(result.attachmentId);assert.ok(result.sha256);
   const replay=ok(await s.admin.post('exports/operating',{role:'admin',from:DAY,to:DAY},op));
   assert.deepEqual(replay,result);
+  const receipt=await s.admin.get('operations/'+op,{command:'export.operating',role:'admin'});
+  assert.equal(receipt.status,200);assert.equal(receipt.data.status,'completed');assert.deepEqual(receipt.data.result,result);
   assert.equal((await f.root.query('SELECT count(*)::int n FROM pms_app.report_exports')).rows[0].n,1,'idempotent export creates one record and one file');
   const listed=ok(await s.admin.get('exports',{role:'admin'})).items;
   assert.ok(listed.some(x=>x.id===result.exportId&&x.attachmentId===result.attachmentId));
@@ -45,6 +47,12 @@ test('B08 operating xlsx is a store-filtered report copy, cents-exact, idempoten
   for(const [label,key] of Object.entries(metricNames)) assert.equal(total[cols[label]]??null,report.stores[0].totals[key],'total '+key);
   assert.equal(JSON.stringify(all).includes(f.stores[1].label),false,'export contains no other store');
   assert.equal(JSON.stringify(all).includes(f.stores[1].scope.propertyId),false);
+  const manager=await f.client(s.api,s.scope,s.manager);
+  const managerExport=ok(await manager.post('exports/operating',{role:'manager',from:DAY,to:DAY},randomUUID()));
+  assert.ok(ok(await s.admin.get('exports',{role:'admin'})).items.some(x=>x.id===managerExport.exportId),'store admin can see manager export record');
+  const adminTicket=ok(await s.admin.post('attachments/'+managerExport.attachmentId+'/download-tickets',{role:'admin'}));
+  const adminFile=await rawGetFile(s.admin,managerExport.attachmentId,adminTicket.ticket,'admin');
+  assert.equal(adminFile.status,200,'store admin can download a manager export from the same store');
 });
 
 test('B08 channel reconciliation xlsx matches the filtered report cents row by row',{timeout:180000},async t=>{
