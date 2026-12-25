@@ -35,7 +35,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false,b06Ready=false,b07Ready=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false,b06Ready=false,b07Ready=false,b05ShiftReadReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -124,14 +124,14 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     // Hold the identity selection/access row through the scoped catalog
     // transaction, so switch/logout cannot race the authorized command.
     const catalogAccess = (workingRole: (req: Request) => unknown) => <T>(req: Request, version: number, run: (s: {
-      tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; activeRole?: Role;
+      tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; b05ShiftReadReady?: boolean; activeRole?: Role;
     }, identity:PoolClient) => Promise<T>, roles:readonly Role[]=['admin'], expectedProperty?:string,wrongPropertyStatus:403|409=409) => identityTransaction(db, async tx => {
       const { s, scope } = await requireStoreRoles(tx, cookie(req), version,roles);
       if (expectedProperty && expectedProperty!==scope.property_id) throw new InventoryError(wrongPropertyStatus,wrongPropertyStatus===403?'SCOPE_DENIED':'STORE_SELECTION_CHANGED');
       const requested=b03Ready?workingRole(req):undefined;
       if(requested!==undefined && (!roles.includes(requested as Role)||!scope.roles.includes(requested as Role)))throw new InventoryError(403,'STORE_ROLE_REQUIRED');
       return run({tenantId: scope.tenant_id, propertyId: scope.property_id, actorId:s.user_id,
-        authorizationVersion:scope.membership_version, propertyVersion:scope.property_version,b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,b07Ready,activeRole:requested as Role|undefined},tx);
+        authorizationVersion:scope.membership_version, propertyVersion:scope.property_version,b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,b07Ready,b05ShiftReadReady,activeRole:requested as Role|undefined},tx);
     });
     // Bind role semantics at route registration. Never infer a working role from a
     // business field inside the shared store-authorization transaction.
@@ -405,6 +405,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     if (kind.code === 'P7511') { res.status(409).json({code:'HOURLY_RATE_NOT_CONFIGURED',request_id:res.locals.requestId}); return; }
     if (kind.code === 'P7510') { res.status(409).json({code:'BUSINESS_DAY_UNSET',request_id:res.locals.requestId}); return; }
     if (kind.code === 'P7507') { res.status(503).json({code:'DATABASE_WRITE_VERSION_MISMATCH',request_id:res.locals.requestId}); return; }
+    if (kind.code === '57014') { res.status(503).json({code:'REQUEST_TIMEOUT',request_id:res.locals.requestId}); return; }
     if (kind.type === 'entity.parse.failed') { res.status(400).json({ code: 'INVALID_JSON', request_id: res.locals.requestId }); return; }
     if (kind.type === 'entity.too.large') { res.status(413).json({ code: 'BODY_TOO_LARGE', request_id: res.locals.requestId }); return; }
     if (catalogDb && (_req.path==='/me/catalog' || (inventoryReady && _req.path.startsWith('/properties/'))) && (kind.code==='23505' || kind.code==='23503'
