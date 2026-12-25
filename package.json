@@ -38,7 +38,8 @@
     "test:integration:b07": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b07/*.test.mjs",
     "test:integration:b06": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b06/*.test.mjs",
     "test:integration:b08": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b08/*.test.mjs",
-    "test:integration:b09": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b09/*.test.mjs"
+    "test:integration:b09": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b09/*.test.mjs",
+    "test:integration:b10": "node --test --test-reporter=tap --test-concurrency=1 tests/integration-b10/*.test.mjs"
   },
   "dependencies": {
     "exceljs": "^4.4.0",

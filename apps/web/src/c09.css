@@ -72,3 +72,113 @@ body{margin:0;background:var(--c09-paper);color:var(--c09-ink);font:14px/1.5 "Pi
 .b03-section form{max-width:100%;justify-items:start;margin:8px 0}
 .b03-section input,.b03-section select{max-width:100%;min-width:0}
 .b03-section .b03-incident{border-inline-start:2px solid #aa8862;padding-inline-start:10px;overflow-wrap:anywhere}
+
+/* B10-1: warm-grey, standing-distance workbench shell. No web fonts or CDN assets. */
+:root{
+  --c09-paper:#f8f7f4;--c09-white:#fff;--c09-ink:#161614;--c09-muted:#63615b;
+  --c09-line:rgba(22,22,20,.08);--c09-wash:#faf4ec;--c09-radius:14px;
+  --c10-rail:#f2f1ed;--c10-accent:#9a6b3f;--c10-sage:#1f7a5a;--c10-amber:#c27829;
+  --c10-num:"Inter",-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+}
+body{background:var(--c09-paper);color:var(--c09-ink);
+  font-family:"Inter",-apple-system,BlinkMacSystemFont,"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",sans-serif}
+.c09-workbench{font-size:14px;line-height:1.5}
+.c09-top{min-height:60px;gap:10px;padding:10px 16px;background:rgba(255,255,255,.96);backdrop-filter:blur(8px)}
+.c09-brand strong{font-size:16px;line-height:1.35}
+.c09-scope{gap:4px 9px;font-size:12.5px}
+.c09-day,.c09-role,.c09-linkstatus{font-size:12.5px;line-height:1.45}
+.c09-mark{background:#161614;border-radius:9px}
+.c09-main,.c09-queue{padding:20px}
+.c09-hero h1{font-size:26px;line-height:1.25;letter-spacing:-.025em}
+.c09-hero small{font-size:12.5px}
+.c09-workbench h2{font-size:20px;line-height:1.35;font-weight:600}
+.c09-workbench h3{font-size:16px;line-height:1.4;font-weight:600}
+.c09-workbench small{font-size:12.5px}
+.c09-roomno{font-family:var(--c10-num);font-size:22px;line-height:1.05;letter-spacing:-.025em;font-variant-numeric:tabular-nums}
+.c09-status{font-size:12.5px}
+.c09-grid button span{font-size:14px}
+.c09-grid button small{font-size:12.5px}
+.c09-list button{font-size:14px}
+
+/* Shell width: 210/64px left rail, 320px collapsible right queue on desktop. */
+.c09-layout{--c10-nav:210px;--c10-queue:320px;grid-template-columns:var(--c10-nav) minmax(0,1fr) var(--c10-queue)}
+.c09-layout[data-nav-collapsed=true]{--c10-nav:64px}
+.c09-layout[data-queue-collapsed=true]{--c10-queue:56px}
+.c09-nav{gap:14px;padding:14px 10px;background:var(--c10-rail)}
+.c09-nav-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;padding:0 2px 4px}
+.c09-nav-brand{display:flex;align-items:center;gap:8px;min-width:0;font-size:16px;line-height:1.35;font-weight:600}
+.c09-nav-mark{display:grid;place-items:center;flex:0 0 auto;width:28px;height:28px;border-radius:9px;background:#161614;color:#fff;font-size:12.5px}
+.pms-app .c09-nav-toggle{display:grid;place-items:center;width:32px;min-height:32px;flex:0 0 auto;padding:0;border-radius:9px;background:transparent;border-color:transparent;color:var(--c09-muted)}
+.pms-app .c09-nav-toggle:hover{background:rgba(22,22,20,.06)}
+.c09-nav-groups{display:flex;flex-direction:column;gap:16px;min-width:0}
+.c09-nav-group{min-width:0}
+.c09-nav-title{padding:0 10px 5px;font-size:12.5px;line-height:1.45;font-weight:600;color:#75726b}
+.c09-nav-list{display:flex;flex-direction:column;gap:3px}
+.pms-app .c09-nav-item{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;min-height:42px;padding:8px 10px;border-color:transparent;border-radius:12px;background:transparent;font-size:14px;line-height:1.4;font-weight:600;text-align:start;color:#4e4c47}
+.pms-app .c09-nav-item:hover{background:rgba(22,22,20,.045);border-color:transparent}
+.pms-app .c09-nav-item[aria-pressed=true]{background:var(--c09-white);border:1px solid var(--c09-line);box-shadow:0 1px 2px rgba(22,22,20,.05);color:var(--c09-ink)}
+.c09-nav-item svg{flex:0 0 auto;color:var(--c09-muted)}
+.c09-nav-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c09-layout[data-nav-collapsed=true] .c09-nav-title,
+.c09-layout[data-nav-collapsed=true] .c09-nav-label,
+.c09-layout[data-nav-collapsed=true] .c09-nav-brand{display:none}
+.c09-layout[data-nav-collapsed=true] .c09-nav-head{justify-content:center}
+.c09-layout[data-nav-collapsed=true] .c09-nav{gap:10px}
+.pms-app .c09-layout[data-nav-collapsed=true] .c09-nav-item{justify-content:center;padding-inline:0}
+
+/* Top bar view switch and primary action. */
+.c09-view-switch{display:flex;align-items:center;gap:3px;flex:0 0 auto;padding:3px;border-radius:12px;background:rgba(22,22,20,.05)}
+.pms-app .c09-view-switch button{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:4px 11px;border-color:transparent;border-radius:9px;background:transparent;font-size:13px;line-height:1.4;font-weight:600;color:var(--c09-muted)}
+.pms-app .c09-view-switch button[aria-pressed=true]{background:var(--c09-white);border:1px solid var(--c09-line);box-shadow:0 1px 2px rgba(22,22,20,.06);color:var(--c09-ink)}
+.c09-view-switch svg{width:15px;height:15px}
+.c09-top-actions{display:flex;flex:1 1 500px;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
+.pms-app .c09-top-actions > button{display:inline-flex;align-items:center;gap:6px}
+.pms-app .c09-top-actions > button svg{flex:0 0 auto}
+.pms-app .c09-top-cta{min-height:40px;padding:6px 14px;border-radius:12px;background:#161614;border-color:#161614;color:#fff;font-size:13.5px;box-shadow:0 1px 2px rgba(22,22,20,.12)}
+.c09-top .c09-search-input{width:200px}
+
+/* Owner/manager strip: rendered only from real room status + /shifts/overview. */
+.c09-kpi{display:flex;flex-wrap:wrap;margin:0 0 18px;overflow:hidden;border:1px solid var(--c09-line);border-radius:14px;background:var(--c09-white)}
+.c09-kpi-item{display:flex;flex:1 1 130px;flex-direction:column;gap:4px;min-width:0;padding:11px 15px;border-inline-end:1px solid var(--c09-line)}
+.c09-kpi-label{font-size:12.5px;line-height:1.45;font-weight:600;color:var(--c09-muted)}
+.c09-kpi-value{display:flex;align-items:baseline;gap:4px;min-width:0}
+.c09-kpi-value strong{font-family:var(--c10-num);font-size:26px;line-height:1.1;font-weight:700;letter-spacing:-.025em;font-variant-numeric:tabular-nums}
+.c09-kpi-value small{font-size:12.5px;line-height:1.45;color:var(--c09-muted)}
+.c09-kpi-status{flex:1 1 100%;margin:0;padding:6px 15px 9px;border-top:1px solid var(--c09-line);font-size:12.5px;color:var(--c09-muted)}
+.c09-kpi-status button{min-height:30px;padding:3px 9px;font-size:12.5px}
+
+/* Collapsible 320px front-desk queue. */
+.c09-queue{display:flex;flex-direction:column;min-width:0;background:var(--c09-white)}
+.c09-queue-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.c09-queue-head h2{font-size:16px;line-height:1.4}
+.c09-queue-count{display:inline-grid;place-items:center;min-width:24px;padding:1px 8px;border-radius:999px;background:var(--c09-wash);color:var(--c10-accent);font-size:12.5px;font-weight:600;line-height:1.45;font-variant-numeric:tabular-nums}
+.pms-app .c09-queue-toggle{display:grid;place-items:center;flex:0 0 auto;width:32px;min-height:32px;padding:0;border-color:transparent;border-radius:9px;background:transparent;color:var(--c09-muted)}
+.pms-app .c09-queue-toggle:hover{background:rgba(22,22,20,.06)}
+.c10-queue-body{min-width:0}
+.c09-layout[data-queue-collapsed=true] .c09-queue{align-items:center;padding:14px 8px}
+.c09-layout[data-queue-collapsed=true] .c09-queue-head .c09-row{display:none}
+.c09-layout[data-queue-collapsed=true] .c09-queue-head{justify-content:center}
+.c09-layout[data-queue-collapsed=true] .c10-queue-body{display:none}
+
+@media(max-width:1130px){
+  .c09-layout{--c10-nav:160px;--c10-queue:260px}
+  .c09-main,.c09-queue{padding:16px 12px}
+}
+@media(max-width:910px){
+  .c09-layout{grid-template-columns:120px minmax(0,1fr)}
+  .c09-queue{display:none}
+}
+@media(max-width:650px){
+  .c09-nav{flex-direction:column;align-items:stretch;gap:8px;padding:8px 10px}
+  .c09-nav-groups{flex-direction:row;flex-wrap:wrap;gap:4px}
+  .c09-nav-group{display:contents}
+  .c09-nav-title{display:none}
+  .c09-nav-list{flex-direction:row;flex-wrap:wrap;gap:4px}
+  .pms-app .c09-nav-item{width:auto;min-height:34px;padding:5px 8px;border-radius:9px;font-size:12px}
+  .c09-nav-head{padding:0}
+  .pms-app .c09-view-switch button{min-height:32px;padding:4px 8px;font-size:12px}
+  .c09-top-actions{flex-basis:100%;justify-content:flex-start}
+  .c09-top .c09-search-input{width:140px}
+  .c09-kpi-item{padding:9px 11px}
+  .c09-kpi-value strong{font-size:22px}
+}
