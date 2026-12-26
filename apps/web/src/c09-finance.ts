@@ -2,11 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { API_ROOT } from '../../../packages/contracts/src/platform-health.js';
 import { type IdentityView, ClientIdentityError } from './identity-client.js';
 import { boundary } from './session-boundary.js';
+import { subscriptionFailureMessage } from './s01-feedback.js';
 
 export * from './c09-math.js';
 const oversize = '超出单次退房上限，请减少勾选房间，逐批预览并确认。';
 export function operationMessage(error: unknown): string {
   if (!(error instanceof ClientIdentityError)) return '连接或回执未确认，请先查原操作号，勿重新收款。';
+  const subscription=subscriptionFailureMessage(error.code);
+  if(subscription)return subscription;
   const messages: Record<string, string> = {
     APPROVAL_PREVIEW_STALE:'该审批预览已失效，没有执行业务。请从原单或夜审页重新核对、申请。',
     APPROVAL_ALREADY_DECIDED:'此申请已经处理，请刷新审批记录，勿重复办理。',

@@ -1,5 +1,6 @@
 import {registerB07Realtime} from './b07-realtime-routes.js';
 import {invoiceAuthorization} from '../../../packages/storage/src/order-invoice.js';
+import {registerServiceRoutes} from './service-routes.js';
 import {registerInvoiceRoutes} from './invoice-routes.js';
 import {registerB08} from './b08-routes.js';
 import {b08Roles} from '../../../packages/storage/src/b08-feedback.js';
@@ -39,7 +40,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false,b06Ready=false,b07Ready=false,b05ShiftReadReady=false,b08Ready=false,paymentChannelsReady=false,invoiceReady=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false,b06Ready=false,b07Ready=false,b05ShiftReadReady=false,b08Ready=false,paymentChannelsReady=false,invoiceReady=false,subscriptionReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -129,11 +130,11 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
 
   if (catalogDb) {
     // One startup snapshot for every scoped command, including the separately authorized cleaning grant.
-    const readyScope={b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,b07Ready,b05ShiftReadReady,b08Ready,paymentChannelsReady,invoiceReady};
+    const readyScope={b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,b07Ready,b05ShiftReadReady,b08Ready,paymentChannelsReady,invoiceReady,subscriptionReady};
     // Hold the identity selection/access row through the scoped catalog
     // transaction, so switch/logout cannot race the authorized command.
     const catalogAccess = (workingRole: (req: Request) => unknown, sessionMode:(req:Request)=>SessionLockMode=()=>'update') => <T>(req: Request, version: number, run: (s: {
-      tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; b05ShiftReadReady?: boolean; b08Ready?: boolean; paymentChannelsReady?: boolean; invoiceReady?:boolean; activeRole?: Role;
+      tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; b05ShiftReadReady?: boolean; b08Ready?: boolean; paymentChannelsReady?: boolean; invoiceReady?:boolean; subscriptionReady?:boolean; activeRole?: Role;
     }, identity:PoolClient) => Promise<T>, roles:readonly Role[]=['admin'], expectedProperty?:string,wrongPropertyStatus:403|409=409) => identityTransaction(db, async tx => {
       const { s, scope } = await requireStoreRoles(tx, cookie(req), version,roles,sessionMode(req));
       if (expectedProperty && expectedProperty!==scope.property_id) throw new InventoryError(wrongPropertyStatus,wrongPropertyStatus===403?'SCOPE_DENIED':'STORE_SELECTION_CHANGED');
@@ -185,6 +186,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         registerApprovalRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
       }
       if(b06Ready)registerB06(router,catalogDb,wrap,body,selectedVersion,withWorkingRole);
+      if(subscriptionReady)registerServiceRoutes(router,db,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
       if(invoiceReady)registerInvoiceRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole);
       if(b08Ready)registerB08(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
       if(b05Ready)registerShiftRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,throttle);
@@ -432,6 +434,8 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     if (error instanceof B01Error || error instanceof IdentityError || error instanceof CatalogError || error instanceof InventoryError) { res.status(error.status).json({ code: error.code, request_id: res.locals.requestId }); return; }
     const kind = error && typeof error === 'object' ? error as { type?: string; code?: string } : {};
     if (kind.code === '42501' && workbenchReady) { res.status(403).json({code:'SCOPE_DENIED',request_id:res.locals.requestId}); return; }
+    if(kind.code==='P7528'){res.status(409).json({code:'PLATFORM_ACCOUNT_SEPARATE',request_id:res.locals.requestId});return;}
+    if(kind.code==='P7526'||kind.code==='P7527'){res.status(409).json({code:kind.code==='P7526'?'SUBSCRIPTION_SALES_RESTRICTED':'SUBSCRIPTION_QUOTA_REACHED',request_id:res.locals.requestId});return;}
     if (kind.code === 'P7514') { res.status(409).json({code:'SHIFT_AMOUNT_OUT_OF_RANGE',request_id:res.locals.requestId}); return; }
     if (kind.code === 'P7513') { res.status(409).json({code:'NIGHT_PRICE_VERSION_CONFLICT',request_id:res.locals.requestId}); return; }
     if (kind.code === 'P7512') { res.status(409).json({code:'POSTED_NIGHT_IMMUTABLE',request_id:res.locals.requestId}); return; }
