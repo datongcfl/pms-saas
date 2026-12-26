@@ -3,9 +3,9 @@ import { readConfig, startupMessage } from '../packages/runtime/src/config.js';
 import { openDatabase, type Database } from '../packages/storage/src/postgres.js';
 
 const sqlDir = new URL('../../../db/migrations/', import.meta.url);
-const upgrades = ['0001-bootstrap', '0002-scoped-catalog', '0003-identity', '0004-command-outbox', '0005-room-catalog', '0006-inventory-reservations', '0007-inventory-write-fence', '0008-reservation-occupancy', '0009-public-calendar-rates', '0010-single-room-folio','0011-single-room-settlement','0012-linked-room-folio','0013-business-settlement','0014-c09-read-projection','0015-pricing-hourly','0016-stay-changes-cancellation','0017-housekeeping-maintenance','0018-manual-misc-ledger','0019-shift-handover','0020-operating-reports','0021-realtime-approvals','0022-shift-preview-projection','0023-feedback-attachments-export','0024-payment-channels','0025-order-invoice-notes','0026-service-subscriptions','0027-support-access'] as const;
+const upgrades = ['0001-bootstrap', '0002-scoped-catalog', '0003-identity', '0004-command-outbox', '0005-room-catalog', '0006-inventory-reservations', '0007-inventory-write-fence', '0008-reservation-occupancy', '0009-public-calendar-rates', '0010-single-room-folio','0011-single-room-settlement','0012-linked-room-folio','0013-business-settlement','0014-c09-read-projection','0015-pricing-hourly','0016-stay-changes-cancellation','0017-housekeeping-maintenance','0018-manual-misc-ledger','0019-shift-handover','0020-operating-reports','0021-realtime-approvals','0022-shift-preview-projection','0023-feedback-attachments-export','0024-payment-channels','0025-order-invoice-notes','0026-service-subscriptions','0027-support-access','0028-application-access'] as const;
 
-export async function migrate(database: Database, direction: 'up' | 'down', target: '0001' | '0002' | '0003' | '0004' | '0005' | '0006' | '0007' | '0008' | '0009' | '0010' | '0011' | '0012' | '0013' | '0014' | '0015' | '0016' | '0017' | '0018' | '0019' | '0020' | '0021' | '0022' | '0023' | '0024' | '0025' | '0026' | '0027'): Promise<void> {
+export async function migrate(database: Database, direction: 'up' | 'down', target: '0001' | '0002' | '0003' | '0004' | '0005' | '0006' | '0007' | '0008' | '0009' | '0010' | '0011' | '0012' | '0013' | '0014' | '0015' | '0016' | '0017' | '0018' | '0019' | '0020' | '0021' | '0022' | '0023' | '0024' | '0025' | '0026' | '0027' | '0028'): Promise<void> {
   const source = (name: string) => readFile(new URL(`${name}.sql`, sqlDir), 'utf8');
   const connection = await database.connect();
   try {
@@ -41,8 +41,8 @@ export async function migrate(database: Database, direction: 'up' | 'down', targ
 async function main(): Promise<void> {
   const direction = process.argv[2];
   if (direction !== 'up' && direction !== 'down') throw new Error();
-  const target = process.argv[3] ?? (direction === 'up' ? '0027' : '0001');
-  if (target !== '0001' && target !== '0002' && target !== '0003' && target !== '0004' && target !== '0005' && target !== '0006' && target !== '0007' && target !== '0008' && target !== '0009' && target !== '0010' && target !== '0011' && target !== '0012' && target !== '0013' && target !== '0014' && target !== '0015' && target !== '0016' && target !== '0017' && target !== '0018' && target !== '0019' && target !== '0020' && target !== '0021' && target !== '0022' && target !== '0023' && target !== '0024' && target !== '0025' && target !== '0026' && target !== '0027') throw new Error();
+  const target = process.argv[3] ?? (direction === 'up' ? '0028' : '0001');
+  if (target !== '0001' && target !== '0002' && target !== '0003' && target !== '0004' && target !== '0005' && target !== '0006' && target !== '0007' && target !== '0008' && target !== '0009' && target !== '0010' && target !== '0011' && target !== '0012' && target !== '0013' && target !== '0014' && target !== '0015' && target !== '0016' && target !== '0017' && target !== '0018' && target !== '0019' && target !== '0020' && target !== '0021' && target !== '0022' && target !== '0023' && target !== '0024' && target !== '0025' && target !== '0026' && target !== '0027' && target !== '0028') throw new Error();
   const { databaseUrl } = readConfig(process.env);
   if (direction === 'down') {
     const local = new URL(databaseUrl);

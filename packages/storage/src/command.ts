@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { Database } from './postgres.js';
-import { withEmployeeScope } from './scope.js';
+import { withEmployeeScope,withApprovedAssignment,type ApplicationScope } from './scope.js';
 
 type Scope = Parameters<typeof withEmployeeScope>[1];
 type Role = Parameters<Parameters<typeof withEmployeeScope>[2]>[1][number];
@@ -33,15 +33,17 @@ function encode(value: Fields): string {
   return result;
 }
 export function runPropertyCommand(
-  database: Database, scope: Scope, definition: Definition, operationId: string, input: Fields,
+  database: Database, scope: Scope|ApplicationScope, definition: Definition, operationId: string, input: Fields,
 ): Promise<Receipt> {
-  if (!uuid.test(operationId) || !name.test(definition.name) || scope.propertyVersion === undefined) {
+  const application='caller' in scope;
+  if (!uuid.test(operationId) || !name.test(definition.name) || (application ? definition.name!=='inventory.assign' : scope.propertyVersion===undefined)) {
     throw new CommandError('INVALID_COMMAND');
   }
   const encoded = encode(input);
-  return withEmployeeScope(database, scope, async (tx, roles) => {
-    if (!definition.roles.some(role => roles.includes(role))) throw new CommandError('FORBIDDEN');
-    await definition.authorize?.(tx,roles);
+  const transact=async(tx:PoolClient,roles?:readonly Role[])=>{
+    if(!application){if(!roles||!definition.roles.some(role=>roles.includes(role)))throw new CommandError('FORBIDDEN');}
+    await definition.authorize?.(tx,roles??[]);
+    if (scope.integrationReady) await tx.query("SELECT set_config('pms.integration_write_version','0028',true)");
     if (scope.supportReady) await tx.query("SELECT set_config('pms.support_write_version','0027',true)");
     if (scope.subscriptionReady) await tx.query("SELECT set_config('pms.subscription_write_version','0026',true)");
     if (scope.invoiceReady) await tx.query("SELECT set_config('pms.invoice_write_version','0025',true)");
@@ -61,7 +63,7 @@ export function runPropertyCommand(
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['2a-money/'+scope.tenantId+'/'+scope.propertyId]);
       await tx.query("SELECT set_config('pms.linked_write_version','0012',true)");
     }
-    const key = [scope.tenantId, scope.propertyId, scope.actorId, definition.name, operationId];
+    const key = [scope.tenantId, scope.propertyId, application?scope.approvedBy:scope.actorId, definition.name, operationId];
     const claim = await tx.query(`INSERT INTO pms_app.operations
       (tenant_id,property_id,actor_id,command,operation_id,input)
       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, [...key, encoded]);
@@ -86,7 +88,8 @@ export function runPropertyCommand(
       WHERE (tenant_id,property_id,actor_id,command,operation_id)=($1,$2,$3,$4,$5)`, [...key, encode(receipt)]);
     if (saved.rowCount !== 1) throw new CommandError('FORBIDDEN');
     return receipt;
-  });
+  };
+  return application?withApprovedAssignment(database,scope,operationId,tx=>transact(tx)):withEmployeeScope(database,scope,transact);
 }
 
 
