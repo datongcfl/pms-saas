@@ -397,7 +397,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
           <p><small>甘特视图 · 退房日不占当晚；本表可横向滚动。余房按单晚可预订库存统计，不等于立即可入住或多晚可连住。待排订单已占库存，请勿重复扣减。 今日待扫仅标当日，未来可核价不等于现在可入住。</small></p>
           <div className="c09-table-scroll c10-gantt" tabIndex={0} aria-label={span+'天排房表'}>
             <table><thead><tr><th scope="col">房号</th>{visibleDays.map(d=><th key={d} scope="col" data-today={d===day}>{displayDate(d)}</th>)}</tr>
-              {canOperate&&latest.calendarCounts&&<tr className="calendar-property-stock" data-testid="calendar-property-stock"><th scope="row">全店余房</th>{latest.calendarCounts.available.map((n,i)=><th key={visibleDays[i]} aria-label={visibleDays[i]+' 全店余房 '+n+' 间'}>{n}</th>)}</tr>}
+              {canOperate&&latest.calendarCounts&&<tr className="calendar-property-stock" data-testid="calendar-property-stock"><th scope="row">全店余房</th>{latest.calendarCounts.available.map((n,i)=><td key={visibleDays[i]} aria-label={visibleDays[i]+' 全店余房 '+n+' 间'}>{n}</td>)}</tr>}
               </thead>
               {calendarGroups.map(t=><tbody key={t.id}>
               {canOperate&&latest.calendarCounts&&<tr className="calendar-type-stock" data-testid={'calendar-stock-'+t.id}>

@@ -32,7 +32,25 @@ async function hold30(page,id,role){
   await page.waitForFunction(()=>window.stockCaptured());
 }
 async function release(page){await page.evaluate(async()=>{window.stockRelease();await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);});}
-async function totals(p){return (await p.getByTestId(key).locator('th:not(:first-child)').allTextContents()).map(Number);}
+async function totals(p){return (await p.getByTestId(key).getByRole('cell').allTextContents()).map(Number);}
+async function assertCalendarHeaders(page,day,days,roomTypes){
+  const table=page.getByLabel(days+'天排房表',{exact:true});
+  const dates=Array.from({length:days},(_,i)=>plus(day,i));
+  const expected=['房号',...dates.map(d=>d.slice(5).replace('-','/'))];
+  assert.deepEqual(await table.getByRole('columnheader').allTextContents(),expected);
+  const sticky=cell=>cell.evaluate(node=>{const style=getComputedStyle(node);return [style.position,style.top];});
+  assert.deepEqual(await sticky(table.getByRole('columnheader').nth(1)),['sticky','0px']);
+  const all=page.getByTestId(key);
+  assert.equal(await all.getByRole('rowheader',{name:'全店余房',exact:true}).count(),1);
+  for(const row of [all,...roomTypes.map(id=>page.getByTestId('calendar-stock-'+id))]){
+    assert.equal(await row.getByRole('columnheader').count(),0,'inventory values must be data, not date headings');
+    assert.equal(await row.getByRole('rowheader').count(),1);
+    const cells=row.getByRole('cell');
+    assert.equal(await cells.count(),days);
+    assert.deepEqual(await sticky(cells.first()),['sticky',row===all?'38px':'70px']);
+    for(let i=0;i<days;i++)assert.ok((await cells.nth(i).getAttribute('aria-label')).startsWith(dates[i]+' '),'inventory date binding');
+  }
+}
 
 test('daily gantt stock comes from the same scoped overnight holds; dirty is not an arrival permit, pending is not a second deduction', {timeout:240000},async t=>{
   const f=await seed(t,{bootstrapEvidence:false,migrateBeyondB02:async({cwd,ownerUrl,root})=>{
@@ -58,6 +76,7 @@ test('daily gantt stock comes from the same scoped overnight holds; dirty is not
   const page=await f.browser.newPage({viewport:{width:1024,height:900}});
   await installReadGate(page);await signIn(page,s.api,s.owner);await choose(page,s,'店长');await calendar(page);
   assert.deepEqual((await totals(page)).slice(0,3),apiExpected);
+  await assertCalendarHeaders(page,day,7,[s.type,alt]);
   const byType=page.getByTestId('calendar-stock-'+s.type);
   assert.deepEqual((await byType.locator('td:not(:first-child)').allTextContents()).slice(0,3),['1 / 1','1 / 0','2 / 0']);
   assert.equal(await page.locator('tbody tr').filter({has:page.getByRole('rowheader',{name:'201',exact:true})}).locator('td').first().innerText(),'待扫');
@@ -65,6 +84,10 @@ test('daily gantt stock comes from the same scoped overnight holds; dirty is not
   assert.deepEqual((await totals(page)).slice(0,3),apiExpected,'全店余房 is not the filtered subset');
   await page.getByTestId('c09-calendar-30').click();await page.getByLabel('30天排房表',{exact:true}).waitFor();
   assert.equal((await totals(page)).length,30);
+  await assertCalendarHeaders(page,day,30,[alt]);
+  await page.getByTestId('c10-roomtype-filter').selectOption('all');
+  await page.getByTestId('calendar-stock-'+s.type).waitFor();
+  await assertCalendarHeaders(page,day,30,[s.type,alt]);
   // Refuse a successful but incomplete projection. A private held room or a missing
   // assignment flag must never turn into a fake available room or zero pending orders.
   const match=url=>url.pathname.endsWith('/workbench')&&url.searchParams.get('days')==='7';

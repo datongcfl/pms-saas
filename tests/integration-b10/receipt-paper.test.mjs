@@ -36,6 +36,10 @@ test('Three receipt formats print the same authorized ledger; offline worksheet 
     await paper.selectOption(format);await slip.getByRole('button',{name:'打印本单'}).click();
     assert.deepEqual(await slip.locator('.c09-op-pair').allTextContents(),pairs);
     await page.emulateMedia({media:'print'});
+    // CDP changes CSS immediately, but the MediaQueryList 'change' listener that
+    // moves the receipt responds asynchronously. Observe the real DOM boundary,
+    // never sleep/dispatch artificial print events or assume the CSS switch moved it.
+    await page.waitForFunction(()=>matchMedia('print').matches&&!!document.querySelector('body > [data-receipt-host] > .c09-op-print'),null,{polling:50});
     const geom=await slip.evaluate(el=>{
       const r=el.getBoundingClientRect(),rows=[...el.querySelectorAll('.c09-op-pair')],last=rows.at(-1);
       const clips=[];
@@ -56,7 +60,29 @@ test('Three receipt formats print the same authorized ledger; offline worksheet 
     assert.ok(geom.rowBottom<=geom.height+1&&geom.rowBottom>297*96/25.4,'last entry must extend past a full sheet without clipping');
     // Evidence of the live print-media flow is distinct from the generated PDF pages.
     await slip.screenshot({path:join(dir,'synthetic-bill-'+format+'-print-flow.png'),animations:'disabled'});
+    // Reset the media override entirely, not to explicit 'screen' (that would
+    // cause Chromium PDF generation to use screen CSS instead of print CSS).
+    await page.emulateMedia({media:null});
+    await page.waitForFunction(()=>!matchMedia('print').matches&&!!document.querySelector('.c09-panel [data-receipt-host] > .c09-op-print'),null,{polling:50});
+    // Native PDF generation fires the real beforeprint/afterprint lifecycle.
+    // Record those events after the app's listeners so we observe whether the
+    // real print start moved the entire receipt and its end restored the drawer.
+    await page.evaluate(()=>{
+      const observe=event=>{
+        const el=document.querySelector('.c09-op-print');
+        return {trusted:event.isTrusted,atBody:el?.parentElement?.parentElement===document.body,
+          inDrawer:!!el?.closest('.c09-panel'),rows:el?.querySelectorAll('.c09-op-pair').length,
+          last:Array.from(el?.querySelectorAll('.c09-op-pair')??[]).at(-1)?.textContent};
+      };
+      window.testPaperLifecycle={};
+      window.addEventListener('beforeprint',event=>{window.testPaperLifecycle.before=observe(event);},{once:true});
+      window.addEventListener('afterprint',event=>{window.testPaperLifecycle.after=observe(event);},{once:true});
+    });
     const pdf=await page.pdf({preferCSSPageSize:true,displayHeaderFooter:false,printBackground:true});
+    await page.waitForFunction(()=>!!window.testPaperLifecycle.after,null,{polling:50});
+    const lifecycle=await page.evaluate(()=>window.testPaperLifecycle);
+    assert.deepEqual(lifecycle.before,{trusted:true,atBody:true,inDrawer:false,rows:pairs.length,last:pairs.at(-1)},'native beforeprint lost/clipped the receipt');
+    assert.deepEqual(lifecycle.after,{trusted:true,atBody:false,inDrawer:true,rows:pairs.length,last:pairs.at(-1)},'native afterprint did not restore the same receipt');
     const raw=pdf.toString('latin1'),boxes=[...raw.matchAll(/\/MediaBox\s*\[([^\]]+)\]/g)];
     assert.ok(boxes.length>=2,'long bill did not flow to second sheet: '+format);
     for(const box of boxes){const [x,y,X,Y]=box[1].trim().split(/\s+/).map(Number);
@@ -65,15 +91,32 @@ test('Three receipt formats print the same authorized ledger; offline worksheet 
     await writeFile(filename,pdf);
     // Poppler is optional, not an added package/system dependency. When present,
     // verify the actual final page text, not just a screenshot or DOM assertion.
-    const extracted=spawnSync('pdftotext',['-f',String(boxes.length),'-l',String(boxes.length),'-layout',filename,'-'],{encoding:'utf8',timeout:10000});
+    const textFile=join(dir,'synthetic-bill-'+format+'-last-page.txt');
+    // Explicit Unicode file output avoids Windows/Xpdf's locale-dependent
+    // stdout encoding. Strictly decode the file so invalid UTF-8 is not silently
+    // converted into replacement characters by Node.
+    const extracted=spawnSync('pdftotext',['-f',String(boxes.length),'-l',String(boxes.length),'-layout','-enc','UTF-8',filename,textFile],{encoding:'utf8',timeout:10000});
     if(extracted.error?.code==='ENOENT')t.diagnostic(format+': no pdftotext; final PDF-page text not machine verified; inspect saved PDF and print-flow PNG');
     else{
       assert.ifError(extracted.error);assert.equal(extracted.status,0,extracted.stderr);
-      assert.match(extracted.stdout,/¥\s*0[.]52(?![0-9])/u,'last PDF page lacks the unique final ledger amount');
-      await writeFile(join(dir,'synthetic-bill-'+format+'-last-page.txt'),extracted.stdout);
+      const pageText=new TextDecoder('utf-8',{fatal:true}).decode(await readFile(textFile));
+      const rows=pageText.trim().split(/\r?\n/u).map(row=>row.trim()).filter(Boolean);
+      const amount=/^(?:.*[^\d.])?0[.]52$/u;
+      assert.equal(rows.filter(row=>amount.test(row)).length,1,'last PDF page must have exactly one independent 0.52 row');
+      const lastLine=rows.at(-1);
+      assert.match(lastLine,amount,'the unique last ledger amount must be on the actual last PDF line');
+      if(!/¥\s*0[.]52$/u.test(lastLine)){
+        // A valid UTF-8 U+FFFD in the output file (not invalid bytes decoded
+        // by the runner) can indicate a missing font-to-Unicode mapping.
+        // Prove the last printed amount from its own row, but do not claim
+        // the currency glyph or Chinese text machine-verified in that case.
+        assert.match(lastLine,/\uFFFD\s*0[.]52$/u,'last PDF row has wrong/missing currency prefix');
+        assert.match(lifecycle.before.last,/¥0[.]52$/u,'actual beforeprint DOM has wrong currency');
+        t.diagnostic(format+': PDF final line has exact unique 0.52; extracted UTF-8 contains U+FFFD at currency glyph, so visual currency/Chinese verification remains required; see actual PDF');
+      } else t.diagnostic(format+': last PDF text includes unique final ¥0.52');
     }
     t.diagnostic(format+': '+boxes.length+' PDF pages, width '+geom.width.toFixed(2)+' CSS px, final row bottom '+geom.rowBottom.toFixed(2)+' CSS px');
-    await page.emulateMedia({media:'screen'});
+    assert.equal(await paper.inputValue(),format,'same paper selection survives native afterprint');
   }
   assert.equal(await page.evaluate(()=>window.testPrintCount),3);assert.deepEqual(writes,[]);
   assert.deepEqual(await snapshot(f.root),before,'printing wrote business data');
