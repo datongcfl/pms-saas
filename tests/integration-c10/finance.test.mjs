@@ -11,6 +11,66 @@ async function waitPost(page,path,invoke) {
   const [r]=await Promise.all([page.waitForResponse(r=>matches(r,'POST',path)),invoke()]);
   return r;
 }
+// Preserve the early user click (right after page.reload), while collecting
+// the same page's first scoped workbench GET before the navigation begins.
+// These are independent checks of committed task, actual read and visible UI.
+async function cleaningAfterReload(t,page,store,id,role,stage) {
+  const proof={stage,role,store:store.label,reservationId:id,reads:[]};
+  const matchesBoard=r=>{
+    const url=new URL(r.url());
+    return r.request().method()==='GET'&&url.pathname.endsWith('/properties/'+store.scope.propertyId+'/workbench')
+      &&url.searchParams.get('role')===role&&url.searchParams.get('days')==='1';
+  };
+  let navigated=false;
+  const navigation=frame=>{if(frame===page.mainFrame())navigated=true;};
+  const record=r=>{if(matchesBoard(r))proof.reads.push({status:r.status(),afterReload:navigated});};
+  page.on('framenavigated',navigation);page.on('response',record);
+  try {
+    const actualRead=page.waitForResponse(r=>navigated&&matchesBoard(r)).then(async response=>{
+      assert.equal(response.status(),200,'reloaded workbench read failed');
+      const board=await response.json();
+      proof.projection={tenantId:board.tenantId,propertyId:board.propertyId,businessDay:board.businessDay,role:board.role,
+        room:board.rooms?.find(r=>r.id===store.room)?.status,tasks:board.cleaningOrders?.map(r=>({id:r.id,roomId:r.roomId}))};
+      assert.equal(board.tenantId,store.scope.tenantId);assert.equal(board.propertyId,store.scope.propertyId);
+      assert.equal(board.role,role);assert.equal(board.businessDay,DEPARTURE);
+      assert.equal(proof.projection.room,'dirty');
+      // C10 deliberately runs migration 0014; its cleaning task ID is the
+      // reservation ID. Do not replace with a synthetic lookup or another order.
+      assert.deepEqual(proof.projection.tasks,[{id,roomId:store.room}]);
+    });
+    const actualTask=(async()=>{
+      await page.reload();await page.getByRole('button',{name:/^待办/}).click();
+      const task=page.getByRole('dialog').getByTestId('c09-task-'+id);
+      // Keep the same original visible-task wait and its starting point.
+      await task.waitFor();
+      proof.rendered=await task.innerText();
+      assert.match(proof.rendered,/101.*待清扫/);
+      return task;
+    })();
+    const [readResult,taskResult]=await Promise.allSettled([actualRead,actualTask]);
+    if(readResult.status==='rejected')throw readResult.reason;
+    if(taskResult.status==='rejected')throw taskResult.reason;
+    return taskResult.value;
+  } catch(error) {
+    proof.error=error instanceof Error?error.message:String(error);
+    try {
+      proof.ui=await page.evaluate(()=>({
+        store:document.querySelector('[data-testid=c09-store]')?.textContent,
+        day:document.querySelector('[data-testid=c09-day]')?.textContent,
+        role:document.querySelector('[data-testid=c09-role]')?.textContent,
+        connection:document.querySelector('[data-testid=c09-connection]')?.textContent,
+        dialogs:Array.from(document.querySelectorAll('dialog'),d=>({open:d.open,title:d.querySelector('h2')?.textContent,
+          taskIds:Array.from(d.querySelectorAll('[data-testid^=c09-task-]'),n=>n.getAttribute('data-testid'))})),
+      }));
+      await screenshot(page,'C10-A03-'+store.label+'-'+stage+'-failure');
+    } catch(captureError) {proof.captureError=String(captureError);}
+    t.diagnostic('C10 cleaning transition failure: '+JSON.stringify(proof));
+    throw error;
+  } finally {
+    page.off('framenavigated',navigation);page.off('response',record);
+    await artifact('C10-A03-'+store.label+'-'+stage+'-cleaning-transition.json',proof);
+  }
+}
 async function auditInParallel(f, stores, originDay, nextDay) {
 
   // Independently authenticated owner tabs perform the actual UI night audit
@@ -109,9 +169,10 @@ test('A03: three independently provisioned stores complete two audited nights; a
     await checkout.getByLabel('确认本次收退已核对，退房后房间转待清扫',{exact:true}).check();
     const r=await waitPost(page,orderPath(id,'check-out'),()=>button(checkout,'确认退房').click());
     assert.equal(r.status(),200,await r.text());
-    await page.reload();
-    await page.getByRole('button',{name:/^待办/}).click();
-    await page.getByRole('dialog').getByTestId('c09-task-'+id).waitFor();
+    const persisted=(await f.root.query('SELECT room_id,completed_at FROM pms_app.cleaning_orders WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3)',
+      [store.scope.tenantId,store.scope.propertyId,id])).rows;
+    assert.deepEqual(persisted,[{room_id:store.room,completed_at:null}],'successful checkout must keep exactly one pending cleaning task');
+    await cleaningAfterReload(t,page,store,id,'frontdesk','checkout');
     return validateOriginalLedger(f,store,id);
   }));
   assert.equal(ledger.flatMap(x=>x.rows).reduce((sum,e)=>sum+e.cents,0),78231);
@@ -160,9 +221,8 @@ test('A03: three independently provisioned stores complete two audited nights; a
   await Promise.all(setup.map(async ({store,id,page})=>{
     const p=await f.browser.newPage({viewport:page.viewportSize()});
     await signIn(p,store.api,store.owner);await choose(p,store,'店长');
-    await p.reload();
-    await p.getByRole('button',{name:/^待办/}).click();
-    await p.getByRole('dialog').getByTestId('c09-task-'+id).click();
+    const task=await cleaningAfterReload(t,p,store,id,'admin','owner');
+    await task.click();
     await screenshot(p,'C10-A03-'+store.label+'-cleaning-after-refresh');
     const r=await waitPost(p,'/cleaning-orders/'+id+'/confirm',()=>p.getByTestId('c09-clean-'+id).click());
     assert.equal(r.status(),200,await r.text());
