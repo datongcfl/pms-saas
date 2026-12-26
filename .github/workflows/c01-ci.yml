@@ -1236,6 +1236,15 @@ jobs:
       - name: Build fixed 0023 payment API baseline
         run: npm ci && npm run build
         working-directory: .tmp/payment-0023-old
+      - name: Checkout fixed 0024 unsettled overview baseline
+        uses: actions/checkout@v4
+        with:
+          ref: 44e74cbf4848cf0e1df60d5899984774f5e94edf
+          path: .tmp/unsettled-0024-old
+          persist-credentials: false
+      - name: Build fixed 0024 unsettled overview baseline
+        run: npm ci && npm run build
+        working-directory: .tmp/unsettled-0024-old
       - name: B08 on Linux PostgreSQL 17
         shell: bash
         run: |
@@ -1249,6 +1258,7 @@ jobs:
           PMS_B08_EVIDENCE_DIR: ${{ runner.temp }}/pms-b08-evidence
           PMS_B08_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b08-old/dist/server/apps/api/src/main.js
           PMS_PAYMENT_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/payment-0023-old/dist/server/apps/api/src/main.js
+          PMS_B09_CAPACITY_BASE_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/unsettled-0024-old/dist/server/apps/api/src/main.js
       - name: Check B08 evidence before upload
         id: evidence-scan
         if: always()
@@ -1299,12 +1309,22 @@ jobs:
       - name: Build fixed 0023 payment API baseline
         run: npm ci && npm run build
         working-directory: .tmp/payment-0023-old
+      - name: Checkout fixed 0024 unsettled overview baseline
+        uses: actions/checkout@v4
+        with:
+          ref: 44e74cbf4848cf0e1df60d5899984774f5e94edf
+          path: .tmp/unsettled-0024-old
+          persist-credentials: false
+      - name: Build fixed 0024 unsettled overview baseline
+        run: npm ci && npm run build
+        working-directory: .tmp/unsettled-0024-old
       - name: B08 on disposable Windows PostgreSQL 17
         shell: pwsh
         env:
           PMS_B08_EVIDENCE_DIR: ${{ runner.temp }}/pms-b08-win-evidence
           PMS_B08_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b08-old/dist/server/apps/api/src/main.js
           PMS_PAYMENT_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/payment-0023-old/dist/server/apps/api/src/main.js
+          PMS_B09_CAPACITY_BASE_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/unsettled-0024-old/dist/server/apps/api/src/main.js
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
