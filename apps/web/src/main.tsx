@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { READY_PATH } from '../../../packages/contracts/src/platform-health.js';
 
+import { SupportDesk } from './s02-platform.js';
 import { PlatformDesk } from './s01-platform.js';
 import { IdentityPanel } from './identity-panel.js';
 import './identity.css';
@@ -37,9 +38,9 @@ function App() {
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing root element');
 function Entry(){
-  const platform=()=>location.hash==='#/platform';
+  const platform=()=>location.hash==='#/support'?'support':location.hash==='#/platform'?'platform':'hotel';
   const [ops,setOps]=useState(platform);
   useEffect(()=>{const change=()=>setOps(platform());addEventListener('hashchange',change);return()=>removeEventListener('hashchange',change);},[]);
-  return ops?<PlatformDesk/>:<App/>;
+  return ops==='support'?<SupportDesk/>:ops==='platform'?<PlatformDesk/>:<App/>;
 }
 createRoot(root).render(<Entry />);

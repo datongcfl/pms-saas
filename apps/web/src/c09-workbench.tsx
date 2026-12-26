@@ -1,3 +1,4 @@
+import {PropertySupport} from "./s02-property.js";
 import {PropertyService} from './s01-property.js';
 import React, { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { boundary } from './session-boundary.js';
@@ -34,7 +35,7 @@ type Role = 'frontdesk'|'manager'|'admin'|'housekeeping';
 type Block = {roomId:string;begin:string;end:string;kind:'reserved'|'occupied'|'maintenance'|'cleaning';reservationId?:string};
 interface Board {
   tenantId:string;propertyId:string;businessDay:string|null;begin:string|null;days:number;role:Role;
-  canConfirmClean:boolean;version:string;s01?:true;b01?:true;b02?:true;b03?:true;b04?:true;b05?:true;b06?:true;b07?:true;invoiceNotes?:true;paymentMethodsV2?:true;faults?:B03Fault[];
+  canConfirmClean:boolean;version:string;s02?:true;s01?:true;b01?:true;b02?:true;b03?:true;b04?:true;b05?:true;b06?:true;b07?:true;invoiceNotes?:true;paymentMethodsV2?:true;faults?:B03Fault[];
   floors:{id:string;code:string;display_name:string}[];
   roomTypes:{id:string;code:string;display_name:string}[];
   rooms:Room[];reservations?:Order[];
@@ -338,6 +339,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
       </select></label>}
     </div>
     {board?.s01===true&&<PropertyService tenantId={property.tenant_id} propertyId={property.property_id} selectionVersion={view.selectionVersion} role={role}/>}
+    {role==="admin"&&latest?.s02===true&&<PropertySupport property={property} selectionVersion={view.selectionVersion}/>}
     {!drawer&&<>{feedback}<C09PendingRecovery view={opsView} onChange={reload}/></>}
     <div className="c09-layout" data-nav-collapsed={navCollapsed} data-queue-collapsed={queueCollapsed}>
       <nav className="c09-nav" aria-label="工作台导航">

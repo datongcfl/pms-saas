@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {randomUUID} from 'node:crypto';
+import {makeFixture,day,ok} from '../integration-2b1/helpers.mjs';
+import {snapshot,noWrite} from '../integration-b02/helpers.mjs';
+import {withOperator,platformUser,call,sub} from '../integration-s01/platform-fixture.mjs';
+import {openHotelBook,settleHotelBook} from '../integration-s01/hotel-evidence.mjs';
+import {audit,grants,options} from './fixture.mjs';
+
+test('nonempty 0026 to 0027: preserve hotel rows, subscription history and original receipts; refuse fresh old-version writes',{timeout:180000},async t=>{
+ const old=process.env.PMS_S02_0026_API;
+ assert.ok(old,'must build the pinned 0026 API and set PMS_S02_0026_API');
+ const f=await makeFixture(t,{transport:'http'});await f.upgrade('0026');
+ const [first,second]=await Promise.all([f.open(old),f.open(old)]);
+ const [a,b]=await Promise.all([f.client(first,f.S),f.client(second,f.T)]);
+ const book=await openHotelBook(f,a);
+ const k=randomUUID(),body={businessDay:day},beforeReceipt=ok(await b.post('business-day/initialize',body,k));
+ await withOperator(f.root,async op=>{
+   const svc=await platformUser(f,op,first,second),tenant=f.S.tenantId;
+   const request={action:'limits',expectedVersion:1,reference:'SYN-S02-upgrade',maxProperties:7,maxRooms:211};
+   const opKey=randomUUID(),receipt=ok(await call(svc.a,tenant,request,opKey));
+   const hotelBefore=await snapshot(f.root),serviceBefore=ok(await svc.a.get(sub(tenant)));
+   await f.upgrade('0027');
+   const hotelAfter=await snapshot(f.root);
+   for(const [name,rows] of Object.entries(hotelBefore)) assert.deepEqual(hotelAfter[name],rows,'migration changed old hotel table '+name);
+   assert.deepEqual(ok(await b.post('business-day/initialize',body,k)),beforeReceipt);
+   assert.deepEqual(ok(await call(svc.b,tenant,request,opKey)),receipt,'already-running old subscription process still returns its original receipt');
+   const oldWrite=await call(svc.b,tenant,{...request,expectedVersion:serviceBefore.version,maxRooms:215});
+   assert.deepEqual([oldWrite.status,oldWrite.data.code],[503,'DATABASE_WRITE_VERSION_MISMATCH']);
+   assert.deepEqual(ok(await svc.a.get(sub(tenant))),serviceBefore,'old-version command cannot add a voucher or change limits');
+   await noWrite(f.root,()=>b.post('business-day/initialize',body),503,'DATABASE_WRITE_VERSION_MISMATCH');
+   const newer=await f.open(),original=await f.client(newer,f.S),standby=await f.client(await f.open(),f.S);
+   const {session,platformName,platformPass}=await import('../integration-s01/platform-fixture.mjs');
+   const portal=await session(newer,platformName,platformPass);
+   assert.deepEqual(ok(await portal.get(sub(tenant))),serviceBefore);
+   assert.deepEqual(ok(await call(portal,tenant,request,opKey)),receipt);
+   assert.deepEqual((await original.get(grants,options)).data.items,[]);
+   assert.deepEqual(await audit(original),[]);
+   await f.verifyWorker();
+   await settleHotelBook(f,original,standby,book);
+   t.diagnostic('real 0026 two-customer/three-property upgrade; historic original receipt restored; existing 10000-cent cash deposit/2150-cent Alipay, 100-cent refund, checkout and handover reconcile to 12050 cents.');
+ });
+});

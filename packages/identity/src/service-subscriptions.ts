@@ -75,8 +75,9 @@ function commandInput(b:Record<string,unknown>){
  return {action,expectedVersion:b.expectedVersion,reference:b.reference,validUntil:valid,graceUntil:grace,
   ...(action==='limits'?{maxProperties:qty(b.maxProperties),maxRooms:qty(b.maxRooms)}:{})};
 }
-export function changeSubscription(db:Database,token:unknown,id:string,operationId:string,b:Record<string,unknown>){
+export function changeSubscription(db:Database,token:unknown,id:string,operationId:string,b:Record<string,unknown>,supportReady=false){
  return asPlatform(db,token,async(tx,actorId)=>{
+  if(supportReady) await tx.query("SELECT set_config('pms.support_write_version','0027',true)");
   const input=commandInput(b),encoded=JSON.stringify(input);
   const {rows:[r]}=await tx.query<Row&{state:State}>(`SELECT ${fields},state FROM pms_service.subscriptions WHERE tenant_id=$1 FOR UPDATE`,[id]);
   if(!r)throw new IdentityError(404,'SUBSCRIPTION_NOT_FOUND');
