@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {ClientIdentityError, identityRequest, type IdentityView} from './identity-client.js';
 import {boundary} from './session-boundary.js';
+import {catalogSubscriptionRejection} from './s01-feedback.js';
 
 type Item={id:string;code:string;display_name:string};
 type Room={id:string;room_no:string;floor_id:string;room_type_id:string;enabled:boolean};
@@ -76,7 +77,9 @@ function CatalogEditor({view,onDirty,onChange}:Props) {
           if(!result?.id)throw Error('receipt missing');
         } catch(e) {
           if(!active())return;
-          if(e instanceof ClientIdentityError&&['CATALOG_CONFLICT','INVALID_CATALOG_INPUT'].includes(e.code)){
+          const rejected=e instanceof ClientIdentityError?catalogSubscriptionRejection(e.status,e.code,!!existing):undefined;
+          if(rejected){localStorage.removeItem(key);setPending(null);setMessage(rejected);setTick(v=>v+1);}
+          else if(e instanceof ClientIdentityError&&['CATALOG_CONFLICT','INVALID_CATALOG_INPUT'].includes(e.code)){
             localStorage.removeItem(key);setPending(null);setMessage(e.code==='CATALOG_CONFLICT'?'未建档：编码、房号已存在或所选资料已变化，请刷新核对。':'未建档：请核对编码和名称。');setTick(v=>v+1);
           }else setMessage('未拿到可确认的回执。保留原操作号，请勿重新建档。');
           return;

@@ -44,6 +44,19 @@ async function provision(db: Database, input: Record<string, unknown>) {
   return { tenantId: tenant, propertyId: property, userId: actor };
 }
 
+// No public registration or promotion path: this command accepts a fresh
+// account only. In particular it cannot convert an existing hotel owner.
+async function platformProvision(db:Database,input:Record<string,unknown>){
+  if(Object.keys(input).some(k=>!['account','password'].includes(k))||!validPassword(input.password))throw new Error();
+  const account=accountName(input.account),hashed=await hashPassword(input.password as string),id=randomUUID();
+  return identityTransaction(db,async tx=>{
+    await tx.query('INSERT INTO pms_app.users(id,account_name) VALUES($1,$2)',[id,account]);
+    await tx.query('INSERT INTO pms_identity.credentials(user_id,password_digest) VALUES($1,$2)',[id,hashed]);
+    await tx.query('INSERT INTO pms_service.platform_operators(user_id) VALUES($1)',[id]);
+    return {userId:id};
+  });
+}
+
 async function issueRecovery(db: Database, input: Record<string, unknown>) {
   const account = accountName(input.account);
   const credential = (await db.query<{ user_id: string; credential_version: number }>(
@@ -63,7 +76,7 @@ async function issueRecovery(db: Database, input: Record<string, unknown>) {
 
 async function main() {
   const action = process.argv[2];
-  if (action !== 'provision' && action !== 'recover') throw new Error();
+  if (action !== 'provision' && action !== 'recover' && action !== 'platform-provision') throw new Error();
   const databaseUrl = process.env.PMS_IDENTITY_OPERATOR_URL;
   if (!databaseUrl) {
     console.error('PMS_IDENTITY_OPERATOR_URL_REQUIRED');
@@ -75,7 +88,7 @@ async function main() {
     if (!await runtimeRoleEligible(db, 'pms_identity_operator')) throw new Error();
     const input: unknown = JSON.parse(readFileSync(0, 'utf8'));
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error();
-    const result = await (action === 'provision' ? provision : issueRecovery)(db, input as Record<string, unknown>);
+    const result = await (action === 'provision' ? provision : action==='platform-provision' ? platformProvision : issueRecovery)(db, input as Record<string, unknown>);
     console.log(JSON.stringify(result));
   } finally {
     await db.end();
@@ -83,6 +96,7 @@ async function main() {
 }
 
 main().catch((error: unknown) => {
-  console.error(error instanceof OperatorError ? error.message : 'PMS_C03_OPERATOR_COMMAND_FAILED');
+  const code=typeof error==='object'&&error!==null&&'code' in error?error.code:null;
+  console.error(code==='P7527'?'SUBSCRIPTION_QUOTA_REACHED':code==='P7526'?'SUBSCRIPTION_SALES_RESTRICTED':code==='P7528'?'PLATFORM_ACCOUNT_SEPARATE':error instanceof OperatorError ? error.message : 'PMS_C03_OPERATOR_COMMAND_FAILED');
   process.exitCode = 1;
 });

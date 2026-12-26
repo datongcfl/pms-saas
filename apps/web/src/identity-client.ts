@@ -11,12 +11,12 @@ export class ClientIdentityError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
 }
 
-export async function identityRequest<T>(path: string, data?: object, signal?: AbortSignal): Promise<T> {
+export async function identityRequest<T>(path: string, data?: object, signal?: AbortSignal, operationId?: string): Promise<T> {
   const stamp = boundary().stamp;
   const response = await fetch(API_ROOT + path, {
     credentials: 'same-origin', signal,
     ...(data === undefined ? {} : {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...(operationId ? {'Idempotency-Key':operationId} : {}) }, body: JSON.stringify(data),
     }),
   });
   if (stamp !== boundary().stamp) throw new ClientIdentityError(409, 'STORE_SELECTION_CHANGED');

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { READY_PATH } from '../../../packages/contracts/src/platform-health.js';
 
+import { PlatformDesk } from './s01-platform.js';
 import { IdentityPanel } from './identity-panel.js';
 import './identity.css';
 import './c09.css';
@@ -35,4 +36,10 @@ function App() {
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing root element');
-createRoot(root).render(<App />);
+function Entry(){
+  const platform=()=>location.hash==='#/platform';
+  const [ops,setOps]=useState(platform);
+  useEffect(()=>{const change=()=>setOps(platform());addEventListener('hashchange',change);return()=>removeEventListener('hashchange',change);},[]);
+  return ops?<PlatformDesk/>:<App/>;
+}
+createRoot(root).render(<Entry />);

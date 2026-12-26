@@ -4,7 +4,7 @@
 
 面向中小酒店的多门店前台工作台。前台按当前门店和营业日看房态、排房和办预订，处理单房/联房入住、收退押金、夜审、结账与交班；客房员工在自己的权限内处理清扫和故障。老板或获权经理可以核对经营报表和渠道回款。**这里是独立云版，不是单机版的远程安装包，也未放行真实营业。**
 
-**最近一次已合并验收：** [主线 `07a8801e`](https://github.com/datongcfl/pms-saas/commit/07a8801efe64888d5f33bbe9dcf939e035b50471)，数据库 0024。[主线 CI](https://github.com/datongcfl/pms-saas/actions/runs/51912951833) 18/18 个作业通过。Windows 测试机不是实体酒店终端，浏览器小票预览不是热敏机出纸，模拟流水不是实际扣款。[验收索引](docs/acceptance-index.md#已合并基线与未验范围)列出各阶段的候选、合并版本、失败记录和保留风险。
+**最近一次已合并验收：** [主线 `c3438d56`](https://github.com/datongcfl/pms-saas/commit/c3438d56abd500350c2ffa4653c816b2edf408bb)，数据库 0025。[主线 CI](https://github.com/datongcfl/pms-saas/actions/runs/51942913280) 18/18 个作业通过。Windows 测试机不是实体酒店终端，浏览器小票预览不是热敏机出纸，模拟流水不是实际扣款。[验收索引](docs/acceptance-index.md#已合并基线与未验范围)列出各阶段的候选、合并版本、失败记录和保留风险。
 
 ## 按场景查文档
 
