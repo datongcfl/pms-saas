@@ -35,7 +35,7 @@ export function registerIntegrationRoutes(r:Router,db:Database,wrap:Wrap,body:(r
     if(b.phase==='status')return appResult(db,h,p,id);
     if(b.phase==='execute')return execute(db,h,p,id,key(q),ready);
     throw new IdentityError(422,'INVALID_INTEGRATION_INPUT');}
-   return submit(db,h,p,key(q),b);
+   return submit(db,h,p,key(q),b,ready.aiReady);
   }
   await appTools(db,h,p);
   if(typeof name==='string'&&Object.hasOwn(disabledTools,name))throw new IdentityError(403,'INTEGRATION_TOOL_DISABLED');

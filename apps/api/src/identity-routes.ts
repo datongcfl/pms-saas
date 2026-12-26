@@ -1,5 +1,6 @@
 import {registerB07Realtime} from './b07-realtime-routes.js';
 import {invoiceAuthorization} from '../../../packages/storage/src/order-invoice.js';
+import {registerAIRoutes} from './ai-routes.js';
 import {registerIntegrationRoutes} from './integration-routes.js';
 import {registerSupportRoutes} from './support-routes.js';
 import {registerServiceRoutes} from './service-routes.js';
@@ -42,7 +43,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false,b06Ready=false,b07Ready=false,b05ShiftReadReady=false,b08Ready=false,paymentChannelsReady=false,invoiceReady=false,subscriptionReady=false,supportReady=false,integrationReady=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false,b06Ready=false,b07Ready=false,b05ShiftReadReady=false,b08Ready=false,paymentChannelsReady=false,invoiceReady=false,subscriptionReady=false,supportReady=false,integrationReady=false,aiReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -132,7 +133,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
 
   if (catalogDb) {
     // One startup snapshot for every scoped command, including the separately authorized cleaning grant.
-    const readyScope={b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,b07Ready,b05ShiftReadReady,b08Ready,paymentChannelsReady,invoiceReady,subscriptionReady,supportReady,integrationReady};
+    const readyScope={b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,b07Ready,b05ShiftReadReady,b08Ready,paymentChannelsReady,invoiceReady,subscriptionReady,supportReady,integrationReady,aiReady};
     // Hold the identity selection/access row through the scoped catalog
     // transaction, so switch/logout cannot race the authorized command.
     const catalogAccess = (workingRole: (req: Request) => unknown, sessionMode:(req:Request)=>SessionLockMode=()=>'update') => <T>(req: Request, version: number, run: (s: {
@@ -188,9 +189,10 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         registerApprovalRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
       }
       if(b06Ready)registerB06(router,catalogDb,wrap,body,selectedVersion,withWorkingRole);
+      if(aiReady)registerAIRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
       if(integrationReady)registerIntegrationRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,readyScope);
       if(supportReady)registerSupportRoutes(router,db,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
-      if(subscriptionReady)registerServiceRoutes(router,db,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie,supportReady,integrationReady);
+      if(subscriptionReady)registerServiceRoutes(router,db,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie,supportReady,integrationReady,aiReady);
       if(invoiceReady)registerInvoiceRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole);
       if(b08Ready)registerB08(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
       if(b05Ready)registerShiftRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,throttle);
