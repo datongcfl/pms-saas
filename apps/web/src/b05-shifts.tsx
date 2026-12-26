@@ -109,7 +109,7 @@ function ShiftDetailPanel({view,role,shiftId}:{view:IdentityView;role:string;shi
       <p><small>营业日 {data.businessDay} · 原当班员工编号 {data.ownerId}</small></p>
       {data.lines.length===0?<p>本班没有归集的对外收退明细。</p>:<div className="c09-table-scroll" tabIndex={0} aria-label="本班逐笔归集明细">
         <table><thead><tr>{['发生时间','类别','支付方式','金额','订单ID','房间ID'].map(x=><th key={x} scope="col">{x}</th>)}</tr></thead>
-          <tbody>{data.lines.map(line=><tr key={line.folioId}><th scope="row">{hotelMinute(line.createdAt)}</th><td>{line.category}</td><td>{line.method??'内部结转'}</td>
+          <tbody>{data.lines.map(line=><tr key={line.folioId}><th scope="row">{hotelMinute(line.createdAt)}</th><td>{line.category}</td><td>{line.method===null?'内部结转':methods[line.method as keyof typeof methods]??line.method}</td>
             <td>{yuan(line.cents)}</td><td>{line.reservationId}</td><td>{line.roomId}</td></tr>)}</tbody></table></div>}
       <p><button type="button" disabled={downloading} data-testid="b05-shift-export" onClick={()=>void exportCsv()}>{downloading?'正在导出…':'下载本班明细（CSV）'}</button></p>
       {downloadError&&<p role="alert" data-testid="b05-shift-export-error">{downloadError}</p>}

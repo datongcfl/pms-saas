@@ -37,7 +37,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false,b06Ready=false,b07Ready=false,b05ShiftReadReady=false,b08Ready=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false,b06Ready=false,b07Ready=false,b05ShiftReadReady=false,b08Ready=false,paymentChannelsReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -127,11 +127,11 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
 
   if (catalogDb) {
     // One startup snapshot for every scoped command, including the separately authorized cleaning grant.
-    const readyScope={b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,b07Ready,b05ShiftReadReady,b08Ready};
+    const readyScope={b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,b07Ready,b05ShiftReadReady,b08Ready,paymentChannelsReady};
     // Hold the identity selection/access row through the scoped catalog
     // transaction, so switch/logout cannot race the authorized command.
     const catalogAccess = (workingRole: (req: Request) => unknown) => <T>(req: Request, version: number, run: (s: {
-      tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; b05ShiftReadReady?: boolean; b08Ready?: boolean; activeRole?: Role;
+      tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; b05ShiftReadReady?: boolean; b08Ready?: boolean; paymentChannelsReady?: boolean; activeRole?: Role;
     }, identity:PoolClient) => Promise<T>, roles:readonly Role[]=['admin'], expectedProperty?:string,wrongPropertyStatus:403|409=409) => identityTransaction(db, async tx => {
       const { s, scope } = await requireStoreRoles(tx, cookie(req), version,roles);
       if (expectedProperty && expectedProperty!==scope.property_id) throw new InventoryError(wrongPropertyStatus,wrongPropertyStatus===403?'SCOPE_DENIED':'STORE_SELECTION_CHANGED');

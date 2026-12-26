@@ -8,6 +8,7 @@ import {uid} from '../../identity/src/types.js';
 import {cents,postFolioEntry,type FolioInput} from './folio.js';
 import {day,getQuote,token,checkoutInTransaction,checkoutOptions} from './settlement.js';
 import {lockRoomType} from './inventory-locks.js';
+import {parsePaymentMethod,requireCollectionMethod} from './payment-methods.js';
 type Scope=Parameters<typeof withEmployeeScope>[1];
 const fail=(code='LINKED_CONFLICT',status=409)=>new InventoryError(status,code);
 const key=(s:Scope)=>[s.tenantId,s.propertyId];
@@ -15,7 +16,6 @@ function memberIds(v:unknown,min=1){
  if(!Array.isArray(v)||v.length<min||v.length>30)throw fail('INVALID_LINKED_MEMBERS',422);
  const ids=v.map(uid).sort();if(new Set(ids).size!==ids.length)throw fail('INVALID_LINKED_MEMBERS',422);return ids;
 }
-function payMethod(v:unknown){if(!['cash','wechat','alipay','card'].includes(v as string))throw fail('INVALID_METHOD',422);return v as string;}
 function payCategory(v:unknown):FolioInput['category']{if(!['booking_deposit','stay_deposit','room_payment'].includes(v as string))throw fail('INVALID_CATEGORY',422);return v as FolioInput['category'];}
 async function assertGroup(tx:PoolClient,s:Scope,id:string){
  const {rows:[group]}=await tx.query('SELECT id,payer_reservation_id FROM pms_app.linked_groups WHERE (tenant_id,property_id,id)=($1,$2,$3)',[...key(s),id]);
@@ -45,9 +45,10 @@ function allocations(v:unknown){
  if(new Set(rows.map(r=>r.reservationId)).size!==rows.length)throw fail('INVALID_ALLOCATIONS',422);return rows;
 }
 export function postLinkedFolio(db:Database,s:Scope,op:string,g:string,input:Record<string,unknown>){
- const id=uid(g),category=payCategory(input.category),amount=cents(input.cents),method=payMethod(input.method),original=input.originalTransactionId==null?null:uid(input.originalTransactionId),parts=allocations(input.allocations);
+ const id=uid(g),category=payCategory(input.category),amount=cents(input.cents),method=parsePaymentMethod(s,input.method),original=input.originalTransactionId==null?null:uid(input.originalTransactionId),parts=allocations(input.allocations);
  if(parts.reduce((n,p)=>n+BigInt(p.cents),0n)!==BigInt(amount))throw fail('ALLOCATION_TOTAL_MISMATCH',422);
  return runPropertyCommand(db,s,{name:'linked.post',roles:bookingRoles,async execute(tx){
+  if(!original)requireCollectionMethod(s,method);
   await assertGroup(tx,s,id);const ms=await members(tx,s,id),known=new Set(ms.map(r=>r.reservationId));
   if(parts.some(p=>!known.has(p.reservationId)))throw fail('ALLOCATION_NOT_MEMBER');
   const d=await day(tx,s,'FOR SHARE');await tx.query("SELECT set_config('pms.settlement_write_version','0011',true)");
@@ -96,7 +97,7 @@ export function linkedCheckout(db:Database,s:Scope,op:string,g:string,input:Reco
  const id=uid(g),ids=memberIds(input.reservationIds),quote=input.quoteVersion;
  if(typeof quote!=='string'||quote.length!==64)throw fail('INVALID_QUOTE',422);
  const raw=input.refunds??[];if(!Array.isArray(raw)||raw.length>60)throw fail('INVALID_REFUNDS',422);
- const refunds=raw.map(v=>{if(!v||typeof v!=='object'||Array.isArray(v))throw fail('INVALID_REFUNDS',422);const r=v as Record<string,unknown>;if(r.category!==undefined&&!['room_payment','stay_deposit'].includes(r.category as string))throw fail('INVALID_REFUNDS',422);return {...(r.category===undefined?{}:{category:r.category as 'room_payment'|'stay_deposit'}),reservationId:uid(r.reservationId),originalId:uid(r.originalId),cents:cents(r.cents),method:payMethod(r.method)};}).sort((a,b)=>a.reservationId.localeCompare(b.reservationId)||a.originalId.localeCompare(b.originalId));
+ const refunds=raw.map(v=>{if(!v||typeof v!=='object'||Array.isArray(v))throw fail('INVALID_REFUNDS',422);const r=v as Record<string,unknown>;if(r.category!==undefined&&!['room_payment','stay_deposit'].includes(r.category as string))throw fail('INVALID_REFUNDS',422);return {...(r.category===undefined?{}:{category:r.category as 'room_payment'|'stay_deposit'}),reservationId:uid(r.reservationId),originalId:uid(r.originalId),cents:cents(r.cents),method:parsePaymentMethod(s,r.method)};}).sort((a,b)=>a.reservationId.localeCompare(b.reservationId)||a.originalId.localeCompare(b.originalId));
  if(new Set(refunds.map(r=>r.originalId)).size!==refunds.length||refunds.some(r=>!ids.includes(r.reservationId)))throw fail('INVALID_REFUNDS',422);
  const rawFees=input.earlyCheckoutFees??[];if(!Array.isArray(rawFees)||rawFees.length>30)throw fail('INVALID_EARLY_FEE',422);const fees=rawFees.map(v=>{if(!v||typeof v!=='object'||Array.isArray(v))throw fail('INVALID_EARLY_FEE',422);const f=v as Record<string,unknown>;if(typeof f.cents!=='number'||!Number.isSafeInteger(f.cents)||f.cents<0)throw fail('INVALID_EARLY_FEE',422);return {reservationId:uid(f.reservationId),cents:checkoutOptions({earlyCheckoutFeeCents:f.cents}).fee!};}).sort((a,b)=>a.reservationId.localeCompare(b.reservationId));if(new Set(fees.map(f=>f.reservationId)).size!==fees.length||fees.some(f=>!ids.includes(f.reservationId)))throw fail('INVALID_EARLY_FEE',422);
  return runPropertyCommand(db,s,{name:'linked.checkout',roles:bookingRoles,async execute(tx){

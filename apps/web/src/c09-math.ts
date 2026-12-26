@@ -1,7 +1,18 @@
-export const methods = { cash: '现金', wechat: '微信', alipay: '支付宝', card: '银行卡' } as const;
+export const methods = { cash: '现金', wechat: '微信', alipay: '支付宝', card: '银行卡（历史未细分）', pos_card: 'POS 机刷卡', bank_transfer: '银行卡转账' } as const;
 export const categories = { booking_deposit: '预订定金', stay_deposit: '入住押金', room_payment: '房款' } as const;
 export type Method = keyof typeof methods;
 export type Category = keyof typeof categories;
+
+// The board advertises the schema capability, not a user preference. All
+// historic methods remain readable/refundable; only new collections differ.
+const legacyCollectionMethods: readonly Method[] = ['cash','wechat','alipay','card'];
+const currentCollectionMethods: readonly Method[] = ['cash','wechat','alipay','pos_card','bank_transfer'];
+export function collectionMethods(paymentMethodsV2=false): readonly Method[] {
+  return paymentMethodsV2 ? currentCollectionMethods : legacyCollectionMethods;
+}
+export function isCollectionMethod(value: Method|'', paymentMethodsV2=false): value is Method {
+  return collectionMethods(paymentMethodsV2).some(method=>method===value);
+}
 
 export function yuanToCents(text: string): number | null {
   if (!/^\d{1,14}(?:\.\d{1,2})?$/.test(text.trim())) return null;

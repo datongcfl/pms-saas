@@ -4,7 +4,7 @@ import {
   type Account, Amount, type Entry, Load, MethodPicker, Pair, refundableEntries, useC09Read,
 } from './c09-operations.js';
 import {
-  categories, centsText, c09BatchWarning, c09ScopeKey, groupCheckoutOversize, methods, splitCents, useC09Command, yuan, yuanToCents,
+  categories, centsText, c09BatchWarning, c09ScopeKey, groupCheckoutOversize, methods, isCollectionMethod, splitCents, useC09Command, yuan, yuanToCents,
   type Category, type GroupCheckoutInput, type Method, type Refund,
 } from './c09-finance.js';
 
@@ -129,8 +129,8 @@ function MemberAccounts({view,member,generation,onLoaded,onFailed}:{view:Identit
   return <Load results={[account,folio]} />;
 }
 
-function GroupFolio({view,group,accounts,entries,roomLabels,ready,onDirty,onChange}:{
-  view:IdentityView;group:Group;accounts:Record<string,Account>;entries:Entries;roomLabels:Record<string,string>;ready:boolean;
+function GroupFolio({view,group,accounts,entries,roomLabels,ready,onDirty,onChange,paymentMethodsV2}:{
+  view:IdentityView;group:Group;accounts:Record<string,Account>;entries:Entries;roomLabels:Record<string,string>;ready:boolean;paymentMethodsV2?:boolean;
   onDirty:(dirty:boolean)=>void;onChange:()=>void;
 }) {
   const [category,setCategory]=useState<Category>('room_payment');
@@ -174,7 +174,7 @@ function GroupFolio({view,group,accounts,entries,roomLabels,ready,onDirty,onChan
   });
   const allocated=sum(allocations.map(a=>a.cents));
   const valid=ready&&!dataChanged&&total!==null&&total>0&&eligible.length>0&&eligible.every(m=>yuanToCents(parts[m.reservationId]??'')!==null)
-    && allocated===BigInt(total) && (mode==='collect' ? !!method : !!transaction&&allocations.every(a=>a.cents<=refundLeft(a.reservationId)));
+    && allocated===BigInt(total) && (mode==='collect' ? isCollectionMethod(method,paymentMethodsV2) : !!transaction&&allocations.every(a=>a.cents<=refundLeft(a.reservationId)));
   return <form className="c09-op-card" data-testid="c09-group-folio" onChange={()=>onDirty(true)}
     onSubmit={e=>{e.preventDefault();if(valid)void command.submit(gpath(group.group.id)+'/folio','linked.post',{
       category,cents:total,method:mode==='collect'?method:transaction!.method,allocations,
@@ -191,7 +191,7 @@ function GroupFolio({view,group,accounts,entries,roomLabels,ready,onDirty,onChan
       <label>联房款项<select aria-label="联房款项" value={category} onChange={e=>{setCategory(e.target.value as Category);setParts({});setAmount('');}}>
         {Object.entries(categories).map(([key,label])=><option key={key} value={key}>{label}</option>)}
       </select></label>
-      <MethodPicker label="联房支付渠道" value={method} set={setMethod} />
+      <MethodPicker label="联房支付渠道" value={method} set={setMethod} paymentMethodsV2={paymentMethodsV2} />
     </>:<label>联房原交易<select aria-label="联房原交易" value={original} onChange={e=>{
       const txn=group.transactions.find(t=>t.id===e.target.value);
       setOriginal(e.target.value);setAmount('');setParts({});
@@ -224,8 +224,8 @@ function GroupFolio({view,group,accounts,entries,roomLabels,ready,onDirty,onChan
   </form>;
 }
 
-export function C09Linked({view,orderId,groupId,rooms,boardVersion,quoteDay,reservationOptions,onDirty,onChange}:{
-  view:IdentityView;orderId:string;groupId:string|null;boardVersion?:string|null;quoteDay?:string;rooms:{id:string;number:string}[];reservationOptions:C09MemberOption[];
+export function C09Linked({view,orderId,groupId,rooms,boardVersion,quoteDay,reservationOptions,onDirty,onChange,paymentMethodsV2}:{
+  view:IdentityView;orderId:string;groupId:string|null;boardVersion?:string|null;quoteDay?:string;rooms:{id:string;number:string}[];reservationOptions:C09MemberOption[];paymentMethodsV2?:boolean;
   onDirty:(dirty:boolean)=>void;onChange:()=>void;
 }) {
   const [chosenGroup,setChosenGroup]=useState(groupId??'');
@@ -294,7 +294,7 @@ export function C09Linked({view,orderId,groupId,rooms,boardVersion,quoteDay,rese
       </div>)}
       {displayedGroup.transactions.map(t=><Pair key={t.id} label={categories[t.category]+' · '+methods[t.method]} value={yuan(t.cents)} />)}
     </section>
-    {displayed&&<GroupFolio key={displayed.group.group.id} ready={complete} view={view} group={displayed.group} accounts={displayed.accounts}
+    {displayed&&<GroupFolio key={displayed.group.group.id} ready={complete} view={view} paymentMethodsV2={paymentMethodsV2} group={displayed.group} accounts={displayed.accounts}
       entries={displayed.entries} roomLabels={labels} onDirty={onDirty} onChange={refresh} />}
     {group&&eligible.length>0&&<section className="c09-op-card"><h4>手动选择本批退房</h4><p>{c09BatchWarning}</p>
       {eligible.map(m=><label key={m.reservationId} className="c09-op-check"><input type="checkbox" checked={selection.includes(m.reservationId)}

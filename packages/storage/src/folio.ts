@@ -8,6 +8,7 @@ import { uid } from '../../identity/src/types.js';
 import { bookingRoles, InventoryError } from './inventory.js';
 import { lockRoomType, lockRoomNights } from './inventory-locks.js';
 import { effectiveContract } from './b01-finance.js';
+import {parsePaymentMethod,requireCollectionMethod} from './payment-methods.js';
 type Scope=Parameters<typeof withEmployeeScope>[1];
 export function cents(value:unknown):number {
  if(typeof value!=='number'||!Number.isSafeInteger(value)||value<=0)throw new InventoryError(422,'INVALID_CENTS');
@@ -17,7 +18,6 @@ const conflict=()=>new InventoryError(409,'FOLIO_CONFLICT');
 const kinds=['booking_deposit','stay_deposit','room_payment'] as const;
 type Category=typeof kinds[number];
 function category(v:unknown):Category {if(!kinds.includes(v as Category))throw new InventoryError(422,'INVALID_CATEGORY');return v as Category;}
-function method(v:unknown) {if(!['cash','wechat','alipay','card'].includes(v as string))throw new InventoryError(422,'INVALID_METHOD');return v as string;}
 async function entry(tx:PoolClient,s:Scope,r:string,cat:Category,amount:number,m:string|null,original:string|null=null,transfer:string|null=null,businessDay:string|null=null) {
  const id=randomUUID();
  if(businessDay!==null) {
@@ -34,7 +34,7 @@ async function settlementDay(tx:PoolClient,s:Scope,ready:boolean){
  return row.value as string;
 }
 export function postFolio(db:Database,s:Scope,op:string,r:string,input:Record<string,unknown>,settlementReady=false) {
- const data={id:uid(r),category:category(input.category),amount:cents(input.cents),method:method(input.method),originalId:input.originalId==null?null:uid(input.originalId)};
+ const data={id:uid(r),category:category(input.category),amount:cents(input.cents),method:parsePaymentMethod(s,input.method),originalId:input.originalId==null?null:uid(input.originalId)};
  return runPropertyCommand(db,s,{name:'folio.post',roles:bookingRoles,async execute(tx){
  const bday=await settlementDay(tx,s,settlementReady);
  const id=await postFolioEntry(tx,s,data,bday,{operationId:op,command:'folio.post'});
@@ -45,6 +45,7 @@ export function postFolio(db:Database,s:Scope,op:string,r:string,input:Record<st
 export type FolioInput={id:string;category:Category;amount:number;method:string;originalId:string|null};
 // Caller holds the shared scoped financial gate and business-day lock.
 export async function postFolioEntry(tx:PoolClient,s:Scope,data:FolioInput,bday:string|null,trace?:{operationId:string;command:string;groupTransactionId?:string}) {
+ if(!data.originalId)requireCollectionMethod(s,data.method);
  const {rows:[res]}=await tx.query(`SELECT status FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3) FOR UPDATE`,[s.tenantId,s.propertyId,data.id]);
  if(!res||!['confirmed','checked_in'].includes(res.status)||data.category==='booking_deposit'&&res.status!=='confirmed'||data.category!=='booking_deposit'&&res.status!=='checked_in')throw conflict();
  if(!data.originalId){const {rows:[sum]}=await tx.query(`SELECT COALESCE(sum(cents),0)::text value FROM pms_app.folio_entries WHERE (tenant_id,property_id,reservation_id,category)=($1,$2,$3,$4)`,[s.tenantId,s.propertyId,data.id,data.category]);if(BigInt(sum.value)+BigInt(data.amount)>BigInt(Number.MAX_SAFE_INTEGER))throw conflict();}
@@ -70,10 +71,12 @@ export async function postFolioEntry(tx:PoolClient,s:Scope,data:FolioInput,bday:
 }
 export function checkIn(db:Database,s:Scope,op:string,r:string,input:Record<string,unknown>,settlementReady=false) {
  if(input.depositWaived!==undefined&&typeof input.depositWaived!=='boolean')throw new InventoryError(422,'INVALID_DEPOSIT_WAIVER');
- const data={...(input.depositWaived===true?{depositWaived:true}:{}),id:uid(r),roomId:uid(input.roomId),revision:input.revision as number,depositCents:input.depositCents===0?0:cents(input.depositCents),roomPaymentCents:input.roomPaymentCents===0?0:cents(input.roomPaymentCents),quotedCents:input.quotedCents as number,depositMethod:input.depositCents===0?null:method(input.depositMethod),roomPaymentMethod:input.roomPaymentCents===0?null:method(input.roomPaymentMethod)};
+ const data={...(input.depositWaived===true?{depositWaived:true}:{}),id:uid(r),roomId:uid(input.roomId),revision:input.revision as number,depositCents:input.depositCents===0?0:cents(input.depositCents),roomPaymentCents:input.roomPaymentCents===0?0:cents(input.roomPaymentCents),quotedCents:input.quotedCents as number,depositMethod:input.depositCents===0?null:parsePaymentMethod(s,input.depositMethod),roomPaymentMethod:input.roomPaymentCents===0?null:parsePaymentMethod(s,input.roomPaymentMethod)};
  if(!Number.isSafeInteger(data.quotedCents)||data.quotedCents<0)throw conflict();
  if(!Number.isSafeInteger(data.revision)||data.revision<1)throw conflict();
  return runPropertyCommand(db,s,{name:'folio.check_in',roles:bookingRoles,async execute(tx){
+ if(data.depositCents)requireCollectionMethod(s,data.depositMethod);
+ if(data.roomPaymentCents)requireCollectionMethod(s,data.roomPaymentMethod);
  const key=[s.tenantId,s.propertyId,data.id];
  const bday=await settlementDay(tx,s,settlementReady);
  const {rows:[hint]}=await tx.query(`SELECT room_type_id,begin_at,blocked_until FROM pms_app.reservations WHERE (tenant_id,property_id,id)=($1,$2,$3)`,key);

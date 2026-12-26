@@ -7,6 +7,7 @@ import {bookingRoles,candidates,InventoryError} from './inventory.js';
 import {uid} from '../../identity/src/types.js';
 import {postFolioEntry,cents} from './folio.js';
 import {lockRoomType,lockRoomNights} from './inventory-locks.js';
+import {isPaymentMethod} from './payment-methods.js';
 import {effectiveContract,b01Money,effectiveNights,pendingHourly,postedHourly} from './b01-finance.js';
 type Scope=Parameters<typeof withEmployeeScope>[1];
 const managers=['manager','admin'] as const;
@@ -119,7 +120,7 @@ export async function getQuote(tx:PoolClient,s:Scope,id:string,d:string,lock='')
 }
 export function checkoutPreview(db:Database,s:Scope,id:string){return checkedScope(db,s,bookingRoles,async tx=>getQuote(tx,s,uid(id),await day(tx,s,'FOR SHARE'),'FOR SHARE'));}
 export function checkout(db:Database,s:Scope,op:string,id:string,input:Record<string,unknown>){
- const r=uid(id),quote=input.quoteVersion;const options=checkoutOptions(input);if(typeof quote!=='string'||quote.length>3000)throw fail('INVALID_QUOTE',422);
+ const r=uid(id),quote=input.quoteVersion;const options=checkoutOptions(input,s);if(typeof quote!=='string'||quote.length>3000)throw fail('INVALID_QUOTE',422);
  return runPropertyCommand(db,s,{name:'stay.checkout',roles:bookingRoles,async execute(tx){
  const result=await checkoutInTransaction(tx,s,r,quote,{...options,operationId:op,command:'stay.checkout'});
  return {receipt:{id:r,roomId:result.roomId,roomStatus:'dirty',balanceCents:0,heldCents:0,depositAppliedCents:result.depositCents,externalCents:result.externalCents},event:{topic:'stay.checked_out',subjectId:r}};
@@ -254,11 +255,11 @@ export async function validateMiscReadAmounts(tx:PoolClient,s:Scope,id:string,d:
 
 export type CheckoutRefund={category:'room_payment'|'stay_deposit';originalId:string;cents:number;method:string};
 export type CheckoutOptions={fee?:number;refunds:CheckoutRefund[]};
-export function checkoutOptions(input:Record<string,unknown>):CheckoutOptions{
+export function checkoutOptions(input:Record<string,unknown>,s:Pick<Scope,'paymentChannelsReady'>={}):CheckoutOptions{
  const fee=input.earlyCheckoutFeeCents;if(fee!==undefined&&(typeof fee!=='number'||!Number.isSafeInteger(fee)||fee<0))throw fail('INVALID_EARLY_FEE',422);
  const raw=input.refunds??[];if(!Array.isArray(raw)||raw.length>30)throw fail('INVALID_REFUNDS',422);
  const refunds=raw.map(v=>{if(!v||typeof v!=='object'||Array.isArray(v))throw fail('INVALID_REFUNDS',422);const f=v as Record<string,unknown>;
- if(!['room_payment','stay_deposit'].includes(f.category as string)||!['cash','wechat','alipay','card'].includes(f.method as string))throw fail('INVALID_REFUNDS',422);
+ if(!['room_payment','stay_deposit'].includes(f.category as string)||!isPaymentMethod(s,f.method))throw fail('INVALID_REFUNDS',422);
  return {category:f.category as CheckoutRefund['category'],originalId:uid(f.originalId),cents:cents(f.cents),method:f.method as string};}).sort((a,b)=>a.originalId.localeCompare(b.originalId));
  if(new Set(refunds.map(f=>f.originalId)).size!==refunds.length)throw fail('INVALID_REFUNDS',422);return {fee:fee as number|undefined,refunds};
 }
