@@ -214,10 +214,12 @@ export async function seed(t,{days=[DAY,DAY,DAY], bootstrapEvidence='B02-bootstr
   assert.equal(S.tenantId,T.tenantId);
   assert.notEqual(S.tenantId,U.tenantId);
   assert.equal(new Set(stores.map(s=>s.scope.propertyId)).size,3);
+  const apiJobs = new Map();
   async function open(entrypoint=api) {
     const port=await freePort(),origin='http://127.0.0.1:'+port;
     const job=nodeProcess(entrypoint,{cwd,env:{DATABASE_URL:dbUrls.web,PMS_IDENTITY_DATABASE_URL:dbUrls.auth,PMS_HOST:'127.0.0.1',PMS_PORT:String(port),PMS_ORIGIN:origin}});
     resources.jobs.push([job,'API']);
+    apiJobs.set(origin,job);
     await job.waitForPage(origin,'栖云智宿 PMS · 工程底座');
     return origin;
   }
@@ -275,7 +277,28 @@ export async function seed(t,{days=[DAY,DAY,DAY], bootstrapEvidence='B02-bootstr
   }
   async function client(origin,scope,account=stores.find(s=>s.scope.propertyId===scope.propertyId)?.owner) {
     const page=await browser.newPage();
-    await page.goto(origin);
+    try {
+      await page.goto(origin);
+    } catch (cause) {
+      // A browser navigation failure after HTTP readiness is not necessarily an
+      // API exit. Take one independent HTTP observation without replaying the
+      // navigation, logging response bodies, or extending the test deadline.
+      const job=apiJobs.get(origin);
+      const childState=()=>({pid:job?.child.pid??null,exitCode:job?.child.exitCode??null,signalCode:job?.child.signalCode??null});
+      const before=childState();
+      let http;
+      try {
+        const response=await fetch(origin,{redirect:'error',signal:AbortSignal.timeout(700)});
+        http={status:response.status,contentType:response.headers.get('content-type')?.split(';')[0]??null};
+        await response.body?.cancel();
+      } catch (error) {
+        http={error:error?.cause?.code??error?.name??'HTTP request failed'};
+      }
+      t.diagnostic('B02 navigation failed: '+JSON.stringify({
+        apiKnown:!!job,...before,afterProbe:childState(),http,browserConnected:browser.isConnected(),pageClosed:page.isClosed(),
+      }));
+      throw cause;
+    }
     const call=(path,body,op)=>page.evaluate(async([path,body,op])=>{
       const init=body===null?{}:{method:'POST',headers:{'Content-Type':'application/json',...(op?{'Idempotency-Key':op}:{})},body:JSON.stringify(body)};
       const r=await fetch('/api/saas/v1'+path,init);
