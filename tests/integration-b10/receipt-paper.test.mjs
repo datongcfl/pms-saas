@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtemp, readFile, writeFile, mkdir} from 'node:fs/promises';
+import {mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
@@ -33,7 +34,11 @@ test('Three receipt formats print the same authorized ledger; offline worksheet 
   assert.ok((await slip.innerText()).includes(id));assert.ok(!(await slip.innerText()).includes(other));
   const before=await snapshot(f.root),writes=[];page.on('request',r=>{if(!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(r.method());});
   await page.evaluate(()=>{window.testPrintCount=0;window.print=()=>{window.testPrintCount++;};});
-  const dir=process.env.PMS_B08_EVIDENCE_DIR||process.env.PMS_B02_EVIDENCE_DIR||await mkdtemp(join(tmpdir(),'pms-paper-'));await mkdir(dir,{recursive:true});
+  // B08 uploads only scanned text. Even with synthetic data, raw browser output
+  // must stay outside its upload directory; retain typed assertions and digests in TAP.
+  const dir=await mkdtemp(join(tmpdir(),'pms-paper-'));
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:3}));
+  const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
   for(const [format,mm] of [['80',80],['58',58],['A4',210]]){
     await paper.selectOption(format);await slip.getByRole('button',{name:'打印本单'}).click();
     assert.deepEqual(await slip.locator('.c09-op-pair').allTextContents(),pairs);
@@ -61,7 +66,8 @@ test('Three receipt formats print the same authorized ledger; offline worksheet 
     assert.equal(geom.rowCount,pairs.length);assert.equal(geom.lastText,pairs.at(-1));assert.ok(geom.lastHeight>0);
     assert.ok(geom.rowBottom<=geom.height+1&&geom.rowBottom>297*96/25.4,'last entry must extend past a full sheet without clipping');
     // Evidence of the live print-media flow is distinct from the generated PDF pages.
-    await slip.screenshot({path:join(dir,'synthetic-bill-'+format+'-print-flow.png'),animations:'disabled'});
+    const png=await slip.screenshot({path:join(dir,'synthetic-bill-'+format+'-print-flow.png'),animations:'disabled'});
+    assert.ok(png.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')),'expected actual print-flow PNG');
     // Reset the media override entirely, not to explicit 'screen' (that would
     // cause Chromium PDF generation to use screen CSS instead of print CSS).
     await page.emulateMedia({media:null});
@@ -100,7 +106,7 @@ test('Three receipt formats print the same authorized ledger; offline worksheet 
     const extracted=spawnSync('pdftotext',['-f',String(boxes.length),'-l',String(boxes.length),'-layout','-enc','UTF-8',filename,textFile],{encoding:'utf8',timeout:10000});
     if(extracted.error?.code==='ENOENT'){
       assert.notEqual(process.env.PMS_REQUIRE_PDF_TEXT,'1','required CI PDF text extractor pdftotext is unavailable');
-      t.diagnostic(format+': no pdftotext; final PDF-page text not machine verified; inspect saved PDF and print-flow PNG');
+      t.diagnostic(format+': no pdftotext; final PDF-page text not machine verified; raw visual artifacts are not retained');
     } else{
       assert.ifError(extracted.error);assert.equal(extracted.status,0,extracted.stderr);
       const pageText=new TextDecoder('utf-8',{fatal:true}).decode(await readFile(textFile));
@@ -116,10 +122,11 @@ test('Three receipt formats print the same authorized ledger; offline worksheet 
         // the currency glyph or Chinese text machine-verified in that case.
         assert.match(lastLine,/\uFFFD\s*0[.]52$/u,'last PDF row has wrong/missing currency prefix');
         assert.match(lifecycle.before.last,/¥0[.]52$/u,'actual beforeprint DOM has wrong currency');
-        t.diagnostic(format+': PDF final line has exact unique 0.52; extracted UTF-8 contains U+FFFD at currency glyph, so visual currency/Chinese verification remains required; see actual PDF');
+        t.diagnostic(format+': PDF final line has exact unique 0.52; extracted UTF-8 contains U+FFFD at currency glyph, so visual currency/Chinese verification remains required; raw visual artifacts are not retained');
       } else t.diagnostic(format+': last PDF text includes unique final ¥0.52');
     }
     t.diagnostic(format+': '+boxes.length+' PDF pages, width '+geom.width.toFixed(2)+' CSS px, final row bottom '+geom.rowBottom.toFixed(2)+' CSS px');
+    t.diagnostic(format+': ephemeral synthetic output SHA-256: print-flow PNG='+digest(png)+' PDF='+digest(pdf));
     assert.equal(await paper.inputValue(),format,'same paper selection survives native afterprint');
   }
   assert.equal(await page.evaluate(()=>window.testPrintCount),3);assert.deepEqual(writes,[]);
@@ -134,6 +141,7 @@ test('Three receipt formats print the same authorized ledger; offline worksheet 
   assert.equal(await offline.locator('table td').evaluateAll(els=>els.every(el=>!el.textContent.trim())),true);
   assert.equal(await offline.getByText(/不换号、不重收、不自动补单/).count(),1);
   assert.deepEqual(external,[]);await offline.close();await deskContext.close();
+  t.diagnostic('Verified offline blank worksheet SHA-256='+digest(await readFile(local))+'; raw PNG, PDF, extracted text and HTML are temporary and are not uploaded.');
   const hk=await f.browser.newPage();await signIn(hk,s.api,cleaner);await choose(hk,s,'客房');
   await hk.getByTestId('c09-room-101').click();await hk.getByRole('dialog').waitFor();
   assert.equal(await hk.getByRole('button',{name:'打印与凭证'}).count(),0);
