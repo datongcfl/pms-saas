@@ -50,8 +50,23 @@ test('two real reception desks submit and approve both kinds; interrupted succes
   const price= (ok(await a.admin.get('approvals',{role:'admin'})).approvals).find(x=>x.reservationId===rid);
   assert.ok(price);assert.equal(price.status,'pending');assert.equal(price.deltaCents,1);
   await clerk.getByTestId('b07-approval-'+price.id).waitFor();assert.equal(await clerk.getByTestId('b07-approval-'+appId).count(),0);
-  await judge.getByTestId('b07-approvals-open').click();await judge.getByTestId('b07-approve-'+price.id).click();await judge.getByTestId('b07-confirm-decision').click();
-  await eventual(async()=>(await clerk.getByTestId('b07-approval-'+price.id).innerText()).includes('已批准并执行'),'clerk did not receive own approved price');
+  await judge.getByTestId('b07-approvals-open').click();await judge.getByTestId('b07-approve-'+price.id).click();
+  const [priceDecision]=await Promise.all([
+    judge.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/approvals/'+price.id+'/approve')),
+    judge.getByTestId('b07-confirm-decision').click(),
+  ]);
+  const decisionBody=await priceDecision.json();
+  assert.equal(priceDecision.status(),200,'price approval POST '+priceDecision.status()+' '+(decisionBody.code??''));
+  assert.equal(decisionBody.approvalId,price.id);
+  assert.equal(decisionBody.status,'approved');
+  try {
+    await eventual(async()=>(await clerk.getByTestId('b07-approval-'+price.id).innerText()).includes('已批准并执行'),'clerk did not receive own approved price');
+  } catch(error) {
+    const dbStatus=await f.root.query('SELECT status FROM pms_app.approvals WHERE id=$1',[price.id]).then(r=>r.rows[0]?.status??null).catch(()=>null);
+    const connection=await clerk.evaluate(()=>document.querySelector('[data-testid="b07-connection"]')?.textContent??null).catch(()=>null);
+    t.diagnostic('price approval committed but clerk view not confirmed: '+JSON.stringify({approvalId:price.id,httpStatus:priceDecision.status(),dbStatus,connection}));
+    throw error;
+  }
   assert.equal(ok(await a.admin.get('reservations/'+rid+'/price-adjustments',{role:'admin'})).currentTotalCents,price.beforeCents+1);
 
   assert.deepEqual(errors,[]);
