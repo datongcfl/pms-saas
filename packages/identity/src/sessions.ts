@@ -89,11 +89,12 @@ export function matchingSelection(s: Session, scopes: readonly Property[]): Prop
     && p.membership_version === s.membership_version && p.property_version === s.property_version);
 }
 
-export async function sessionView(db: Database, token: unknown) {
+export async function sessionView(db: Database, token: unknown,supportReady=false) {
   const s = await session(db, token);
   const scopes = await properties(db, s.user_id);
+  const agent=supportReady&&!s.tenant_id&&!s.property_id&&!scopes.length?(await db.query('SELECT user_id AS "operatorId", display_name AS "displayName" FROM pms_support.agents WHERE user_id=$1',[s.user_id])).rows[0]:undefined;
   return {
-    id: s.user_id, account: s.account_name, selectionVersion: s.selection_version,
+    ...(agent?{supportOperator:agent}:{}),id: s.user_id, account: s.account_name, selectionVersion: s.selection_version,
     properties: scopes, selected: matchingSelection(s, scopes) ?? null,
   };
 }

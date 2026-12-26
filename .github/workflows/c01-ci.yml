@@ -1570,3 +1570,165 @@ jobs:
           path: ${{ runner.temp }}/pms-s01-win-text/
           if-no-files-found: error
           retention-days: 14
+
+  linux-s02:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: pms_s02_ci
+          POSTGRES_PASSWORD: s02_synthetic_only
+          POSTGRES_DB: pms_c01_s02_linux
+        ports: ['5432/tcp']
+        options: >-
+          --health-cmd "pg_isready -U pms_s02_ci -d pms_c01_s02_linux"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Checkout fixed 0026 API baseline for S02
+        uses: actions/checkout@v4
+        with:
+          ref: 844f269af418f9b7dbc141dcb01007af56a50c24
+          path: .tmp/s02-old
+          persist-credentials: false
+      - name: Build fixed 0026 API baseline
+        run: npm ci && npm run build
+        working-directory: .tmp/s02-old
+      - name: S02 on Linux PostgreSQL 17
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/pms-s02-text"
+          node --test --test-reporter=tap --test-concurrency=1 tests/integration-s02/*.test.mjs 2>&1 | tee "$RUNNER_TEMP/pms-s02-text/S02.tap"
+        env:
+          PMS_C02_TEST_ADMIN_URL: postgresql://pms_s02_ci:s02_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_s02_linux
+          PMS_S02_0026_API: ${{ github.workspace }}/.tmp/s02-old/dist/server/apps/api/src/main.js
+          PMS_S02_EVIDENCE_DIR: ${{ runner.temp }}/pms-s02-private-media
+      - name: Check S02 text evidence before upload
+        id: evidence-scan
+        if: always()
+        shell: bash
+        env:
+          PMS_B08_EVIDENCE_DIR: ${{ runner.temp }}/pms-s02-text
+        run: |
+          node --input-type=module <<'NODE'
+          import { readdir, readFile } from 'node:fs/promises';
+          import { join } from 'node:path';
+          const entries = await readdir(process.env.PMS_B08_EVIDENCE_DIR, {withFileTypes:true});
+          if (entries.length !== 1 || entries[0].name !== 'S02.tap' || !entries[0].isFile()) throw new Error('Unexpected evidence files; upload blocked');
+          const text = await readFile(join(process.env.PMS_B08_EVIDENCE_DIR, 'S02.tap'), 'utf8');
+          if (/synthetic[-_]s(?:01|02)[-_](?:platform-password|pass-[0-9]+|employee|[a-f0-9]{20,})/i.test(text))
+            throw new Error('Possible S02 credential; upload blocked (content suppressed)');
+          NODE
+          node tests/integration-b08/scan-evidence.mjs
+      - name: Attach S02 Linux synthetic text verification files
+        if: always() && steps.evidence-scan.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: s02-linux-synthetic-evidence
+          path: |
+            ${{ runner.temp }}/pms-s02-text/S02.tap
+            ${{ runner.temp }}/pms-s02-text/B08-evidence-scan.json
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-s02:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npx --no-install playwright install chromium
+      - name: Checkout fixed 0026 API baseline for S02
+        uses: actions/checkout@v4
+        with:
+          ref: 844f269af418f9b7dbc141dcb01007af56a50c24
+          path: .tmp/s02-old
+          persist-credentials: false
+      - name: Build fixed 0026 API baseline
+        run: npm ci && npm run build
+        working-directory: .tmp/s02-old
+      - name: S02 on disposable Windows PostgreSQL 17
+        shell: pwsh
+        env:
+          PMS_S02_0026_API: ${{ github.workspace }}/.tmp/s02-old/dist/server/apps/api/src/main.js
+          PMS_S02_EVIDENCE_DIR: ${{ runner.temp }}/pms-s02-private-media
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $data = Join-Path $env:RUNNER_TEMP 'pms-s02-win-pg'
+          $pgctl = Join-Path $env:PGBIN 'pg_ctl.exe'
+          $initdb = Join-Path $env:PGBIN 'initdb.exe'
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          $listener.Start()
+          $port = $listener.LocalEndpoint.Port
+          $listener.Stop()
+          & $initdb -D $data -U s02_ci -A trust --no-locale -E UTF8
+          $started = $false
+          try {
+            & $pgctl -D $data -l (Join-Path $env:RUNNER_TEMP 'pms-s02-win-pg.log') -o "-h 127.0.0.1 -p $port" -w start
+            $started = $true
+            $createDb = Join-Path $env:PGBIN 'createdb.exe'
+            & $createDb -h 127.0.0.1 -p $port -U s02_ci pms_c01_s02_windows
+            $env:PMS_C02_TEST_ADMIN_URL = "postgresql://s02_ci@127.0.0.1:$port/pms_c01_s02_windows"
+            $text = Join-Path $env:RUNNER_TEMP 'pms-s02-win-text'
+            New-Item -ItemType Directory -Force -Path $text | Out-Null
+            node --test --test-reporter=tap --test-concurrency=1 tests/integration-s02/*.test.mjs 2>&1 | Tee-Object -FilePath (Join-Path $text 'S02.tap')
+            if ($LASTEXITCODE -ne 0) { throw "S02 integration failed ($LASTEXITCODE)" }
+          } finally {
+            if ($started) { & $pgctl -D $data -m fast -w stop }
+            Remove-Item -LiteralPath $data -Recurse -Force
+          }
+      - name: Check S02 text evidence before upload
+        id: evidence-scan
+        if: always()
+        shell: bash
+        env:
+          PMS_B08_EVIDENCE_DIR: ${{ runner.temp }}/pms-s02-win-text
+        run: |
+          node --input-type=module <<'NODE'
+          import { readdir, readFile } from 'node:fs/promises';
+          import { join } from 'node:path';
+          const entries = await readdir(process.env.PMS_B08_EVIDENCE_DIR, {withFileTypes:true});
+          if (entries.length !== 1 || entries[0].name !== 'S02.tap' || !entries[0].isFile()) throw new Error('Unexpected evidence files; upload blocked');
+          const text = await readFile(join(process.env.PMS_B08_EVIDENCE_DIR, 'S02.tap'), 'utf8');
+          if (/synthetic[-_]s(?:01|02)[-_](?:platform-password|pass-[0-9]+|employee|[a-f0-9]{20,})/i.test(text))
+            throw new Error('Possible S02 credential; upload blocked (content suppressed)');
+          NODE
+          node tests/integration-b08/scan-evidence.mjs
+      - name: Attach S02 Windows synthetic text verification files
+        if: always() && steps.evidence-scan.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: s02-windows-synthetic-evidence
+          path: |
+            ${{ runner.temp }}/pms-s02-win-text/S02.tap
+            ${{ runner.temp }}/pms-s02-win-text/B08-evidence-scan.json
+          if-no-files-found: error
+          retention-days: 14

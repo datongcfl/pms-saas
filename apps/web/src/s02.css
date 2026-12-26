@@ -1,0 +1,5 @@
+.s02-local{margin:.5rem 1rem;font-size:14px}.s02-local,.s02-work{overflow-wrap:anywhere}.s02-work{padding:1rem;border:1px solid #d8d4ca;border-radius:.6rem;background:#fffefb;color:#30342e}
+.s02-work :is(h2,h3,p){margin:.45em 0}.s02-work form,.s02-fields{display:grid;gap:10px;max-width:44rem}.s02-work label{display:grid;gap:4px}
+.s02-work :is(input,select,button),.s02-local>button{box-sizing:border-box;max-width:100%;min-width:0;font:inherit;border:1px solid #acaea4;border-radius:6px;background:#fffefb;color:inherit;min-height:38px;padding:5px 9px}
+.s02-work li{margin:.5rem 0}.s02-work ol,.s02-work ul{padding-inline-start:1.25rem}.s02-work button+button{margin-inline-start:5px}
+@media print{.s02-local,.s02-work,.s02-portal{display:none}}
