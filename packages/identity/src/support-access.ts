@@ -66,6 +66,7 @@ export async function storeCommand(tx:PoolClient,s:Scope,operationId:string,gran
  const prior=(await tx.query(`SELECT grant_id AS "grantId",actor_id=$4 AND command_input=$5::jsonb AS same FROM pms_support.audit
  WHERE tenant_id=$1 AND property_id=$2 AND operation_id=$3`,[tenantId,propertyId,operationId,actorId,encoded])).rows[0];
  if(prior){if(!prior.same)throw conflict();return {grantId:prior.grantId,operationId,tenantId,propertyId,event};}
+ if(s.aiReady) await tx.query("SELECT set_config('pms.ai_write_version','0029',true)");
  if(s.integrationReady) await tx.query("SELECT set_config('pms.integration_write_version','0028',true)");
  const gid=grantId??randomUUID();
  if(!grantId){
