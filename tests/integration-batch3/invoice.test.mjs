@@ -5,29 +5,80 @@ import {seed,ok,stopWorker,noWrite,injected,browserDesk,signIn,choose,eventual} 
 import {nodeProcess,migrations} from '../helpers/process.mjs';
 // The real API commits with its real operation ID; hold only the browser-facing response.
 // The request is never fabricated or replayed by the fixture.
-async function withHeldPost(page,pattern,command,submit,whileHeld){
- let release,resolveCapture,rejectCapture,timer;
+async function withHeldPost(page,pattern,command,submit,whileHeld,{dropResponse=false}={}){
+ let release,resolveCapture,timer,posts=0;
  const gate=new Promise(resolve=>{release=resolve;});
- const captured=new Promise((resolve,reject)=>{resolveCapture=resolve;rejectCapture=reject;});
- const handler=async route=>{
-  if(route.request().method()!=='POST')return route.continue();
-  try{
-   const response=await route.fetch();
-   resolveCapture({response,op:route.request().headers()['idempotency-key'],body:route.request().postDataJSON()});
-   await gate;await route.fulfill({response});
-  }catch(e){rejectCapture(e);throw e;}
+ const captured=new Promise(resolve=>{resolveCapture=resolve;});
+ const handlers=[],errors=[];
+ const handler=route=>{
+  // Complete every invocation before removing interception. Playwright's
+  // default unroute() does not wait for an active asynchronous callback.
+  const operation=(async()=>{
+   try{
+    if(route.request().method()!=='POST'){await route.continue();return;}
+    assert.equal(++posts,1,'expected exactly one browser POST');
+    const response=await route.fetch();
+    resolveCapture({response,op:route.request().headers()['idempotency-key'],body:route.request().postDataJSON()});
+    await gate;
+    if(dropResponse)await route.abort();else await route.fulfill({response});
+   }catch(error){
+    // Forward errors to the owning test, rather than throw an unhandled
+    // rejection from Playwright's event callback. Finish the route if possible.
+    errors.push(error);resolveCapture({error});
+    try{await route.abort();}catch(cleanup){errors.push(cleanup);}
+   }
+  })();
+  handlers.push(operation);return operation;
  };
  await page.route(pattern,handler);
  try{
   await submit();
-  const {response,op,body}=await Promise.race([captured,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('invoice POST was not captured')),8000);})]);
+  const {response,op,body,error}=await Promise.race([captured,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('invoice POST was not captured')),8000);})]);
+  if(error)throw error;
   assert.equal(response.status(),200);
   assert.match(op,/^[0-9a-f-]{36}$/i);
   const pending=await page.evaluate(op=>Object.keys(localStorage).filter(k=>k.startsWith('pms.c09.pending.v1.')).map(k=>JSON.parse(localStorage.getItem(k))).find(v=>v.id===op),op);
   assert.deepEqual(pending,{id:op,command},'the original operation ID must remain recoverable while response is held');
-  await whileHeld({op,body});
- }finally{clearTimeout(timer);release();await page.unroute(pattern,handler);}
+  await whileHeld({op,body,response});
+ }catch(error){errors.push(error);}
+ finally{
+  clearTimeout(timer);release();
+  let finished=0;
+  for(;finished<handlers.length;finished++)await handlers[finished];
+  try{await page.unroute(pattern,handler);}catch(error){errors.push(error);}
+  for(;finished<handlers.length;finished++)await handlers[finished];
+ }
+ const failures=[...new Set(errors)];
+ if(failures.length===1)throw failures[0];
+ if(failures.length>1)throw new AggregateError(failures,'invoice browser operation or interception cleanup failed');
 }
+
+// Deterministic fixture-only counterexample: unregistering the route before
+// its deferred browser completion resolves would invalidate the interception.
+// Also prove errors reach node:test, not the browser event emitter.
+test('invoice fixture waits for route completion before removal and propagates errors',async()=>{
+ for(const mode of ['fulfill','drop','failure']){
+  const command='invoice.correct',op='00000000-0000-4000-8000-000000000001';
+  let registered,routeFinished=false,removed=false,fetches=0,aborts=0,fulfilled=0;
+  const expected=new Error('synthetic route response failure');
+  const page={
+   route:async(_pattern,handler)=>{registered=handler;},
+   unroute:async(_pattern,handler)=>{assert.equal(handler,registered);assert.equal(routeFinished,true,'route removed before response was finished');removed=true;},
+   evaluate:async()=>({id:op,command}),
+  };
+  const finish=async()=>{await new Promise(setImmediate);assert.equal(removed,false,'interception removed while handling response');routeFinished=true;};
+  const route={
+   request:()=>({method:()=> 'POST',headers:()=>({'idempotency-key':op}),postDataJSON:()=>({reason:'synthetic'})}),
+   fetch:async()=>{fetches++;return {status:()=>200};},
+   fulfill:async()=>{fulfilled++;if(mode==='failure'){await new Promise(setImmediate);throw expected;}await finish();},
+   abort:async()=>{aborts++;await finish();},
+  };
+  const run=withHeldPost(page,'**/invoice-note/correct',command,async()=>{void registered(route);},
+   async({op:captured})=>{assert.equal(captured,op);assert.equal(routeFinished,false);},{dropResponse:mode==='drop'});
+  if(mode==='failure')await assert.rejects(run,{message:expected.message});else await run;
+  assert.equal(fetches,1);assert.equal(fulfilled,mode==='drop'?0:1);assert.equal(aborts,mode==='fulfill'?0:1);assert.equal(removed,true);
+ }
+});
 
 test('manual invoice: original order, roles, two APIs, idempotence, privacy and no financial writes', {timeout:240000},async t=>{
  const f=await seed(t,{bootstrapEvidence:false,migrateBeyondB02:async({cwd,ownerUrl})=>{
@@ -168,17 +219,15 @@ test('manual invoice: original order, roles, two APIs, idempotence, privacy and 
  await staffRow.getByText('已授权误标更正',{exact:true}).waitFor();
  await page.getByRole('button',{name:'保存人工记录'}).click();await page.getByText('已开票，请勿重复索票。').waitFor();
  // Real committed correction whose response is lost by Chromium, then revoke before querying the original ID.
- let lostStatus,lostOp;
- const lostPattern='**/invoice-note/correct';
- await page.route(lostPattern,async route=>{
-  try{lostOp=route.request().headers()['idempotency-key'];lostStatus=(await route.fetch()).status();}
-  finally{await route.abort();}
- });
- await page.getByLabel('误标更正理由').fill('原号查回后立即显示');page.once('dialog',d=>d.accept());
- await page.getByRole('button',{name:'更正为未开票'}).click();
- await page.getByTestId('c09-pending').waitFor();await eventual(()=>lostStatus===200,'lost correction was not committed');
- assert.match(lostOp,/^[a-f0-9-]{36}$/);assert.match(await page.getByTestId('c09-pending').innerText(),new RegExp(lostOp));
- await page.unroute(lostPattern);
+ let lostOp;
+ await withHeldPost(page,'**/invoice-note/correct','invoice.correct',async()=>{
+  await page.getByLabel('误标更正理由').fill('原号查回后立即显示');page.once('dialog',d=>d.accept());
+  await page.getByRole('button',{name:'更正为未开票'}).click();
+ },async({op,response})=>{
+  lostOp=op;assert.equal(response.status(),200,'lost correction was not committed');
+  await page.getByTestId('c09-pending').waitFor();
+  assert.match(lostOp,/^[a-f0-9-]{36}$/);assert.match(await page.getByTestId('c09-pending').innerText(),new RegExp(lostOp));
+ },{dropResponse:true});
  await page.getByText('结果未确认，请按原操作号核对，不要重复办理。',{exact:true}).waitFor();
  ownerPage.once('dialog',d=>d.accept());await staffRow.getByRole('button',{name:'撤销开票更正'}).click();
  await staffRow.getByText('未授权误标更正',{exact:true}).waitFor();
