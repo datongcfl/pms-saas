@@ -64,8 +64,24 @@ test('manual invoice: original order, roles, two APIs, idempotence, privacy and 
  for(const val of [body.taxNumber,body.title,body.note])assert.ok(!privacyDump.some(s=>s.includes(val)), 'sensitive field in metadata');
  const secondOrder=await s.book(await s.makeRoom('102'));
  const {page}=await browserDesk(f,s,{width:390,height:844});
- await page.getByTestId('c09-room-102').click();await page.getByRole('button',{name:'开票记录',exact:true}).click();
- await page.getByText('尚未记录，不能据此判断是否已开票。').waitFor();
+ // R1's production JSX bundle threw at component render before its first GET.
+ // Distinguish rendering failure, wrong-order navigation and a failed API read.
+ // Record error class only; never put invoice text, account IDs or URLs in TAP.
+ const pageErrors=[];const observeErrors=p=>p.on('pageerror',e=>pageErrors.push(e.name));
+ observeErrors(page);
+ const ownProjection='/api/saas/v1/properties/'+s.scope.propertyId+'/reservations/'+secondOrder+'/invoice-note';
+ await page.getByTestId('c09-room-102').click();
+ await page.getByText('订单号 '+secondOrder,{exact:true}).waitFor();
+ try{
+  const [initialRead]=await Promise.all([
+   page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname===ownProjection),
+   page.getByRole('button',{name:'开票记录',exact:true}).click(),
+  ]);
+  assert.equal(initialRead.status(),200,'original order invoice GET status');
+  assert.deepEqual(await initialRead.json(),unrecorded,'unrecorded original order projection');
+  await page.getByRole('region',{name:'原单开票记录'}).getByText('尚未记录，不能据此判断是否已开票。',{exact:true}).waitFor();
+ }catch(e){t.diagnostic('Initial invoice browser error classes: '+(pageErrors.join(',')||'none'));throw e;}
+ assert.deepEqual(pageErrors,[],'no error rendering original-order invoice component');
  await page.getByLabel('发票抬头').fill('合成 UI 抬头');await page.getByLabel('税号').fill('UI-TEST-TAX');await page.getByLabel('开票备注').fill('合成 UI 备注');await page.getByLabel('开票状态').selectOption('issued');
  let recordOp;
  await withHeldPost(page,'**/invoice-note','invoice.record',()=>page.getByRole('button',{name:'保存人工记录'}).click(),async({op,body})=>{
@@ -85,6 +101,7 @@ test('manual invoice: original order, roles, two APIs, idempotence, privacy and 
  assert.equal(await page.getByRole('button',{name:'更正为未开票'}).count(),0);
  // An actual browser desk with dedicated grant can correct only this marker.
  const ownerContext=await f.browser.newContext({viewport:{width:1024,height:768}}),ownerPage=await ownerContext.newPage();
+ observeErrors(ownerPage);
  await signIn(ownerPage,s.api,s.owner);await choose(ownerPage,s,'店长');
  const staffRow=ownerPage.getByRole('region',{name:'本店员工'}).getByRole('listitem').filter({hasText:s.desk});
  ownerPage.once('dialog',d=>d.accept());
@@ -131,10 +148,9 @@ test('manual invoice: original order, roles, two APIs, idempotence, privacy and 
  // Same signed-in employee, another browser tab, another order: its confirmed operation must not clear locally unsubmitted data.
  await page.getByLabel('发票抬头').fill('未提交的本单草稿');
  await page.getByLabel('开票状态').selectOption('issued');
- const tab=await page.context().newPage();await tab.goto(s.api);await tab.getByTestId('c09-workbench').waitFor();
+ const tab=await page.context().newPage();observeErrors(tab);await tab.goto(s.api);await tab.getByTestId('c09-workbench').waitFor();
  await tab.getByTestId('c09-room-101').click();await tab.getByRole('button',{name:'开票记录',exact:true}).click();
  await tab.getByLabel('误标更正理由').fill('另一单独立更正');tab.once('dialog',d=>d.accept());
- const ownProjection='/api/saas/v1/properties/'+s.scope.propertyId+'/reservations/'+secondOrder+'/invoice-note';
  const otherUpdate=page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname===ownProjection);
  await tab.getByRole('button',{name:'更正为未开票'}).click();await tab.getByText('已记录：未开票。').waitFor();
  await otherUpdate;
@@ -172,5 +188,6 @@ test('manual invoice: original order, roles, two APIs, idempotence, privacy and 
  assert.equal(await page.getByRole('button',{name:'更正为未开票'}).count(),0);
  assert.equal(ok(await desk.get('operations/'+lostOp,{role:'frontdesk',command:'invoice.correct'})).result.revision,4);
  assert.equal((await f.root.query('SELECT count(*)::int AS n FROM pms_app.order_invoice_notes WHERE reservation_id=$1 AND operation_id=$2',[secondOrder,lostOp])).rows[0].n,1);
+ assert.deepEqual(pageErrors,[],'invoice workflow must not throw in any participating browser page');
  await ownerContext.close();
 });

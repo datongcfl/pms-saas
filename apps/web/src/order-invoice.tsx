@@ -1,4 +1,4 @@
-import {useLayoutEffect,useRef,useState} from 'react';
+import React,{useLayoutEffect,useRef,useState} from 'react';
 import type {IdentityView} from './identity-client.js';
 import {useC09Read} from './c09-operations.js';
 import {useC09Command,useC09Pending,c09ScopeKey,c09CommitEvent,c09OperationStorageKey,c09Request,type C09CommandName} from './c09-finance.js';
