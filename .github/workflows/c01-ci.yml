@@ -1089,6 +1089,15 @@ jobs:
       - name: Build fixed 0020 API baseline
         run: npm ci && npm run build
         working-directory: .tmp/b07-old
+      - name: Checkout fixed 0024 requester session baseline
+        uses: actions/checkout@v4
+        with:
+          ref: 44e74cbf4848cf0e1df60d5899984774f5e94edf
+          path: .tmp/b07-session-old
+          persist-credentials: false
+      - name: Build fixed 0024 requester session baseline
+        run: npm ci && npm run build
+        working-directory: .tmp/b07-session-old
       - name: B07 on Linux PostgreSQL 17
         shell: bash
         run: |
@@ -1098,6 +1107,7 @@ jobs:
         env:
           PMS_C02_TEST_ADMIN_URL: postgresql://pms_b07_ci:b07_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_b07_linux
           PMS_B07_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b07-old/dist/server/apps/api/src/main.js
+          PMS_B07_SESSION_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b07-session-old/dist/server/apps/api/src/main.js
           PMS_B07_EVIDENCE_DIR: ${{ runner.temp }}/pms-b07-evidence
           PMS_B07_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Check B07 evidence before upload
@@ -1142,10 +1152,20 @@ jobs:
       - name: Build fixed 0020 API baseline
         run: npm ci && npm run build
         working-directory: .tmp/b07-old
+      - name: Checkout fixed 0024 requester session baseline
+        uses: actions/checkout@v4
+        with:
+          ref: 44e74cbf4848cf0e1df60d5899984774f5e94edf
+          path: .tmp/b07-session-old
+          persist-credentials: false
+      - name: Build fixed 0024 requester session baseline
+        run: npm ci && npm run build
+        working-directory: .tmp/b07-session-old
       - name: B07 on disposable Windows PostgreSQL 17
         shell: pwsh
         env:
           PMS_B07_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b07-old/dist/server/apps/api/src/main.js
+          PMS_B07_SESSION_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b07-session-old/dist/server/apps/api/src/main.js
           PMS_B07_EVIDENCE_DIR: ${{ runner.temp }}/pms-b07-win-evidence
           PMS_B07_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |

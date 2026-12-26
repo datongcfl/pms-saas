@@ -3,11 +3,11 @@ import type { Database } from '../../storage/src/postgres.js';
 import { hashPassword, issueToken, tokenDigest, validPassword } from './secrets.js';
 import { accountName, IdentityError, roleName, type Role } from './types.js';
 import { identityTransaction } from './transaction.js';
-import { properties, requireStoreAdmin, session } from './sessions.js';
+import { properties, requireStoreAdmin, session, type SessionLockMode } from './sessions.js';
 
-export async function staff(db: Database, token: unknown, version: number) {
+export async function staff(db: Database, token: unknown, version: number, mode:SessionLockMode='update') {
   return identityTransaction(db, async tx => {
-    const { scope } = await requireStoreAdmin(tx, token, version);
+    const { scope } = await requireStoreAdmin(tx, token, version,mode);
     return (await tx.query(
       'SELECT a.user_id,u.account_name,a.enabled,array_agg(r.role ORDER BY r.role) AS roles FROM pms_identity.property_access a'
       + ' JOIN pms_app.users u ON u.id=a.user_id'

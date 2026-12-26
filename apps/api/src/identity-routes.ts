@@ -30,7 +30,7 @@ import { CatalogError, catalogCommand, listCatalog } from '../../../packages/sto
 import { CommandError, findPropertyCommandResult } from '../../../packages/storage/src/command.js';
 import { PropertyScopeError } from '../../../packages/storage/src/scope.js';
 import { identityTransaction } from '../../../packages/identity/src/transaction.js';
-import { requireStoreRoles, properties, authenticate, logout, selectProperty, sessionView } from '../../../packages/identity/src/sessions.js';
+import { requireStoreRoles, properties, authenticate, logout, selectProperty, sessionView, type SessionLockMode } from '../../../packages/identity/src/sessions.js';
 import { changeAccess, claimInvite, invite, staff } from '../../../packages/identity/src/staff.js';
 import { recover } from '../../../packages/identity/src/recovery.js';
 import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/identity/src/types.js';
@@ -99,7 +99,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
   router.get('/me/staff', wrap(async (req, res) => {
     const value = req.query.selectionVersion;
     const version = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
-    const rows=await staff(db, cookie(req), choiceVersion(version));
+    const rows=await staff(db, cookie(req), choiceVersion(version),b07Ready?'share':'update');
     res.json(b03Ready?rows.map(row=>row.roles.includes('manager')?{...row,canGrantClean:true}:row):rows);
   }));
   router.post('/me/staff/invite', wrap(async (req, res) => {
@@ -130,10 +130,10 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     const readyScope={b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,b07Ready,b05ShiftReadReady,b08Ready,paymentChannelsReady};
     // Hold the identity selection/access row through the scoped catalog
     // transaction, so switch/logout cannot race the authorized command.
-    const catalogAccess = (workingRole: (req: Request) => unknown) => <T>(req: Request, version: number, run: (s: {
+    const catalogAccess = (workingRole: (req: Request) => unknown, sessionMode:(req:Request)=>SessionLockMode=()=>'update') => <T>(req: Request, version: number, run: (s: {
       tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; b05ShiftReadReady?: boolean; b08Ready?: boolean; paymentChannelsReady?: boolean; activeRole?: Role;
     }, identity:PoolClient) => Promise<T>, roles:readonly Role[]=['admin'], expectedProperty?:string,wrongPropertyStatus:403|409=409) => identityTransaction(db, async tx => {
-      const { s, scope } = await requireStoreRoles(tx, cookie(req), version,roles);
+      const { s, scope } = await requireStoreRoles(tx, cookie(req), version,roles,sessionMode(req));
       if (expectedProperty && expectedProperty!==scope.property_id) throw new InventoryError(wrongPropertyStatus,wrongPropertyStatus===403?'SCOPE_DENIED':'STORE_SELECTION_CHANGED');
       const requested=b03Ready?workingRole(req):undefined;
       if(requested!==undefined && (!roles.includes(requested as Role)||!scope.roles.includes(requested as Role)))throw new InventoryError(403,'STORE_ROLE_REQUIRED');
@@ -142,7 +142,27 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     });
     // Bind role semantics at route registration. Never infer a working role from a
     // business field inside the shared store-authorization transaction.
-    const withWorkingRole=catalogAccess(req=>req.method==='POST'?req.body?.role:req.query.role);
+    // Explicitly reviewed, read-only route registrations. Unknown/new paths
+    // and all business commands retain the original exclusive session lock.
+    // A shared lock still blocks selection/logout mutation through the read.
+    const pureScopedReads=new Set([
+      '/me/catalog','/properties/:p/reservations/:r/misc-charges',
+      '/properties/:p/hourly-rules','/properties/:p/price-limits','/properties/:p/price-preview','/properties/:p/reservations/:r/price-adjustments',
+      '/properties/:p/workbench','/properties/:p/workbench/changes','/properties/:p/history','/properties/:p/reservation-price-preview',
+      '/properties/:p/reservations','/properties/:p/reservations/:r','/properties/:p/availability','/properties/:p/reservations/:r/nightly-prices',
+      '/properties/:p/linked-groups/:g','/properties/:p/linked-groups/:g/checkout-preview',
+      '/properties/:p/reservations/:r/account','/properties/:p/day-reconciliation','/properties/:p/night-audit/preview','/properties/:p/reservations/:r/checkout-preview','/properties/:p/operations/:op','/properties/:p/reservations/:r/folio',
+      '/properties/:p/approvals','/properties/:p/approvals/preview',
+      '/properties/:p/housekeeping/staff','/properties/:p/rooms/:id/maintenance',
+      '/properties/:p/shifts/preview','/properties/:p/shifts/history','/properties/:p/shifts/overview','/properties/:p/shifts/:id','/properties/:p/shifts/:id/export',
+      '/properties/:p/reports/operating','/me/reports/operating','/properties/:p/reports/channel',
+      '/properties/:p/attachments','/properties/:p/attachments/:id/deletion-requests','/properties/:p/feedback','/properties/:p/feedback/screenshots/archive','/properties/:p/exports'
+    ]);
+    const workingRole=(req:Request)=>req.method==='POST'?req.body?.role:req.query.role;
+    const withWorkingRole=catalogAccess(workingRole,req=>b07Ready&&req.method==='GET'&&pureScopedReads.has(req.route?.path)?'share':'update');
+    // Ticket creation/consumption only changes independent ticket rows; stream
+    // polling reads. All use the same full property/session grant revalidation.
+    const withLiveRead=catalogAccess(workingRole,()=>b07Ready?'share':'update');
     const withStoreGrant=catalogAccess(()=>undefined);
     router.get('/me/catalog', wrap(async (req,res) => {
       const value = req.query.selectionVersion;
@@ -159,7 +179,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         return choiceVersion(typeof value==='string'&&/^\d+$/.test(value)?Number(value):NaN);
       };
       if(b07Ready){
-        registerB07Realtime(router,catalogDb,wrap,body,withWorkingRole,cookie);
+        registerB07Realtime(router,catalogDb,wrap,body,withLiveRead,cookie);
         registerApprovalRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
       }
       if(b06Ready)registerB06(router,catalogDb,wrap,body,selectedVersion,withWorkingRole);
@@ -239,7 +259,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         }));
         router.get('/me/summary',wrap(async(req,res)=>{
           res.json(await identityTransaction(db,async tx=>{
-            const {s,scope}=await requireStoreRoles(tx,cookie(req),selectedVersion(req),['admin']);
+            const {s,scope}=await requireStoreRoles(tx,cookie(req),selectedVersion(req),['admin'],b07Ready?'share':'update');
             // An explicit lesser working role cannot use the old admin summary.
             // Preserve the pre-0020 input for a single-role admin only.
             if(b06Ready && req.query.role!=='admin' && (req.query.role!==undefined||scope.roles.length!==1))
