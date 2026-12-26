@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {full} from '../integration-b08/fixture.mjs';
+import {ok,signIn,choose,eventual,checkIn,audit,account,reservation,noWrite,rp,matches} from '../integration-b02/helpers.mjs';
+import {dirty,cleaner,board,confirmUri,noPrivateFields} from '../integration-b03/fixture.mjs';
+const button=(p,name)=>p.getByRole('button',{name,exact:true});
+const plus=(day,n)=>new Date(Date.parse(day+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+const dateLabel=day=>day.slice(5).replace('-','/');
+
+test('B10 today cleaning is an arrival gate, not a future calendar inventory block (0023)',{timeout:300000},async t=>{
+ const f=await full(t),s=f.stores[0],a=s.admin,day=s.day,d1=plus(day,1),d2=plus(day,2),d3=plus(day,3),d4=plus(day,4),d8=plus(day,8);
+ const old=await dirty(f,s);
+ const hk=await cleaner(f,s,'b10-calendar-cleaner');
+ await s.book(s.room,d2,d3);
+ ok(await a.post('maintenance',{roomId:s.room,begin:d3+'T00:00',end:d4+'T00:00'}));
+ ok(await a.post('daily-rates',{roomTypeId:s.type,date:d8,cents:s.second,revision:null}));
+ const getAvailability=async(begin,end)=>ok(await a.get('availability',{kind:'overnight',roomTypeId:s.type,begin,end}));
+ assert.ok((await getAvailability(d1,d2)).rooms.some(x=>x.id===s.room));
+ for(const [start,end] of [[d2,d3],[d3,d4]])assert.ok(!(await getAvailability(start,end)).rooms.some(x=>x.id===s.room));
+ for(const span of [7,30])for(const [client,role] of [[a,'admin'],[hk.client,'housekeeping']]){
+   const data=await board(client,role,span);
+   assert.equal(data.rooms.find(x=>x.id===s.room).status,'dirty');
+   assert.ok(data.cleaningOrders.some(x=>x.id===old.task));
+   assert.deepEqual(data.blocks.filter(x=>x.roomId===s.room&&x.kind==='cleaning').map(x=>[x.begin,x.end]),[[day,d1]]);
+   assert.ok(data.blocks.some(x=>x.roomId===s.room&&x.kind==='reserved'&&x.begin===d2));
+   assert.ok(data.blocks.some(x=>x.roomId===s.room&&x.kind==='maintenance'&&x.begin===d3));
+   if(role==='housekeeping')noPrivateFields(data,[old.id]);
+   const later=ok(await client.get('workbench',{role,days:span,begin:d1}));
+   assert.ok(!later.blocks.some(x=>x.roomId===s.room&&x.kind==='cleaning'),'future-only range must not carry today cleaning as a block');
+ }
+ let desktop;
+ for(const width of [1440,390]){
+   const page=await f.browser.newPage({viewport:{width,height:900}});page.setDefaultTimeout(12000);
+   await signIn(page,s.api,s.owner);await choose(page,s,'店长');
+   const root=page.getByTestId('c09-workbench');
+   await root.getByTestId('c09-room-101').waitFor();
+   assert.equal(await root.getByTestId('c09-room-101').getAttribute('data-kind'),'dirty');
+   await button(root,'远期排房').click();
+   for(const span of [7,30]){
+     await root.getByTestId('c09-calendar-'+span).click();
+     const cal=root.getByLabel(span+'天排房表',{exact:true});
+     const row=cal.locator('tbody tr').filter({has:page.getByRole('rowheader',{name:'101',exact:true})});
+     await row.waitFor();
+     assert.equal(await row.locator('td').count(),span);
+     assert.equal(await row.locator('td').nth(0).innerText(),'待扫');
+     assert.equal(await row.locator('td').nth(0).getByRole('button').count(),0);
+     assert.equal(await row.locator('td').nth(2).getByRole('button').getAttribute('data-busy'),'true');
+     assert.equal(await row.locator('td').nth(3).getByRole('button').count(),0);
+     const chosen=span===7?d1:d8;
+     await button(cal,'101 '+dateLabel(chosen)+' 可核价').click();
+     const form=page.getByTestId('c09-book');await form.waitFor();
+     assert.equal(await form.getByLabel('入住日期').inputValue(),chosen);
+     assert.equal(await form.getByLabel('房号',{exact:true}).inputValue(),s.room);
+     await eventual(async()=>await button(form,'确认预订').isEnabled(),'future dirty room must be quotable from calendar');
+     await button(page,'关闭操作').click();
+   }
+   if(width===1440)desktop=page;else await page.close();
+ }
+ const root=desktop.getByTestId('c09-workbench');
+ const routeMatch=url=>url.pathname.endsWith('/workbench');
+ await desktop.route(routeMatch,route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({code:'REQUEST_TIMEOUT'})}));
+ await root.getByTestId('c09-calendar-7').click();
+ await desktop.getByText('暂时无法确认数据，请重试。',{exact:false}).waitFor();
+ assert.equal(await root.locator('.c10-gantt').count(),0);
+ await desktop.unroute(routeMatch);
+ await button(root,'重试').click();
+ const cal=root.getByLabel('7天排房表',{exact:true});
+ await button(cal,'101 '+dateLabel(d1)+' 可核价').click();
+ const form=desktop.getByTestId('c09-book');
+ await eventual(async()=>await button(form,'确认预订').isEnabled(),'retry restores valid quote');
+ const [created]=await Promise.all([desktop.waitForResponse(r=>matches(r,'POST','/reservations')),button(form,'确认预订').click()]);
+ assert.ok([200,201].includes(created.status()),'real booking from future cell');
+ const future=(await created.json()).id;assert.equal((await reservation(a,future)).status,'confirmed');
+ assert.ok((await board(a)).cleaningOrders.some(x=>x.id===old.task));
+ await desktop.close();
+ const incoming=await s.book(s.room,day,d1);
+ const r=await reservation(a,incoming),q=await account(a,incoming);
+ const payload={roomId:s.room,revision:r.revision,quotedCents:q.plannedCents,depositWaived:true,depositCents:0,depositMethod:null,roomPaymentCents:0,roomPaymentMethod:null};
+ await noWrite(f.root,()=>a.post(rp(incoming,'check-in'),payload),409,'ROOM_DIRTY');
+ const arrivalPage=await f.browser.newPage({viewport:{width:390,height:844}});
+ await signIn(arrivalPage,s.api,s.owner);await choose(arrivalPage,s,'店长');
+ await arrivalPage.getByTestId('c09-room-101').click();await button(arrivalPage,'原单办理入住').click();
+ const formBefore=arrivalPage.getByTestId('c09-check-in');await formBefore.getByLabel('免押金入住').check();
+ assert.equal(await button(formBefore,'确认入住').isDisabled(),true); await arrivalPage.close();
+ ok(await hk.client.post(confirmUri(old.task),{role:'housekeeping'}));
+ assert.ok(!(await board(a,'admin',30)).blocks.some(x=>x.roomId===s.room&&x.kind==='cleaning'));
+ assert.equal((await board(a)).rooms.find(x=>x.id===s.room).status,'available');
+ await checkIn(a,incoming,s.room);
+ await audit(a);
+ const overdue=await board(a,'admin',30);
+ assert.equal(overdue.rooms.find(x=>x.id===s.room).overduePhysicalHold,true);
+ assert.ok(overdue.blocks.some(x=>x.roomId===s.room&&x.kind==='occupied'&&x.end===plus(d1,30)));
+ assert.ok(!(await getAvailability(d8,plus(d8,1))).rooms.some(x=>x.id===s.room),'physical overstay still blocks future inventory');
+ t.diagnostic('0023: today-only cleaning on both role projections; 1440/390 × 7/30 clickable future quote; real future booking, 503 retry, dirty arrival blocked then cleaned and actual overstay remains inventory hold');
+});
