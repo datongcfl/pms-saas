@@ -268,6 +268,10 @@ body{background:var(--c09-paper);color:var(--c09-ink);
 }
 
 @media screen{
+/* Keep the drawer heading outside the scrollport so it cannot cover a focused or clicked action. */
+.c09-panel[open][data-variant=drawer]{display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+.c09-panel[open][data-variant=drawer] > .c09-panel-head{position:static}
+.c09-panel[open][data-variant=drawer] > .c09-panel-body{min-height:0;overflow:auto}
 /* B10-3: one warm-grey panel language across shifts, reports, housekeeping, approvals, feedback and unsettled stays. */
 .pms-app .c09-op-card{padding:16px;border:1px solid var(--c09-line);border-radius:14px;background:var(--c09-white);box-shadow:0 1px 2px rgba(22,22,20,.03)}
 .pms-app .c09-op-stack{gap:14px}

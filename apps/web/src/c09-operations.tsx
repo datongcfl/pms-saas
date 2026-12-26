@@ -362,7 +362,7 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
   const b02Available=!!res&&(panel==='move'?['confirmed','checked_in'].includes(res.status):
     panel==='extend'?res.status==='checked_in'&&res.kind!=='hourly':res.status==='confirmed'&&(panel!=='reschedule'||res.kind!=='hourly'));
   const showLink = res && (props.linkedGroupId || res.linked_group_id || (!hourly && ['confirmed','checked_in'].includes(res.status)));
-  return <section className="c09-op-stack" aria-label="原单办理">
+  return <section className="c09-op-stack" aria-label="原单办理" aria-busy={checking}>
     <Load results={[order,account,nights,folio]} />
     {(order.error||account.error||nights.error||folio.error) && <button type="button" onClick={()=>setReload(n=>n+1)}>重新读取原单</button>}
     <div inert={checking}>
@@ -370,21 +370,21 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
       <p>{hourly?hotelMinute(res.begin_at):businessDate(res.begin_at)} 至 {hourly?hotelMinute(res.end_at):businessDate(res.end_at)} · {stateTitle[res.status]??res.status}
         {' · '}{res.channel}{res.channel_order_no ? ' '+res.channel_order_no : ''}</p>
       <small>订单号 {res.id}</small>
-      <div className="c09-op-inline">
-        {res.status==='confirmed' && <><button type="button" onClick={()=>switchPanel('assign')}>单笔排房</button>
-          <button type="button" onClick={()=>switchPanel('check-in')}>原单办理入住</button></>}
-        {['confirmed','checked_in'].includes(res.status) && <button type="button" onClick={()=>switchPanel('folio')}>客账收退款</button>}
-        {props.b04&&['checked_in','checked_out'].includes(res.status)&&<button type="button" data-testid="b04-misc-open" onClick={()=>switchPanel('misc')}>{res.status==='checked_out'?'杂费明细':'手工杂费'}</button>}
-        {res.status==='checked_in' && <button type="button" onClick={()=>switchPanel('checkout')}>退房预览</button>}
-        {props.b02&&['confirmed','checked_in'].includes(res.status)&&<button type="button" data-testid="b02-move-open" onClick={()=>switchPanel('move')}>换房</button>}
-        {props.b02&&res.kind!=='hourly'&&res.status==='confirmed'&&<button type="button" data-testid="b02-reschedule-open" onClick={()=>switchPanel('reschedule')}>改期</button>}
-        {props.b02&&res.kind!=='hourly'&&res.status==='checked_in'&&<button type="button" data-testid="b02-extend-open" onClick={()=>switchPanel('extend')}>续住</button>}
-        {props.b02&&res.status==='confirmed'&&<><button type="button" data-testid="b02-cancel-open" onClick={()=>switchPanel('cancel')}>取消预订</button>
-          <button type="button" data-testid="b02-no-show-open" onClick={()=>switchPanel('no_show')}>标记未到</button></>}
-        {props.b01&&['confirmed','checked_in'].includes(res.status)&&<button type="button" data-testid="b01-price-adjust-open" onClick={()=>switchPanel('price-adjust')}>手工改价</button>}
-        {hourly&&res.status==='checked_in'&&<button type="button" data-testid="b01-convert-open" onClick={()=>switchPanel('convert')}>超时转全天</button>}
-        {showLink && <button type="button" onClick={()=>switchPanel('linked')}>联房办理</button>}
-        <button type="button" onClick={()=>switchPanel('receipt')}>打印与凭证</button>
+      <div className="c09-op-inline" data-testid="c09-order-actions">
+        {res.status==='confirmed' && <><button type="button" disabled={checking} onClick={()=>switchPanel('assign')}>单笔排房</button>
+          <button type="button" disabled={checking} onClick={()=>switchPanel('check-in')}>原单办理入住</button></>}
+        {['confirmed','checked_in'].includes(res.status) && <button type="button" disabled={checking} onClick={()=>switchPanel('folio')}>客账收退款</button>}
+        {props.b04&&['checked_in','checked_out'].includes(res.status)&&<button type="button" disabled={checking} data-testid="b04-misc-open" onClick={()=>switchPanel('misc')}>{res.status==='checked_out'?'杂费明细':'手工杂费'}</button>}
+        {res.status==='checked_in' && <button type="button" disabled={checking} onClick={()=>switchPanel('checkout')}>退房预览</button>}
+        {props.b02&&['confirmed','checked_in'].includes(res.status)&&<button type="button" disabled={checking} data-testid="b02-move-open" onClick={()=>switchPanel('move')}>换房</button>}
+        {props.b02&&res.kind!=='hourly'&&res.status==='confirmed'&&<button type="button" disabled={checking} data-testid="b02-reschedule-open" onClick={()=>switchPanel('reschedule')}>改期</button>}
+        {props.b02&&res.kind!=='hourly'&&res.status==='checked_in'&&<button type="button" disabled={checking} data-testid="b02-extend-open" onClick={()=>switchPanel('extend')}>续住</button>}
+        {props.b02&&res.status==='confirmed'&&<><button type="button" disabled={checking} data-testid="b02-cancel-open" onClick={()=>switchPanel('cancel')}>取消预订</button>
+          <button type="button" disabled={checking} data-testid="b02-no-show-open" onClick={()=>switchPanel('no_show')}>标记未到</button></>}
+        {props.b01&&['confirmed','checked_in'].includes(res.status)&&<button type="button" disabled={checking} data-testid="b01-price-adjust-open" onClick={()=>switchPanel('price-adjust')}>手工改价</button>}
+        {hourly&&res.status==='checked_in'&&<button type="button" disabled={checking} data-testid="b01-convert-open" onClick={()=>switchPanel('convert')}>超时转全天</button>}
+        {showLink && <button type="button" disabled={checking} onClick={()=>switchPanel('linked')}>联房办理</button>}
+        <button type="button" disabled={checking} onClick={()=>switchPanel('receipt')}>打印与凭证</button>
       </div>
     </header>}
     {props.b02&&b02Panel&&!b02Available&&<p role="status">原单状态已变化，当前步骤不可办理，请重新核对。</p>}

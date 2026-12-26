@@ -1265,6 +1265,11 @@ jobs:
       - name: Build fixed 0024 unsettled overview baseline
         run: npm ci && npm run build
         working-directory: .tmp/unsettled-0024-old
+      - name: Install PDF text verifier for synthetic print evidence
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils
+          pdftotext -v
       - name: B08 on Linux PostgreSQL 17
         shell: bash
         run: |
@@ -1276,6 +1281,7 @@ jobs:
         env:
           PMS_C02_TEST_ADMIN_URL: postgresql://pms_b08_ci:b08_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_b08_linux
           PMS_B08_EVIDENCE_DIR: ${{ runner.temp }}/pms-b08-evidence
+          PMS_REQUIRE_PDF_TEXT: "1"
           PMS_B08_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b08-old/dist/server/apps/api/src/main.js
           PMS_PAYMENT_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/payment-0023-old/dist/server/apps/api/src/main.js
           PMS_B09_CAPACITY_BASE_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/unsettled-0024-old/dist/server/apps/api/src/main.js
@@ -1342,6 +1348,7 @@ jobs:
         shell: pwsh
         env:
           PMS_B08_EVIDENCE_DIR: ${{ runner.temp }}/pms-b08-win-evidence
+          PMS_REQUIRE_PDF_TEXT: "1"
           PMS_B08_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b08-old/dist/server/apps/api/src/main.js
           PMS_PAYMENT_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/payment-0023-old/dist/server/apps/api/src/main.js
           PMS_B09_CAPACITY_BASE_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/unsettled-0024-old/dist/server/apps/api/src/main.js

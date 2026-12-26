@@ -15,6 +15,22 @@ test('B07 live refresh retains an unsent folio draft only within its room and sc
  const pay=cents=>peer.post('reservations/'+id+'/folio',{category:'room_payment',method:'cash',cents}).then(ok);
  const isAccount=r=>r.request().method()==='GET'&&new URL(r.url()).pathname.endsWith('/reservations/'+id+'/account')&&r.status()===200;
  const remoteRead=async cents=>{const [after]=await Promise.all([page.waitForResponse(isAccount),pay(cents)]);await after.finished();};
+ // Capture only synthetic projection status/geometry, never customer data.
+ const projectionResponses=[];
+ page.on('response',r=>{const p=new URL(r.url()).pathname;
+   if(r.request().method()==='GET'&&p.includes('/reservations/'+id))projectionResponses.push({path:p.split('/').at(-1),status:r.status(),at:Date.now()});});
+ const drawerGeometry=()=>page.evaluate(()=>{
+   const dialog=document.querySelector('dialog.c09-panel[open]');
+   const head=dialog?.querySelector('.c09-panel-head'),body=dialog?.querySelector('.c09-panel-body');
+   const action=[...dialog?.querySelectorAll('button')??[]].find(e=>e.textContent==='退房预览');
+   const box=e=>{const r=e?.getBoundingClientRect();return r?{top:r.top,bottom:r.bottom,height:r.height}:null;};
+   const r=action?.getBoundingClientRect(),hit=r?document.elementFromPoint(r.left+r.width/2,r.top+r.height/2):null;
+   return {viewport:{width:innerWidth,height:innerHeight},mediaPrint:matchMedia('print').matches,
+     head:box(head),body:box(body),action:box(action),outerScroll:dialog?.scrollTop??null,
+     bodyScroll:body?.scrollTop??null,bodyHeight:body?.clientHeight??null,bodyScrollHeight:body?.scrollHeight??null,
+     actionDisabled:action?.disabled??null,busy:action?.closest('[aria-busy]')?.getAttribute('aria-busy')??null,
+     inert:!!action?.closest('[inert]'),hit:hit?{tag:hit.tagName,classes:hit.className,actual:action?.contains(hit)??false}:null};
+ });
  const sent=[],lookups=[],checkoutWrites=[];page.on('request',r=>{const p=new URL(r.url()).pathname;
   if(r.method()==='POST'&&p.endsWith(path))sent.push(r.headers()['idempotency-key']);
   if(r.method()==='GET'&&p.includes('/operations/'))lookups.push(p.split('/').at(-1));
@@ -39,7 +55,38 @@ test('B07 live refresh retains an unsent folio draft only within its room and sc
   await page.unroute(pattern);await page.reload();await pending.waitFor();await button(pending,'查原操作号').click();
   await page.getByText('已查回原操作成功回执。',{exact:true}).waitFor();
   assert.deepEqual(lookups,[original]);assert.deepEqual(sent,[original]);assert.deepEqual(await amounts(),[311,771]);
-  await room();await button(page,'退房预览').click();const checkout=page.getByTestId('c09-checkout');
+  // The first read after reopening is intentionally held, not timed with a sleep.
+  // A real disabled state must reflect the existing inert safety fence while data is unconfirmed.
+  const geometry=[];let releaseRead,signalRead;
+  const fetched=new Promise(r=>{signalRead=r;}),released=new Promise(r=>{releaseRead=r;});
+  const accountPattern='**/reservations/'+id+'/account?**';
+  const hold=async route=>{const response=await route.fetch();signalRead(response.status());await released;
+    await route.fulfill({response}).catch(()=>{});};
+  await page.route(accountPattern,hold);
+  try{
+    await room();assert.equal(await fetched,200);
+    const action=page.getByTestId('c09-order-actions').locator('button').filter({hasText:'退房预览'});
+    await action.waitFor({state:'attached'});
+    const pendingGeometry=await drawerGeometry();geometry.push({phase:'pending',...pendingGeometry});
+    assert.equal(pendingGeometry.busy,'true');assert.equal(pendingGeometry.inert,true);
+    assert.equal(pendingGeometry.actionDisabled,true,'an unconfirmed financial action must be disabled, not just visually present');
+  }finally{releaseRead();await page.unroute(accountPattern,hold);}
+  // Use the actual browser scrollport and hit testing, never force a click through the heading.
+  const checkoutButton=button(page,'退房预览');
+  await eventual(async()=>await checkoutButton.isEnabled(),'checkout control becomes available after authoritative reads');
+  const originalViewport=page.viewportSize();
+  for(const width of [1440,1024,390]){
+    await page.setViewportSize({width,height:720});
+    await checkoutButton.evaluate(e=>e.scrollIntoView({block:'start',inline:'nearest'}));
+    const g=await drawerGeometry();geometry.push({phase:'ready',...g});
+    assert.equal(g.outerScroll,0,'drawer header must not participate in body scrolling');
+    assert.ok(g.body.top>=g.head.bottom-1,'heading must not overlap the scrolling content area');
+    assert.equal(g.inert,false);assert.equal(g.actionDisabled,false);
+    assert.equal(g.hit?.actual,true,'checkout button must receive real pointer events at '+width+'px');
+  }
+  if(originalViewport)await page.setViewportSize(originalViewport);
+  await artifact('B07-drawer-geometry',{geometry,projectionResponses});
+  await checkoutButton.click();const checkout=page.getByTestId('c09-checkout');
   const fee=checkout.getByLabel(/提前退房违约金/),checked=checkout.getByLabel('确认本次收退已核对，退房后房间转待清扫',{exact:true}),submit=button(checkout,'确认退房');
   await fee.fill('10.82');await checked.check();assert.ok(await submit.isEnabled(),'balanced prepayment + confirmed quote');
   await remoteRead(13);
@@ -53,6 +100,9 @@ test('B07 live refresh retains an unsent folio draft only within its room and sc
   await fee.fill('10.95');await checked.check();assert.ok(await submit.isEnabled(),'reviewed exact current balance may now be confirmed');
   assert.deepEqual(checkoutWrites,[]);assert.deepEqual(sent,[original]);assert.deepEqual(await amounts(),[13,311,771]);
   await artifact('B07-draft',{sameRoomAmountAndMethodRetained:true,switchRemovedDraft:true,realOriginalReceiptRecovered:true,storePaymentRowsCents:[13,311,771],checkoutAfterNewPayment:'old quote disabled; no checkout POST',browserPaymentPosts:sent.length});
+ }catch(e){
+  await artifact('B07-drawer-failure',{geometry:await drawerGeometry().catch(()=>null),projectionResponses});
+  throw e;
  }finally{await ctx.close();}
 });
 

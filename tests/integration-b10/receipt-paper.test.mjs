@@ -18,7 +18,9 @@ test('Three receipt formats print the same authorized ledger; offline worksheet 
   // A long real ledger must flow beyond the first sheet, rather than clipping a fixed drawer.
   for(let cents=1;cents<=52;cents++)ok(await s.admin.post(rp(id,'folio'),{role:'admin',category:'room_payment',method:'cash',cents}));
   const cleaner='paper-check-cleaner';await f.employee(cleaner,[[s,'housekeeping']]);
-  const page=await f.browser.newPage({viewport:{width:1440,height:900}});page.setDefaultTimeout(12000);
+  // An explicitly owned context supports the second same-context offline tab.
+  const deskContext=await f.browser.newContext({viewport:{width:1440,height:900}});
+  const page=await deskContext.newPage();page.setDefaultTimeout(12000);
   await signIn(page,s.api,s.desk);await choose(page,s);
   await page.getByTestId('c09-room-101').click();
   await page.getByRole('button',{name:'打印与凭证'}).click();
@@ -96,8 +98,10 @@ test('Three receipt formats print the same authorized ledger; offline worksheet 
     // stdout encoding. Strictly decode the file so invalid UTF-8 is not silently
     // converted into replacement characters by Node.
     const extracted=spawnSync('pdftotext',['-f',String(boxes.length),'-l',String(boxes.length),'-layout','-enc','UTF-8',filename,textFile],{encoding:'utf8',timeout:10000});
-    if(extracted.error?.code==='ENOENT')t.diagnostic(format+': no pdftotext; final PDF-page text not machine verified; inspect saved PDF and print-flow PNG');
-    else{
+    if(extracted.error?.code==='ENOENT'){
+      assert.notEqual(process.env.PMS_REQUIRE_PDF_TEXT,'1','required CI PDF text extractor pdftotext is unavailable');
+      t.diagnostic(format+': no pdftotext; final PDF-page text not machine verified; inspect saved PDF and print-flow PNG');
+    } else{
       assert.ifError(extracted.error);assert.equal(extracted.status,0,extracted.stderr);
       const pageText=new TextDecoder('utf-8',{fatal:true}).decode(await readFile(textFile));
       const rows=pageText.trim().split(/\r?\n/u).map(row=>row.trim()).filter(Boolean);
@@ -129,7 +133,7 @@ test('Three receipt formats print the same authorized ledger; offline worksheet 
   await offline.goto(pathToFileURL(local).href);
   assert.equal(await offline.locator('table td').evaluateAll(els=>els.every(el=>!el.textContent.trim())),true);
   assert.equal(await offline.getByText(/不换号、不重收、不自动补单/).count(),1);
-  assert.deepEqual(external,[]);await offline.close();await page.close();
+  assert.deepEqual(external,[]);await offline.close();await deskContext.close();
   const hk=await f.browser.newPage();await signIn(hk,s.api,cleaner);await choose(hk,s,'客房');
   await hk.getByTestId('c09-room-101').click();await hk.getByRole('dialog').waitFor();
   assert.equal(await hk.getByRole('button',{name:'打印与凭证'}).count(),0);

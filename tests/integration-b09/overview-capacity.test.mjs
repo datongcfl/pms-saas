@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtemp,readFile,rm,writeFile,access} from 'node:fs/promises';
+import {mkdtemp,open,stat,rm,writeFile,access} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {nodeProcess,migrations,freePort} from '../helpers/process.mjs';
@@ -33,27 +33,52 @@ test('0024 B09 bounded actual 0/1/10/100/102 unsettled orders; historical refund
  const port=await freePort(),oldOrigin='http://127.0.0.1:'+port;
  const oldProcess=nodeProcess(oldEntry,{cwd:process.cwd(),env:{DATABASE_URL:f.dbUrls.web,PMS_IDENTITY_DATABASE_URL:f.dbUrls.auth,PMS_HOST:'127.0.0.1',PMS_PORT:String(port),PMS_ORIGIN:oldOrigin,NODE_OPTIONS:nodeOptions,PMS_B09_CAPACITY_PROBE:counter}});
  let baseline;
- const sqlLines=async pid=>(await readFile(counter+'.'+pid,'utf8')).split('\n').filter(Boolean);
+ const probeOffset=async pid=>(await stat(counter+'.'+pid)).size;
+ async function probeSince(pid,offset){
+   const file=await open(counter+'.'+pid,'r');
+   try{
+     const bytes=Buffer.alloc((await file.stat()).size-offset);
+     let read=0;while(read<bytes.length){const part=await file.read(bytes,read,bytes.length-read,offset+read);assert.ok(part.bytesRead>0,'probe append ended early');read+=part.bytesRead;}
+     return bytes.toString('utf8').split('\n').filter(Boolean).map(line=>JSON.parse(line));
+   }finally{await file.close();}
+ }
  const payload=async(client,day,summary=false,role='admin')=>client.page.evaluate(async url=>{
    const start=performance.now();try{
      const response=await fetch(url,{signal:AbortSignal.timeout(45000)}),raw=await response.text();
      return {status:response.status,elapsedMs:performance.now()-start,bytes:new TextEncoder().encode(raw).byteLength,body:JSON.parse(raw)};
    }catch(e){return {status:0,elapsedMs:performance.now()-start,bytes:0,error:e?.name??'unknown'};}
  },'/api/saas/v1'+client.prefix+'shifts/overview?'+new URLSearchParams({role,day,selectionVersion:String(client.selectionVersion),...(summary?{summary:1}:{})}));
- const measure=async(client,pid,day,summary)=>{const before=(await sqlLines(pid)).length,r=await payload(client,day,summary);const added=(await sqlLines(pid)).slice(before);const phases=Object.fromEntries(['count','candidates','batch','single-account'].map(k=>[k,added.filter(x=>x===k).length]));return {...r,queries:added.length,phases,elapsedMs:rounded(r.elapsedMs)};};
+ const measure=async(client,pid,day,summary)=>{
+   const before=await probeOffset(pid),r=await payload(client,day,summary);
+   const added=await probeSince(pid,before);
+   const phases=Object.fromEntries(['count','candidates','batch','single-account'].map(k=>[k,added.filter(x=>x.kind===k).length]));
+   const phaseTimings={};
+   for(const x of added){const entry=phaseTimings[x.phase]??={calls:0,totalMs:0,maxMs:0};entry.calls++;entry.totalMs=rounded(entry.totalMs+x.elapsedMs);entry.maxMs=Math.max(entry.maxMs,x.elapsedMs);}
+   const failedQueries=added.filter(x=>x.outcome==='error');
+   const slowest=[...added].sort((a,b)=>b.elapsedMs-a.elapsedMs).slice(0,3);
+   return {...r,queries:added.length,phases,elapsedMs:rounded(r.elapsedMs),phaseTimings,failedQueries,slowest};
+ };
+ function checkedMeasurement(stage,sample,endpoint,metric){
+   if(metric.status!==200||metric.failedQueries.length){
+     const {body,...details}=metric;
+     t.diagnostic('B09 capacity read diagnosis '+JSON.stringify({stage,sample,endpoint,...details,
+       responseCode:body?.code??null,requestId:body?.request_id??null}));
+   }
+ }
  const observations=[];
  async function stage(name,day,expected){
    const [active,pending,arrivals,departures]=expected,total=active+pending;
    let body;const detail=[],summary=[],oldDetail=[],oldSummary=[];
    for(let i=0;i<5;i++){
-     const now=await measure(a,currentPid,day,false);assert.equal(now.status,200,JSON.stringify(now.body));assert.ok(now.queries>0);assert.deepEqual(now.phases,{count:1,candidates:1,batch:active>0?9:0,'single-account':0});body=now.body;
+     const now=await measure(a,currentPid,day,false);checkedMeasurement(name,i+1,'candidate-detail',now);assert.equal(now.status,200,JSON.stringify(now.body));assert.ok(now.queries>0);assert.deepEqual(now.phases,{count:1,candidates:1,batch:active>0?9:0,'single-account':0});body=now.body;
      assert.deepEqual([body.activeTotal,body.pendingRefundTotal,body.arrivalsCount,body.departuresCount,body.unsettledTotal,body.unsettled.length,body.unsettledTruncated],[active,pending,arrivals,departures,total,Math.min(total,100),total>100]);
-     const report=await measure(a,currentPid,day,true);assert.equal(report.status,200);assert.ok(report.queries>0);assert.deepEqual(report.phases,{count:1,candidates:0,batch:0,'single-account':0});
+     const report=await measure(a,currentPid,day,true);checkedMeasurement(name,i+1,'candidate-summary',report);assert.equal(report.status,200);assert.ok(report.queries>0);assert.deepEqual(report.phases,{count:1,candidates:0,batch:0,'single-account':0});
      assert.deepEqual(Object.keys(report.body).sort(),summaryKeys);assert.deepEqual(report.body,Object.fromEntries(summaryKeys.map(k=>[k,body[k]])));
-     const old=await measure(baseline,oldProcess.child.pid,day,false),oldS=await measure(baseline,oldProcess.child.pid,day,true);
+     const old=await measure(baseline,oldProcess.child.pid,day,false);checkedMeasurement(name,i+1,'baseline-detail',old);
+     const oldS=await measure(baseline,oldProcess.child.pid,day,true);checkedMeasurement(name,i+1,'baseline-summary',oldS);
      assert.equal(old.status,200,'fixed baseline read failed at '+name+' '+JSON.stringify({status:old.status,error:old.error??old.body?.code??null,elapsedMs:old.elapsedMs,queries:old.queries}));assert.deepEqual(old.body,body,'old and new return same business facts');
      assert.equal(oldS.status,200);assert.deepEqual(oldS.body,report.body);
-     const strip=({body:_body,...metric})=>metric;detail.push(strip(now));summary.push(strip(report));oldDetail.push(strip(old));oldSummary.push(strip(oldS));
+     const strip=({body:_body,phaseTimings:_timings,failedQueries:_failed,slowest:_slowest,...metric})=>metric;detail.push(strip(now));summary.push(strip(report));oldDetail.push(strip(old));oldSummary.push(strip(oldS));
    }
    observations.push({stage:name,active,pending,total,detail,summary,oldDetail,oldSummary,p95Ms:{detail:p95(detail.map(x=>x.elapsedMs)),summary:p95(summary.map(x=>x.elapsedMs)),oldDetail:p95(oldDetail.map(x=>x.elapsedMs)),oldSummary:p95(oldSummary.map(x=>x.elapsedMs))}});
    t.diagnostic('B09 capacity observation '+JSON.stringify(observations.at(-1)));
@@ -103,6 +128,23 @@ test('0024 B09 bounded actual 0/1/10/100/102 unsettled orders; historical refund
    await add(94);
    const hundred=await stage('100',today,[96,4,95,0]);
    assert.ok(hundred.unsettled.some(x=>x.reservationId===hourly));
+   // On this isolated fixture only, hold the actual ledger table to prove a
+   // PostgreSQL statement timeout is classified before the HTTP assertion.
+   // This is a diagnostic control, not a reproduction of the Windows root cause.
+   let blocked;
+   await db.query('BEGIN');
+   try{
+     await db.query('LOCK TABLE pms_app.folio_entries IN ACCESS EXCLUSIVE MODE');
+     blocked=await measure(a,currentPid,today,false);
+     checkedMeasurement('100-controlled-ledger-wait',1,'candidate-detail',blocked);
+   }finally{await db.query('ROLLBACK');}
+   assert.equal(blocked.status,503);assert.equal(blocked.body.code,'REQUEST_TIMEOUT');
+   assert.ok(blocked.failedQueries.some(x=>x.kind==='batch'&&x.phase==='folio'&&x.sqlState==='57014'),
+     'genuine PostgreSQL timeout must identify the failed phase, not infer it from a 503');
+   const restored=await measure(a,currentPid,today,false);
+   checkedMeasurement('100-after-ledger-release',1,'candidate-detail',restored);
+   assert.equal(restored.status,200);assert.deepEqual(restored.body,hundred);
+   assert.deepEqual(restored.phases,{count:1,candidates:1,batch:9,'single-account':0});
    await add(96);
    const loaded=await stage('102',today,[98,4,97,0]);
    const ordered=(await db.query("SELECT id FROM pms_app.reservations WHERE (tenant_id,property_id)=($1,$2) AND status='checked_in' ORDER BY begin_at,id",[s.scope.tenantId,s.scope.propertyId])).rows.map(x=>x.id);
@@ -201,14 +243,15 @@ test('0024 B09 bounded actual 0/1/10/100/102 unsettled orders; historical refund
    const stressSamples=[];
    try{
      for(let i=0;i<5;i++){
-       const next=await measure(stress,currentPid,s2.day,false),old=await measure(oldStress,oldProcess.child.pid,s2.day,false);
+       const next=await measure(stress,currentPid,s2.day,false);checkedMeasurement('pure-100',i+1,'candidate-detail',next);
+       const old=await measure(oldStress,oldProcess.child.pid,s2.day,false);checkedMeasurement('pure-100',i+1,'baseline-detail',old);
        assert.equal(next.status,200);assert.equal(old.status,200,'fixed baseline pure 100 read '+JSON.stringify({status:old.status,error:old.error??old.body?.code??null,elapsedMs:old.elapsedMs,queries:old.queries}));
        assert.equal(next.body.activeTotal,100);assert.equal(next.body.pendingRefundTotal,0);assert.equal(next.body.unsettledTotal,100);assert.equal(next.body.unsettledTruncated,false);
        assert.deepEqual(next.body,old.body);assert.deepEqual(next.body.unsettled.map(x=>x.reservationId).sort(),stressIds.sort());
        assert.ok(next.body.unsettled.every(x=>x.postedBalanceCents===0&&x.plannedBalanceCents===s2.first+s2.second));
        assert.deepEqual(next.phases,{count:1,candidates:1,batch:9,'single-account':0});
        assert.equal(old.phases['single-account'],100);assert.ok(old.queries>next.queries);
-       const strip=({body:_body,...metric})=>metric;stressSamples.push({new:strip(next),old:strip(old)});
+       const strip=({body:_body,phaseTimings:_timings,failedQueries:_failed,slowest:_slowest,...metric})=>metric;stressSamples.push({new:strip(next),old:strip(old)});
      }
      t.diagnostic('B09 pure 100 active '+JSON.stringify({samples:stressSamples,newP95Ms:p95(stressSamples.map(x=>x.new.elapsedMs)),oldP95Ms:p95(stressSamples.map(x=>x.old.elapsedMs))}));
    }finally{await stress.page.close();await oldStress.page.close();}
