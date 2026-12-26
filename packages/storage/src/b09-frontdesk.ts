@@ -1,7 +1,7 @@
 import type { Database } from './postgres.js';
 import { withEmployeeScope } from './scope.js';
 import { InventoryError, bookingRoles } from './inventory.js';
-import { stayAccount } from './settlement.js';
+import { activeStayAccounts } from './settlement.js';
 import { signedCents } from './b04-misc.js';
 
 type Scope = Parameters<typeof withEmployeeScope>[1];
@@ -27,7 +27,7 @@ export async function frontdeskOverview(database: Database, s: Scope, day: strin
   if (!working || !(bookingRoles as readonly string[]).includes(working)) throw fail(403, 'STORE_ROLE_REQUIRED');
   if (!validDay(day)) throw fail(422, 'INVALID_DAY');
   const scope = [s.tenantId,s.propertyId];
-  const base = await withEmployeeScope(database, s, async (tx,roles) => {
+  return withEmployeeScope(database, s, async (tx,roles) => {
     if (!roles.includes(working)) throw fail(403,'STORE_ROLE_REQUIRED');
     await tx.query("SELECT set_config('pms.active_role',$1,true)", [working]);
     const counts = await tx.query<Counts>(`${pendingRefunds}
@@ -41,8 +41,9 @@ export async function frontdeskOverview(database: Database, s: Scope, day: strin
       (SELECT count(*)::int FROM refund_due d JOIN pms_app.reservations r
         ON (r.tenant_id,r.property_id,r.id)=($1,$2,d.reservation_id)
         WHERE r.status='checked_out') AS "pendingRefundTotal"`, [...scope,day]);
-    const totals=counts.rows[0];
-    if(summaryOnly)return {totals,candidates:[] as Candidate[]};
+    const countsRow=counts.rows[0];
+    const totals={businessDay:day,...countsRow,unsettledTotal:countsRow.activeTotal+countsRow.pendingRefundTotal};
+    if(summaryOnly)return totals;
     const candidates = await tx.query<Candidate>(`${pendingRefunds}
       SELECT r.id AS "reservationId",r.held_room_id AS "roomId",rm.room_no AS "roomNo",
         r.channel_order_no AS "channelOrderNo",r.kind,r.status,COALESCE(d.pending,'0') pending
@@ -52,21 +53,20 @@ export async function frontdeskOverview(database: Database, s: Scope, day: strin
       WHERE (r.tenant_id,r.property_id)=($1,$2)
         AND (r.status='checked_in' OR (r.status='checked_out' AND d.reservation_id IS NOT NULL))
       ORDER BY CASE WHEN r.status='checked_out' THEN 0 ELSE 1 END,r.begin_at,r.id LIMIT 100`,scope);
-    return {totals,candidates:candidates.rows};
-  },true);
-  const totals={businessDay:day,...base.totals,unsettledTotal:base.totals.activeTotal+base.totals.pendingRefundTotal};
-  if(summaryOnly)return totals;
-  const unsettled:unknown[]=[];
-  for(const {pending,...row} of base.candidates){
-    if(row.status==='checked_out'){
-      unsettled.push({...row,settlementClosed:true,postedBalanceCents:null,plannedBalanceCents:null,pendingRefundCents:signedCents(pending)});
-      continue;
+    // Counts, ordered candidates and account balances share this one snapshot.
+    // Only the bounded active subset needs the original account projection.
+    const accounts=await activeStayAccounts(tx,s,candidates.rows.filter(row=>row.status==='checked_in').map(row=>row.reservationId));
+    const unsettled:unknown[]=[];
+    for(const {pending,...row} of candidates.rows){
+      if(row.status==='checked_out'){
+        unsettled.push({...row,settlementClosed:true,postedBalanceCents:null,plannedBalanceCents:null,pendingRefundCents:signedCents(pending)});
+        continue;
+      }
+      const account=accounts.get(row.reservationId);
+      if(!account||account.status!=='checked_in')throw fail(409,'OVERVIEW_CHANGED');
+      unsettled.push({...row,postedBalanceCents:account.postedBalanceCents,plannedBalanceCents:account.plannedBalanceCents??null,
+        settlementClosed:false,pendingRefundCents:0});
     }
-    // Preserve the sealed account calculation, including B01/B02 pricing.
-    const account=await stayAccount(database,s,row.reservationId);
-    if(account.status!=='checked_in')throw fail(409,'OVERVIEW_CHANGED');
-    unsettled.push({...row,postedBalanceCents:account.postedBalanceCents,plannedBalanceCents:account.plannedBalanceCents??null,
-      settlementClosed:false,pendingRefundCents:0});
-  }
-  return {...totals,unsettledTruncated:totals.unsettledTotal>unsettled.length,unsettled};
+    return {...totals,unsettledTruncated:totals.unsettledTotal>unsettled.length,unsettled};
+  },true);
 }

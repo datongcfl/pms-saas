@@ -17,11 +17,18 @@ export async function priceDelta(tx:PoolClient,s:Scope,id:string):Promise<bigint
 // last effective hourly price) in the immutable adjustment ledger. Using the
 // original snapshot as the origin after conversion naturally cancels replaced
 // hourly charges without losing the lifetime manual authorization history.
+// Shared integer calculation for a single contract and the bounded B09 batch.
+// A latest B02 baseline overrides the original snapshot; only later deltas
+// belong to that baseline. The caller reads the corresponding delta subtotal.
+export function effectiveContractTotal(s:Scope,kind:string,hourly:string|null|undefined,overnight:string,delta:string|bigint,baseline?:string|null):number{
+ if(s.b01Ready&&kind==='hourly'&&hourly==null)throw new InventoryError(409,'HOURLY_RATE_NOT_CONFIGURED');
+ const base=s.b02Ready&&baseline!=null?baseline:s.b01Ready?(hourly??overnight):overnight;
+ return b01Money(BigInt(base)+BigInt(delta));
+}
 export async function effectiveContract(tx:PoolClient,s:Scope,id:string,kind:string,hourly:string|null|undefined,overnight:string):Promise<number>{
  if(s.b01Ready&&kind==='hourly'&&hourly==null)throw new InventoryError(409,'HOURLY_RATE_NOT_CONFIGURED');
- if(s.b02Ready){const v=await latestPriceBaseline(tx,s,id);if(v)return b01Money(BigInt(v.total_cents)+BigInt(v.delta));}
- const base=s.b01Ready?(hourly??overnight):overnight;
- return b01Money(BigInt(base)+await priceDelta(tx,s,id));
+ if(s.b02Ready){const v=await latestPriceBaseline(tx,s,id);if(v)return effectiveContractTotal(s,kind,hourly,overnight,v.delta,v.total_cents);}
+ return effectiveContractTotal(s,kind,hourly,overnight,await priceDelta(tx,s,id));
 }
 
 // Read every contracted price before allocating that stay's *net* total.

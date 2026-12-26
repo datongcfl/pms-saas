@@ -8,7 +8,7 @@ import {uid} from '../../identity/src/types.js';
 import {postFolioEntry,cents} from './folio.js';
 import {lockRoomType,lockRoomNights} from './inventory-locks.js';
 import {isPaymentMethod} from './payment-methods.js';
-import {effectiveContract,b01Money,effectiveNights,pendingHourly,postedHourly} from './b01-finance.js';
+import {effectiveContract,effectiveContractTotal,b01Money,effectiveNights,pendingHourly,postedHourly} from './b01-finance.js';
 type Scope=Parameters<typeof withEmployeeScope>[1];
 const managers=['manager','admin'] as const;
 const fail=(code:string,status=409)=>new InventoryError(status,code);
@@ -226,18 +226,106 @@ async function getStayAccount(tx:PoolClient,s:Scope,id:string){
    if(post)hourlyChargeCents=safe(post.cents);
   }
  }
+ const pendingRefundCents=s.b04Ready && r.status==='checked_out'?safe((await tx.query(`SELECT COALESCE(-sum(cents),0)::text credit
+   FROM pms_app.misc_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND after_checkout`,k)).rows[0].credit):0;
+ const waiver=(await tx.query(`SELECT to_jsonb(r)->>'deposit_waived' AS waived,to_jsonb(r)->>'deposit_waived_by' AS actor FROM pms_app.reservations r WHERE (tenant_id,property_id,id)=($1,$2,$3)`,k)).rows[0];
+ return projectStayAccount(s,r,v,fees,planned,legacyHourly,hourlyChargeCents,pendingRefundCents,waiver);
+}
+type StayAccountRow={id:string;status:string;held_room_id:string|null;room_type_id:string;kind:string;hourly_base_cents?:string|null};
+type StayAccountSums={planned:string;charged:string;misc?:string;room:string;received_deposit:string;booking_deposit:string;external:string;applied:string};
+type StayAccountWaiver={waived:string|null;actor:string|null};
+// Never maintain separate money formulas for the original order and B09 list.
+// Both project exact stored cents with the same safe-integer checks.
+function projectStayAccount(s:Scope,r:StayAccountRow,v:StayAccountSums,fees:number,planned:number,legacyHourly:boolean,hourlyChargeCents:number|null,pendingRefundCents:number,waiver:StayAccountWaiver){
  const misc=BigInt(v.misc??0);
  if(s.b04Ready)safe((BigInt(planned)+misc).toString());
  const pendingCollectionCents=s.b04Ready && r.status!=='checked_out' && !legacyHourly
    ?safe((BigInt(planned)+misc-BigInt(v.room)).toString()):0;
- const pendingRefundCents=s.b04Ready && r.status==='checked_out'?safe((await tx.query(`SELECT COALESCE(-sum(cents),0)::text credit
-   FROM pms_app.misc_entries WHERE (tenant_id,property_id,reservation_id)=($1,$2,$3) AND after_checkout`,k)).rows[0].credit):0;
  const charged=BigInt(v.charged)+BigInt(fees)+BigInt(hourlyChargeCents??0)+misc;
- const waiver=(await tx.query(`SELECT to_jsonb(r)->>'deposit_waived' AS waived,to_jsonb(r)->>'deposit_waived_by' AS actor FROM pms_app.reservations r WHERE (tenant_id,property_id,id)=($1,$2,$3)`,k)).rows[0];
  return {...(s.b04Ready?{miscNetCents:safe(misc.toString()),settlementClosed:r.status==='checked_out',pendingRefundCents,pendingCollectionCents:Math.max(0,pendingCollectionCents)}:{}),...(s.b01Ready?{kind:r.kind,hourlyChargeCents,legacyHourly,plannedBalanceCents:legacyHourly?null:safe((BigInt(planned)+misc-BigInt(v.room)-BigInt(v.received_deposit)).toString())}:{}),depositWaived:waiver.waived==='true',depositWaivedBy:waiver.actor??null,earlyCheckoutFeeCents:fees,id:r.id,status:r.status,roomId:r.held_room_id,roomTypeId:r.room_type_id,plannedCents:planned,chargedCents:safe(charged.toString()),
  externalCents:safe(v.external),roomPaymentCents:safe(v.room),bookingDepositHeldCents:safe(v.booking_deposit),depositAppliedCents:safe(v.applied),
  stayDepositHeldCents:safe((BigInt(v.received_deposit)-BigInt(v.applied)).toString()),
  postedBalanceCents:safe((charged-BigInt(v.room)-BigInt(v.applied)).toString())};
+}
+// This bounded reader is only used by B09 (0019+). Its caller already checked
+// the working role and selected the IDs in the same repeatable-read snapshot.
+// Separate grouped queries avoid a multi-way join of RLS-protected ledgers:
+// each query has the same explicit tenant/store and bounded reservation IDs,
+// without changing row policies, locking writes or persisting derived totals.
+export async function activeStayAccounts(tx:PoolClient,s:Scope,ids:readonly string[]){
+ if(!ids.length)return new Map<string,ReturnType<typeof projectStayAccount>>();
+ if(ids.length>100||new Set(ids).size!==ids.length||!s.b05Ready||!s.b01Ready||!s.b02Ready||!s.b04Ready)throw fail('OVERVIEW_CHANGED');
+ const selectedIds=ids.map(uid);
+ const args=[...key(s),selectedIds];
+ const readGrouped=async <T extends {reservation_id:string}>(phase:string,sql:string,values:unknown[]=args)=>{
+   const {rows}=await tx.query<T>(`/* b09-account-batch:${phase} */ ${sql}`,values);
+   return new Map(rows.map(row=>[row.reservation_id,row]));
+ };
+ const {rows}=await tx.query<StayAccountRow&StayAccountWaiver>(`
+ /* b09-account-batch:reservations */
+ SELECT id,status,held_room_id,room_type_id,kind,hourly_base_cents::text,
+        deposit_waived::text waived,deposit_waived_by::text actor
+ FROM pms_app.reservations
+ WHERE (tenant_id,property_id)=($1,$2) AND id=ANY($3::uuid[]) AND status='checked_in'`,args);
+ if(rows.length!==selectedIds.length)throw fail('OVERVIEW_CHANGED');
+
+ type GroupedAmount={reservation_id:string;cents:string};
+ const frozen=await readGrouped<GroupedAmount>('frozen',`
+ SELECT reservation_id,sum(cents)::text cents FROM pms_app.reservation_nightly_prices
+ WHERE (tenant_id,property_id)=($1,$2) AND reservation_id=ANY($3::uuid[]) AND source='public_calendar'
+ GROUP BY reservation_id`);
+ const posted=await readGrouped<GroupedAmount>('posted',`
+ SELECT reservation_id,sum(cents)::text cents FROM pms_app.nightly_postings
+ WHERE (tenant_id,property_id)=($1,$2) AND reservation_id=ANY($3::uuid[]) GROUP BY reservation_id`);
+ const misc=await readGrouped<GroupedAmount>('misc',`
+ SELECT reservation_id,sum(cents)::text cents FROM pms_app.misc_entries
+ WHERE (tenant_id,property_id)=($1,$2) AND reservation_id=ANY($3::uuid[]) GROUP BY reservation_id`);
+ const folio=await readGrouped<{reservation_id:string;room:string|null;received_deposit:string|null;booking_deposit:string|null;external:string|null}>('folio',`
+ SELECT reservation_id,
+   (sum(cents) FILTER(WHERE category='room_payment'))::text room,
+   (sum(cents) FILTER(WHERE category='stay_deposit'))::text received_deposit,
+   (sum(cents) FILTER(WHERE category='booking_deposit'))::text booking_deposit,
+   (sum(cents) FILTER(WHERE method IS NOT NULL))::text external
+ FROM pms_app.folio_entries
+ WHERE (tenant_id,property_id)=($1,$2) AND reservation_id=ANY($3::uuid[]) GROUP BY reservation_id`);
+ const applied=await readGrouped<GroupedAmount>('applied',`
+ SELECT reservation_id,sum(deposit_applied_cents)::text cents FROM pms_app.stay_settlements
+ WHERE (tenant_id,property_id)=($1,$2) AND reservation_id=ANY($3::uuid[]) GROUP BY reservation_id`);
+ const fees=await readGrouped<GroupedAmount>('fees',`
+ SELECT reservation_id,sum(cents)::text cents FROM pms_app.early_checkout_fees
+ WHERE (tenant_id,property_id)=($1,$2) AND reservation_id=ANY($3::uuid[]) GROUP BY reservation_id`);
+ const baseline=await readGrouped<{reservation_id:string;total_cents:string;adjustment_sequence:string}>('baseline',`
+ SELECT DISTINCT ON(reservation_id) reservation_id,total_cents::text,adjustment_sequence::text
+ FROM pms_app.reservation_price_baselines
+ WHERE (tenant_id,property_id)=($1,$2) AND reservation_id=ANY($3::uuid[])
+ ORDER BY reservation_id,sequence DESC`);
+ // Baseline thresholds are read above in this same snapshot. Keep bigint
+ // boundaries as strings and look up the selected reservation in a parameter
+ // object; the adjustments query now has no baseline join or unbounded rows
+ // returned to JS. A missing threshold includes all original adjustments.
+ const thresholds=JSON.stringify(Object.fromEntries([...baseline].map(([id,b])=>[id,b.adjustment_sequence])));
+ const delta=await readGrouped<GroupedAmount>('delta',`
+ SELECT reservation_id,sum(delta_cents)::text cents FROM pms_app.price_adjustments
+ WHERE (tenant_id,property_id)=($1,$2) AND reservation_id=ANY($3::uuid[])
+   AND COALESCE(sequence>($4::jsonb ->> reservation_id::text)::bigint,true)
+ GROUP BY reservation_id`,[...args,thresholds]);
+
+ const amount=(m:Map<string,GroupedAmount>,id:string)=>m.get(id)?.cents??'0';
+ const result=new Map<string,ReturnType<typeof projectStayAccount>>();
+ for(const row of rows){
+   const id=row.id,entry=folio.get(id);
+   const facts:StayAccountSums={
+     planned:amount(frozen,id),charged:amount(posted,id),misc:amount(misc,id),
+     room:entry?.room??'0',received_deposit:entry?.received_deposit??'0',
+     booking_deposit:entry?.booking_deposit??'0',external:entry?.external??'0',
+     applied:amount(applied,id),
+   };
+   const legacyHourly=row.kind==='hourly'&&row.hourly_base_cents==null;
+   const planned=legacyHourly?0:effectiveContractTotal(s,row.kind,row.hourly_base_cents,facts.planned,amount(delta,id),baseline.get(id)?.total_cents);
+   const hourlyChargeCents=row.kind==='hourly'&&!legacyHourly?planned:null;
+   result.set(id,projectStayAccount(s,row,facts,safe(amount(fees,id)),planned,legacyHourly,hourlyChargeCents,0,row));
+ }
+ return result;
 }
 
 // Check the same amounts the readers actually compute, under the property's
