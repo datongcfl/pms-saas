@@ -1,0 +1,8 @@
+.c10-gantt .calendar-property-stock th{top:38px;height:32px;background:#e7eee9;color:#29463b}
+.c10-gantt .calendar-type-stock td{font-weight:600;background:#f2f4ed;color:#35463f}
+.c10-gantt .calendar-type-stock [role=rowheader]{position:sticky;left:0;z-index:1;text-align:left}
+.c10-gantt .calendar-type-stock small{display:block;font-size:13px;font-weight:400;white-space:nowrap}
+/* The date and store rows stay put while the next room-type section replaces the current one. */
+.c10-gantt:has(.calendar-property-stock){max-block-size:min(70vh,48rem)}
+.c10-gantt .calendar-type-stock td{position:sticky;top:70px;z-index:1}
+.c10-gantt .calendar-type-stock [role=rowheader]{z-index:2}

@@ -243,7 +243,6 @@ body{background:var(--c09-paper);color:var(--c09-ink);
   .c09-panel[data-variant=booking] .c09-op-columns{grid-template-columns:minmax(0,1fr)}
 }
 @media print{
-  @page{size:80mm 297mm;margin:0}
   html,body{background:#fff;margin:0}
   body:has(.c09-op-print) *{visibility:hidden}
   body:has(.c09-op-print) .c09-op-print,
@@ -254,7 +253,18 @@ body{background:var(--c09-paper);color:var(--c09-ink);
   .c09-op-print h3{text-align:center;font-size:14px;margin:0 0 1.5mm}
   .c09-op-print p{margin:0 0 1mm;overflow-wrap:anywhere}
   .c09-op-print .c09-op-pair{display:flex;justify-content:space-between;gap:2mm;padding:1mm 0;border-bottom:1px dashed #000;font-size:10.5px}
-  .c09-op-print button{display:none!important}
+  /* The source view moves directly under body for paged output; no other order is printed. */
+  body:has(> [data-receipt-host]) > :not([data-receipt-host]){display:none!important}
+  body:has(.c09-op-print) :not(:has(.c09-op-print)):not(.c09-op-print):not(.c09-op-print *){display:none!important}
+  body:has(.c09-op-print) :where(div,main,section,aside,dialog):has(.c09-op-print){display:contents!important}
+  body:has(.c09-op-print) .c09-op-print{display:block;position:static;overflow-wrap:anywhere}
+  .c09-op-print[data-paper="58"]{width:58mm;max-width:58mm;padding:3mm}
+  .c09-op-print[data-paper="A4"]{width:210mm;max-width:210mm;padding:12mm 15mm;font-size:12pt}
+  .c09-op-print[data-paper="A4"] h3{font-size:16pt}
+  .c09-op-print[data-paper="A4"] .c09-op-pair{padding:2mm 0;font-size:11pt}
+  .c09-op-print .c09-op-pair{break-inside:avoid}
+  .c09-op-print .c09-op-pair strong{flex-shrink:0}
+  .c09-op-print button,.c09-op-print .c09-print-control{display:none!important}
 }
 
 @media screen{

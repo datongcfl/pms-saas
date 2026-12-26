@@ -4,6 +4,7 @@ import { c09Request, c09ScopeKey, c09CommitEvent, c09OperationStorageKey, useC09
   yuan, yuanToCents, type Category, type Method } from './c09-finance.js';
 import { C09Linked, C09Checkout, type C09MemberOption } from './c09-linked.js';
 import './c09-actions.css';
+import {ReceiptPaper} from './c09-receipt-paper.js';
 import {B07Request} from './b07-approvals.js';
 import {B01PriceAdjustment,B01Convert} from './b01-order-actions.js';
 import {hotelMinute,hotelInput} from './b01-time.js';
@@ -425,14 +426,13 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
       roomLabels={{[res.id]:room?.number??res.id.slice(0,8)}} onDirty={markDirty} onChange={refreshed} />}
     {res&&showLink&&panel==='linked'&&<C09Linked view={view} paymentMethodsV2={props.paymentMethodsV2} orderId={res.id} groupId={props.linkedGroupId??res.linked_group_id??null}
       rooms={props.rooms??[]} quoteDay={props.b07?props.businessDay:undefined} boardVersion={props.b01?props.boardVersion:undefined} reservationOptions={props.reservationOptions??[]} onDirty={markDirty} onChange={refreshed} />}
-    {res&&panel==='receipt'&&acct&&folio.data&&<section className="c09-op-card c09-op-print"><h3>客账流水凭证</h3>
+    {res&&panel==='receipt'&&acct&&folio.data&&<ReceiptPaper><h3>客账流水凭证</h3>
       <p>{view.selected?.display_name} · {props.businessDay} · {room?.number??''} 房</p><p>订单号 {res.id}</p>
       <Pair label="外部实收净额" value={yuan(acct.externalCents)} /><Pair label="押金抵扣（不计实收）" value={yuan(acct.depositAppliedCents)} />
       {props.b04&&<><Pair label="客账已发生应收" value={yuan(acct.chargedCents)} /><Pair label="其中：手工杂费净额（非收款）" value={yuan(acct.miscNetCents)} /></>}
       {acct.settlementClosed&&<Pair label="原退房已结清 · 后续新增待退款（未支付）" value={yuan(acct.pendingRefundCents)}/>}
       {folio.data.entries.map(e=><Pair key={e.id} label={categories[e.category]+' · '+(e.method?methods[e.method]:'内部结转')} value={yuan(e.cents)} />)}
-      <button type="button" onClick={()=>window.print()}>打印本单</button>
-    </section>}
+    </ReceiptPaper>}
     </div>
   </section>;
 }
