@@ -8,7 +8,7 @@ if(base && /[\\/]apps[\\/]api[\\/]src[\\/]main\.js$/.test(process.argv[1]??'')){
  const original=pg.Client.prototype.query;
  pg.Client.prototype.query=function(...args){
    const first=args[0],sql=typeof first==='string'?first:first?.text??'';
-   const kind=sql.includes('"arrivalsCount"')&&sql.includes('"pendingRefundTotal"')?'count':sql.includes('LIMIT 100')&&sql.includes('"reservationId"')?'candidates':sql.includes('WITH selected AS')&&sql.includes('reservation_nightly_prices')?'batch':sql.includes('SELECT status,id,held_room_id')&&sql.includes('FOR SHARE')?'single-account':'other';
+   const kind=sql.includes('"arrivalsCount"')&&sql.includes('"pendingRefundTotal"')?'count':sql.includes('LIMIT 100')&&sql.includes('"reservationId"')?'candidates':sql.includes('/* b09-account-batch:')?'batch':sql.includes('SELECT status,id,held_room_id')&&sql.includes('FOR SHARE')?'single-account':'other';
    appendFileSync(path,kind+'\n');
    const result=original.apply(this,args);
    if(sql.includes('"arrivalsCount"')&&sql.includes('"pendingRefundTotal"')&&existsSync(claim)){

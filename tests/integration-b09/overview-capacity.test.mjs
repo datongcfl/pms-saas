@@ -46,7 +46,7 @@ test('0024 B09 bounded actual 0/1/10/100/102 unsettled orders; historical refund
    const [active,pending,arrivals,departures]=expected,total=active+pending;
    let body;const detail=[],summary=[],oldDetail=[],oldSummary=[];
    for(let i=0;i<5;i++){
-     const now=await measure(a,currentPid,day,false);assert.equal(now.status,200,JSON.stringify(now.body));assert.ok(now.queries>0);assert.deepEqual(now.phases,{count:1,candidates:1,batch:active>0?1:0,'single-account':0});body=now.body;
+     const now=await measure(a,currentPid,day,false);assert.equal(now.status,200,JSON.stringify(now.body));assert.ok(now.queries>0);assert.deepEqual(now.phases,{count:1,candidates:1,batch:active>0?9:0,'single-account':0});body=now.body;
      assert.deepEqual([body.activeTotal,body.pendingRefundTotal,body.arrivalsCount,body.departuresCount,body.unsettledTotal,body.unsettled.length,body.unsettledTruncated],[active,pending,arrivals,departures,total,Math.min(total,100),total>100]);
      const report=await measure(a,currentPid,day,true);assert.equal(report.status,200);assert.ok(report.queries>0);assert.deepEqual(report.phases,{count:1,candidates:0,batch:0,'single-account':0});
      assert.deepEqual(Object.keys(report.body).sort(),summaryKeys);assert.deepEqual(report.body,Object.fromEntries(summaryKeys.map(k=>[k,body[k]])));
@@ -192,7 +192,7 @@ test('0024 B09 bounded actual 0/1/10/100/102 unsettled orders; historical refund
        assert.equal(next.body.activeTotal,100);assert.equal(next.body.pendingRefundTotal,0);assert.equal(next.body.unsettledTotal,100);assert.equal(next.body.unsettledTruncated,false);
        assert.deepEqual(next.body,old.body);assert.deepEqual(next.body.unsettled.map(x=>x.reservationId).sort(),stressIds.sort());
        assert.ok(next.body.unsettled.every(x=>x.postedBalanceCents===0&&x.plannedBalanceCents===s2.first+s2.second));
-       assert.deepEqual(next.phases,{count:1,candidates:1,batch:1,'single-account':0});
+       assert.deepEqual(next.phases,{count:1,candidates:1,batch:9,'single-account':0});
        assert.equal(old.phases['single-account'],100);assert.ok(old.queries>next.queries);
        const strip=({body:_body,...metric})=>metric;stressSamples.push({new:strip(next),old:strip(old)});
      }
