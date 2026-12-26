@@ -257,6 +257,7 @@ body{background:var(--c09-paper);color:var(--c09-ink);
   .c09-op-print button{display:none!important}
 }
 
+@media screen{
 /* B10-3: one warm-grey panel language across shifts, reports, housekeeping, approvals, feedback and unsettled stays. */
 .pms-app .c09-op-card{padding:16px;border:1px solid var(--c09-line);border-radius:14px;background:var(--c09-white);box-shadow:0 1px 2px rgba(22,22,20,.03)}
 .pms-app .c09-op-stack{gap:14px}
@@ -285,3 +286,5 @@ body{background:var(--c09-paper);color:var(--c09-ink);
 .pms-app [data-testid=b09-frontdesk] ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .pms-app [data-testid=b09-frontdesk] li{display:grid;gap:6px;padding:12px;border:1px solid var(--c09-line);border-radius:12px;background:var(--c09-white)}
 .pms-app [data-testid=b09-frontdesk] li>span{color:var(--c09-muted);font-size:12.5px}
+
+}

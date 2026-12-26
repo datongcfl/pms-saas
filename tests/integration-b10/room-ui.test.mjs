@@ -61,12 +61,19 @@ test('B10-2 room cards, filters, gantt, centered booking, 520 drawer and 80mm pr
   await page.emulateMedia({media:'print'});
   const printed=await page.locator('.c09-op-print').evaluate(el=>{
     const r=el.getBoundingClientRect(),b=el.querySelector('button');
+    const s=getComputedStyle(el),pair=getComputedStyle(el.querySelector('.c09-op-pair'));
     return {width:r.width,visibility:getComputedStyle(el).visibility,buttonDisplay:b?getComputedStyle(b).display:'',
-      clientWidth:el.clientWidth,scrollWidth:el.scrollWidth};
+      clientWidth:el.clientWidth,scrollWidth:el.scrollWidth,padding:parseFloat(s.paddingTop),
+      borderTopStyle:s.borderTopStyle,borderRadius:s.borderRadius,boxShadow:s.boxShadow,
+      pairStyle:pair.borderBottomStyle,pairColor:pair.borderBottomColor,pairPadding:parseFloat(pair.paddingTop)};
   });
   assert.ok(Math.abs(printed.width-80*96/25.4)<2,'receipt width '+printed.width);
   assert.equal(printed.visibility,'visible');assert.equal(printed.buttonDisplay,'none');
   assert.ok(printed.scrollWidth<=printed.clientWidth+1,'receipt content clipped: '+printed.scrollWidth+' > '+printed.clientWidth);
+  assert.ok(Math.abs(printed.padding-4*96/25.4)<0.6,'receipt padding lost: '+printed.padding);
+  assert.equal(printed.borderTopStyle,'none');assert.equal(printed.borderRadius,'0px');assert.equal(printed.boxShadow,'none');
+  assert.equal(printed.pairStyle,'dashed');assert.equal(printed.pairColor,'rgb(0, 0, 0)');
+  assert.ok(Math.abs(printed.pairPadding-1*96/25.4)<0.4,'receipt pair padding lost: '+printed.pairPadding);
   const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true});
   const mediaBox=pdf.toString('latin1').match(/\/MediaBox\s*\[([^\]]+)\]/);
   assert.ok(mediaBox,'PDF MediaBox not found');
