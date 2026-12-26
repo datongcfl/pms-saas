@@ -26,3 +26,7 @@
 首轮候选 f51a5650474e6e4841e72c34c94fd674e8eb2299，[CI 51895553907](https://github.com/datongcfl/pms-saas/actions/runs/51895553907) 的 Linux B08 和 Windows B08 均在 100 条明细阶段真实返回 503 REQUEST_TIMEOUT；Linux PostgreSQL 报 statement timeout，定位为初版多重 LEFT JOIN 的行权限谓词计算阶段。0/1/10 条已通过：10 条（6在住、4待退）Linux 全部SQL调用新16次／旧98次，观测 p95 84.9ms／92ms；Windows p95 160.3ms／180.4ms。这些不能外推到100条。另 Windows B07 真实返回 409 APPROVAL_REQUESTER_BUSY，交独立专项 #46 定点处理。
 
 R1 不改变行权限、金额、固定旧版本、原业务测试及请求超时。把一次多重 JOIN 拆为9条固定 SQL（reservations/frozen/posted/misc/folio/applied/fees/baseline/delta），同一个授权和可重复读事务，各表仅聚合当前门店候选ID集合。最新价格基准的序列阈值只从同快照已读事实传给单表差额聚合；不取未选历史明细。固定9条批读的计数门禁替代初版单条，仍不可随订单数线性增长。作者实际 lint/build/27/27 全过，修后容量需在真实双平台验证。未修改迁移和任何RLS机制。
+
+## R2 实际容量读取证据及切店界面复验
+
+R1 Head bf5ed2ba8d14caeffe07699be6ddcc41a27b2a1e，[CI 51896454780](https://github.com/datongcfl/pms-saas/actions/runs/51896454780)，两个平台真实读到混合100条、102条（每阶段5次），相同业务事实、排序和金额、截止100条。100条新旧实际API总SQL调用分别24/1358（包括授权与事务）；p95样本 Linux 679.9/1210.3ms，Windows 540.7/1163.8ms。102条 Linux 731.1/1224.7ms，Windows 565.4/1182.0ms。全新明细没有超时，summary路径保持原计数。随后双方均在测试切第二店后等待目标明细失败，后续实际退房同快照、纯100在住尚未执行，不能宣称整项通过。R2使用已存在的真实房态/SSE/当前店与岗 readiness 等待，不延长测试时限、不重复点击；单次明确打开新店未结清面板，强断言全部该店订单与无旧店订单；失败记录新店真实HTTP以及界面状态。没有改生产代码或弱化真实业务断言。

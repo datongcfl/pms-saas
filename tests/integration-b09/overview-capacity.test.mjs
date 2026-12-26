@@ -148,10 +148,14 @@ test('0024 B09 bounded actual 0/1/10/100/102 unsettled orders; historical refund
    assert.equal((await hk.get('shifts/overview',{role:'housekeeping',day:today})).status,403);
    assert.equal((await a.get('shifts/overview',{day:today})).status,403);
    for(const [i,x] of [s2,s3].entries())assert.deepEqual(ok(await x.admin.get('shifts/overview',{role:'admin',day:x.day})).unsettled.map(r=>r.reservationId),[other[i]]);
-   const page=await f.browser.newPage({viewport:{width:1440,height:900}}),requests=[];
+   const page=await f.browser.newPage({viewport:{width:1440,height:900}}),requests=[],trace=[];
+   const observe=url=>{const u=new URL(url);return /\/(workbench|shifts\/overview)$/.test(u.pathname)?{path:u.pathname,day:u.searchParams.get('day'),days:u.searchParams.get('days'),role:u.searchParams.get('role'),summary:u.searchParams.get('summary')}:null;};
    page.on('request',r=>{const u=new URL(r.url());if(u.pathname.endsWith('/shifts/overview'))requests.push({path:u.pathname,summary:u.searchParams.get('summary')});});
+   page.on('response',r=>{const o=observe(r.url());if(o&&r.request().method()==='GET')trace.push({...o,status:r.status()});});
+   page.on('requestfailed',r=>{const o=observe(r.url());if(o&&r.method()==='GET')trace.push({...o,failed:r.failure()?.errorText??'unknown'});});
+   const ready=(store,roomNo)=>page.waitForFunction(({label,day,roomNo})=>document.querySelector('[data-testid="c09-store"]')?.textContent===label&&document.querySelector('[data-testid="c09-day"]')?.textContent==='营业日 '+day&&document.querySelector('[data-testid="b07-connection"]')?.textContent==='已连接'&&document.querySelector('[data-testid="c09-role"]')?.textContent==='老板 / 管理员'&&document.querySelector('[data-testid="c09-room-'+roomNo+'"]')?.getAttribute('data-kind')==='stay',{label:store.label,day:store===s?today:store.day,roomNo});
    try{
-     await signIn(page,s.api,s.owner);await choose(page,s,'店长');
+     await signIn(page,s.api,s.owner);await choose(page,s,'店长');await ready(s,'102');
      await eventual(async()=>await page.getByTestId('c10-owner-kpi').locator('.c09-kpi-value strong').last().innerText()==='102','owner total');
      assert.ok(requests.length>0&&requests.every(r=>r.summary==='1'),'owner KPI only asks for counts');
      await page.getByTestId('b09-unsettled-open').click();const panel=page.getByTestId('b09-frontdesk'),truncated=panel.getByTestId('b09-unsettled-truncated');await truncated.waitFor();
@@ -159,9 +163,19 @@ test('0024 B09 bounded actual 0/1/10/100/102 unsettled orders; historical refund
      assert.deepEqual(await panel.getByTestId('b09-unsettled-list').locator('li').evaluateAll(xs=>xs.slice(0,4).map(x=>x.dataset.testid.replace('b09-order-',''))),pendingIds);
      await page.getByRole('dialog').getByRole('button',{name:'关闭操作',exact:true}).click();
      await choose(page,s2,'店长');
-     await eventual(async()=>await page.getByTestId('c09-store').innerText()===s2.label,'normal owner switch');
-     await page.getByTestId('b09-unsettled-open').click();const otherPanel=page.getByTestId('b09-frontdesk');await otherPanel.getByTestId('b09-order-'+other[0]).waitFor();
-     assert.equal(await otherPanel.getByTestId('b09-unsettled-list').locator('li').count(),1);assert.equal(await otherPanel.getByTestId('b09-unsettled-truncated').count(),0);
+     await ready(s2,'101');
+     await eventual(async()=>await page.getByTestId('c10-owner-kpi').locator('.c09-kpi-value strong').last().innerText()==='1','normal switched owner total');
+     assert.equal(await page.getByTestId('b09-frontdesk').count(),0);
+     await page.getByTestId('b09-unsettled-open').click();
+     await page.getByRole('dialog',{name:'未结清订单',exact:true}).waitFor();
+     const otherPanel=page.getByTestId('b09-frontdesk');await otherPanel.getByTestId('b09-order-'+other[0]).waitFor();
+     assert.deepEqual(await otherPanel.getByTestId('b09-unsettled-list').locator('li').evaluateAll(xs=>xs.map(x=>x.dataset.testid.replace('b09-order-',''))),[other[0]]);
+     assert.equal(await otherPanel.getByTestId('b09-unsettled-truncated').count(),0);
+     assert.equal(await otherPanel.getByTestId('b09-order-'+pendingIds[0]).count(),0);
+   }catch(error){
+     const state=await page.evaluate(()=>({store:document.querySelector('[data-testid="c09-store"]')?.textContent??null,day:document.querySelector('[data-testid="c09-day"]')?.textContent??null,role:document.querySelector('[data-testid="c09-role"]')?.textContent??null,connection:document.querySelector('[data-testid="b07-connection"]')?.textContent??null,room101:document.querySelector('[data-testid="c09-room-101"]')?.getAttribute('data-kind')??null,dialog:document.querySelector('[role="dialog"]')?.getAttribute('aria-label')??null,panel:document.querySelector('[data-testid="b09-frontdesk"]')?.textContent?.slice(0,300)??null})).catch(()=>null);
+     t.diagnostic('B09 capacity store switch not confirmed '+JSON.stringify({state,trace:trace.slice(-30)}));
+     throw error;
    }finally{await page.close();}
    assert.deepEqual(await snapshot(db),beforeReads,'reads, role-denied requests and UI store switches never rewrite business history');
    // A real same-day early checkout changes the selected set; the already
