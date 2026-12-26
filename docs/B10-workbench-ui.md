@@ -28,9 +28,11 @@
 5. 80mm 热敏小票 `@media print` 样式；修复既有 `body:has(.c09-op-print) *` 可见性竞争，小票宽 80mm、隐藏按钮、虚线金额对。
 6. 新增 `tests/integration-b10/room-ui.test.mjs`：楼层/房型筛选、三档密度、甘特 data-state、520 详情抽屉、居中两栏预订、打印媒体宽 80mm 与按钮隐藏。
 
-## B10-3（未开始，待 B10-2 合并）
+## B10-3（本 PR）
 
-- 统一交班、报表导出、房务、审批、反馈、未结清与登录页视觉；扩充四岗位 × 1440/1024/390 的可见性与 `scrollWidth <= clientWidth` 断言。
+- 用同一套暖灰面板语言覆盖交班、报表导出、房务、审批、反馈、未结清（`c09-op-card`、`b06-report`、`b05-history`、`b03-section`、`b07-request`、`b08-feedback`、`b09-frontdesk`），并统一登录页卡片/表单样式；仅本地 CSS，无外链。
+- 扩充 `tests/integration-b09/widths.test.mjs` 为 4 岗位 × 1440/1024/390：房态、问题反馈、未结清、班次明细、报表导出（admin/manager）必须可见；housekeeping 的未结清/班次/报表入口保持不可见；页面 `documentElement.scrollWidth <= clientWidth`。
+- 不修改后端规则、不新增迁移、不改变旧 testid/ARIA/session-boundary/业务；B10-3 为 B10 收尾批。
 
 ## B10-1 不自称完成的项目
 

@@ -5,3 +5,19 @@
 .pms-identity input, .pms-identity select, .pms-identity button { box-sizing: border-box; max-width: 100%; }
 .pms-identity output { display: block; max-width: 100%; overflow-wrap: anywhere; }
 .pms-identity button { min-height: 32px; }
+
+/* B10-3: warm-grey login card; local styles only. */
+.pms-app:not(:has(.c09-workbench)){min-height:100vh;display:grid;align-content:center;justify-items:center;gap:16px;padding:24px;background:var(--c09-paper)}
+.pms-app:not(:has(.c09-workbench))>.pms-entry{padding:0;text-align:center}
+.pms-app:not(:has(.c09-workbench))>.pms-entry h1{font-size:26px;line-height:1.25;letter-spacing:-.025em;margin:0 0 6px}
+.pms-app:not(:has(.c09-workbench))>.pms-entry p{margin:4px 0;color:var(--c09-muted);font-size:12.5px}
+.pms-app:not(:has(.c09-workbench))>.pms-identity{width:min(420px,100%);padding:24px;border:1px solid var(--c09-line);border-radius:18px;background:var(--c09-white);box-shadow:0 18px 50px rgba(22,22,20,.08)}
+.pms-app:not(:has(.c09-workbench)) .pms-identity h2{margin:0 0 8px;font-size:20px;line-height:1.35;font-weight:600}
+.pms-app:not(:has(.c09-workbench)) .pms-identity form{display:grid;gap:12px;justify-items:stretch;width:100%;margin-block:12px}
+.pms-app:not(:has(.c09-workbench)) .pms-identity label{width:100%}
+.pms-app:not(:has(.c09-workbench)) .pms-identity input:not([type=checkbox]):not([type=radio]),
+.pms-app:not(:has(.c09-workbench)) .pms-identity select{width:100%}
+.pms-app:not(:has(.c09-workbench)) .pms-identity button{width:100%;min-height:40px;border-radius:10px}
+.pms-app:not(:has(.c09-workbench)) .pms-identity button[type=submit]{background:#161614;border-color:#161614;color:#fff}
+.pms-app:not(:has(.c09-workbench)) .pms-identity details{margin-top:10px;border-top:1px solid var(--c09-line);padding-top:10px}
+.pms-app:not(:has(.c09-workbench)) .pms-identity summary{cursor:pointer;font-weight:600}
