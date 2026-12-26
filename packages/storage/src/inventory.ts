@@ -6,7 +6,7 @@ import { uid } from '../../identity/src/types.js';
 import { runPropertyCommand } from './command.js';
 import { lockRoomNights,lockRoomType,type Store } from './inventory-locks.js';
 import type { Database } from './postgres.js';
-import { withEmployeeScope } from './scope.js';
+import { withEmployeeScope,type ApplicationScope } from './scope.js';
 
 export const bookingRoles=['admin','manager','frontdesk'] as const;
 type Scope=Parameters<typeof withEmployeeScope>[1];
@@ -106,7 +106,8 @@ export function book(db:Database,scope:Scope,operationId:string,input:Record<str
   }},operationId,data);
 }
 type ReservationKey={room_type_id:string;begin_at:Date;blocked_until:Date};
-export function assign(db:Database,scope:Scope,operationId:string,order:string,input:Record<string,unknown>,stateReady=false) {
+export function assign(db:Database,scope:Scope|ApplicationScope,operationId:string,order:string,input:Record<string,unknown>,stateReady=false,
+ delegation?:{complete:(tx:PoolClient,receipt:{id:string;revision:number;assignedRoomId:string})=>Promise<void>}) {
   const data={id:uid(order),roomId:uid(input.roomId),revision:revision(input.revision),
     ...(stateReady && input.roomLocked !== undefined ? {roomLocked: lockInput(input.roomLocked,true)} : {})};
   if(!stateReady && input.roomLocked !== undefined)throw invalid();
@@ -126,7 +127,9 @@ export function assign(db:Database,scope:Scope,operationId:string,order:string,i
       WHERE (tenant_id,property_id,id,revision)=($1,$2,$3,$5) ${stateReady ? "AND status='confirmed' AND (NOT room_locked OR assigned_room_id=$4)" : ""} RETURNING revision`,
     [...key,data.roomId,data.revision,...(stateReady?[data.roomLocked??null]:[])]);
     if(!updated)throw conflict();
-    return {receipt:{id:data.id,revision:updated.revision,assignedRoomId:data.roomId},
+    const receipt={id:data.id,revision:updated.revision as number,assignedRoomId:data.roomId};
+    await delegation?.complete(tx,receipt);
+    return {receipt,
       event:{topic:'inventory.changed',subjectId:data.id}};
   }},operationId,data);
 }

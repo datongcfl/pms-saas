@@ -1,0 +1,11 @@
+// Names are from the pinned legacy 18+9 inventory, not a generic dispatcher.
+// Disabled entries have no handler. Registry membership never grants access.
+export const disabledTools:Readonly<Record<string,string>>=Object.freeze({
+ get_hotel_overview:'Financial summary not in scope',check_availability:'Future saleability is not current room status',list_reservations:'Guest information not exposed',get_reservation_detail:'Guest information not exposed',get_revenue_report:'Financial details not exposed',create_reservation:'Reservation creation not delegated',update_housekeeping:'Requires staff workflow',preview_night_audit:'Financial scope not delegated',run_night_audit:'Financial scope not delegated',check_in_guest:'Guest and cash handling not delegated',check_out_guest:'Guest and cash handling not delegated',update_dynamic_rate:'Pricing changes not delegated',adjust_audited_extra_charge:'Financial scope not delegated',post_folio_item:'Financial scope not delegated',cancel_reservation:'Cancellation not delegated',change_room:'Occupied room move not delegated',get_hotel_settings:'Hotel configuration not exposed',manage_hotel_config:'Configuration not delegated',manage_room_types:'Configuration not delegated',manage_rooms:'Configuration not delegated',manage_floors:'Configuration not delegated',manage_staff:'Identity management not delegated',manage_housekeeping_staff:'Identity management not delegated',batch_setup_hotel:'Bulk management not delegated',clear_demo_data:'Destructive operation disabled'
+});
+export const descriptions={
+ list_rooms:{name:'list_rooms',description:'Current room status only; not future availability.',inputSchema:{type:'object',properties:{before:{type:'string',format:'uuid'}},additionalProperties:false}},
+ assign_room:{name:'assign_room',description:'Submit an exact assignment for human approval, or read/execute an approved request. Send original operation UUID as Idempotency-Key for submit and execute.',inputSchema:{type:'object',oneOf:[
+  {properties:{reservationId:{type:'string',format:'uuid'},roomId:{type:'string',format:'uuid'},revision:{type:'integer',minimum:1}},required:['reservationId','roomId','revision'],additionalProperties:false},
+  {properties:{phase:{enum:['status','execute']},approvalId:{type:'string',format:'uuid'}},required:['phase','approvalId'],additionalProperties:false}]}}
+} as const;

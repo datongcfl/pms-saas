@@ -1,0 +1,10 @@
+.s03-local{margin:.5rem 1rem;color:#30342e;font-size:14px;overflow-wrap:anywhere}
+.s03-local>button,.s03-work :is(button,input,select){max-width:100%;box-sizing:border-box;min-width:0;min-height:38px;font:inherit;border:1px solid #acaea4;border-radius:6px;background:#fffefb;color:inherit;padding:.35rem .6rem}
+.s03-work{padding:1rem;margin-block:.4rem 1rem;border:1px solid #d8d4ca;border-radius:.6rem;background:#fffefb}
+.s03-work :is(h2,h3,p){margin:.45em 0}.s03-work h2{font-size:18px}.s03-work h3{font-size:16px}
+.s03-work form,.s03-work fieldset{display:grid;gap:.6rem;max-width:44rem;min-width:0}.s03-work label{display:grid;gap:.2rem}
+.s03-work fieldset{border:0;margin:0;padding:0}.s03-work li{margin:.5rem 0}.s03-work ul{padding-inline-start:1.25rem}
+.s03-actions{display:flex;gap:.5rem;flex-wrap:wrap}.s03-work .s03-check{display:flex;align-items:center;gap:.5rem}
+.s03-work input[type=checkbox]{min-height:0}.s03-work button:disabled{opacity:.65}
+.s03-work [role=alert]{color:#843a2e}.s03-work .s03-review{border-inline-start:3px solid #415c4a;padding-inline-start:.8rem}
+@media print{.s03-local{display:none!important}}

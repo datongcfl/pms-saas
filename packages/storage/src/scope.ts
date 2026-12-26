@@ -3,7 +3,10 @@ import type { Database } from './postgres.js';
 import { runtimeRoleEligible, type RuntimeGroup } from './scope-role.js';
 
 type PropertyScope = { tenantId: string; propertyId: string };
-type EmployeeScope = PropertyScope & { actorId: string; authorizationVersion: number; propertyVersion?: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; b05ShiftReadReady?: boolean; b08Ready?: boolean; invoiceReady?:boolean; supportReady?:boolean; subscriptionReady?:boolean; paymentChannelsReady?: boolean; activeRole?: PropertyRole };
+type EmployeeScope = PropertyScope & { actorId: string; authorizationVersion: number; propertyVersion?: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; b05ShiftReadReady?: boolean; b08Ready?: boolean; invoiceReady?:boolean; supportReady?:boolean; integrationReady?:boolean; subscriptionReady?:boolean; paymentChannelsReady?: boolean; activeRole?: PropertyRole };
+export type ApplicationScope=Omit<EmployeeScope,'actorId'|'activeRole'|'authorizationVersion'|'propertyVersion'>&{
+ caller:'application'; grantId:string; approvalId:string; externalOperationId:string; approvedBy:string; credentialDigest:string;
+};
 type PropertyRole = 'admin' | 'manager' | 'frontdesk' | 'housekeeping';
 
 export class PropertyScopeError extends Error {
@@ -29,7 +32,7 @@ async function clean(connection: PoolClient): Promise<void> {
         AND coalesce(current_setting('pms.property_version', true), '') = ''
         AND coalesce(current_setting('pms.inventory_write_version', true), '') = ''
         AND coalesce(current_setting('pms.linked_write_version', true), '') = '' AND coalesce(current_setting('pms.business_write_version', true), '') = ''
-        AND coalesce(current_setting('pms.b01_write_version', true), '') = '' AND coalesce(current_setting('pms.b02_write_version', true), '') = '' AND coalesce(current_setting('pms.b03_write_version', true), '') = '' AND coalesce(current_setting('pms.b04_write_version', true), '') = '' AND coalesce(current_setting('pms.b05_write_version', true), '') = '' AND coalesce(current_setting('pms.b06_write_version', true), '') = '' AND coalesce(current_setting('pms.b07_write_version', true), '') = '' AND coalesce(current_setting('pms.b08_write_version', true), '') = '' AND coalesce(current_setting('pms.support_write_version',true),'')='' AND coalesce(current_setting('pms.subscription_write_version',true),'')='' AND coalesce(current_setting('pms.invoice_write_version',true),'')='' AND coalesce(current_setting('pms.payment_channels_write_version', true), '') = '' AND coalesce(current_setting('pms.active_role', true), '') = '' AS clean`,
+        AND coalesce(current_setting('pms.b01_write_version', true), '') = '' AND coalesce(current_setting('pms.b02_write_version', true), '') = '' AND coalesce(current_setting('pms.b03_write_version', true), '') = '' AND coalesce(current_setting('pms.b04_write_version', true), '') = '' AND coalesce(current_setting('pms.b05_write_version', true), '') = '' AND coalesce(current_setting('pms.b06_write_version', true), '') = '' AND coalesce(current_setting('pms.b07_write_version', true), '') = '' AND coalesce(current_setting('pms.b08_write_version', true), '') = '' AND coalesce(current_setting('pms.integration_execution',true),'')='' AND coalesce(current_setting('pms.integration_approver',true),'')='' AND coalesce(current_setting('pms.integration_request',true),'')='' AND coalesce(current_setting('pms.integration_digest',true),'')='' AND coalesce(current_setting('pms.integration_write_version',true),'')='' AND coalesce(current_setting('pms.support_write_version',true),'')='' AND coalesce(current_setting('pms.subscription_write_version',true),'')='' AND coalesce(current_setting('pms.invoice_write_version',true),'')='' AND coalesce(current_setting('pms.payment_channels_write_version', true), '') = '' AND coalesce(current_setting('pms.active_role', true), '') = '' AS clean`,
   );
   if (result.rows[0]?.clean !== true) throw new PropertyScopeError('UNCLEAN_CONNECTION');
 }
@@ -109,6 +112,17 @@ export function withEmployeeScope<T>(
     if (result.rows.length === 0) throw new PropertyScopeError('SCOPE_DENIED');
     return work(connection, result.rows.map(row => row.role));
   },consistentSnapshot);
+}
+
+// Deliberately leave employee actor_id, roles and authority versions EMPTY.
+export function withApprovedAssignment<T>(database:Database,s:ApplicationScope,operationId:string,work:(tx:PoolClient)=>Promise<T>){
+ return inTransaction(database,'pms_web_runtime',s,'','','',async tx=>{
+   await tx.query("SELECT set_config('pms.integration_digest',$1,true)",[s.credentialDigest]);
+   const {rows}=await tx.query('SELECT pms_integration.begin_assignment($1,$2,$3,$4,$5,$6) AS approved_by',
+    [s.tenantId,s.propertyId,s.grantId,s.approvalId,operationId,s.externalOperationId]);
+   if(!rows[0]?.approved_by||rows[0].approved_by!==s.approvedBy)throw new PropertyScopeError('SCOPE_DENIED');
+   return work(tx);
+ });
 }
 
 // Only dispatch an explicitly property-bound, internally trusted job here.

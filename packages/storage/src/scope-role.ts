@@ -17,7 +17,7 @@ export async function runtimeRoleEligible(
           AND pg_has_role(current_user, conflicting.oid, 'MEMBER'))
         AND NOT EXISTS (
           SELECT 1 FROM pg_namespace
-          WHERE nspname IN ('pms_app', 'pms_meta', 'pms_identity', 'pms_service')
+          WHERE nspname IN ('pms_app', 'pms_meta', 'pms_identity', 'pms_service', 'pms_support', 'pms_integration')
             AND pg_has_role(current_user, nspowner, 'MEMBER')
         ) AS eligible
       FROM pg_roles WHERE rolname = current_user`,
