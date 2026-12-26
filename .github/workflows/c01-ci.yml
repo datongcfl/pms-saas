@@ -1265,6 +1265,15 @@ jobs:
       - name: Build fixed 0024 unsettled overview baseline
         run: npm ci && npm run build
         working-directory: .tmp/unsettled-0024-old
+      - name: Checkout fixed 0024 API for invoice migration
+        uses: actions/checkout@v4
+        with:
+          ref: 07a8801efe64888d5f33bbe9dcf939e035b50471
+          path: .tmp/invoice-0024-old
+          persist-credentials: false
+      - name: Build fixed 0024 API for invoice migration
+        run: npm ci && npm run build
+        working-directory: .tmp/invoice-0024-old
       - name: Install PDF text verifier for synthetic print evidence
         run: |
           sudo apt-get update
@@ -1278,6 +1287,7 @@ jobs:
           npm run test:integration:b08 2>&1 | tee "$PMS_B08_EVIDENCE_DIR/B08.tap"
           npm run test:integration:b09 2>&1 | tee "$PMS_B08_EVIDENCE_DIR/B09.tap"
           npm run test:integration:b10 2>&1 | tee "$PMS_B08_EVIDENCE_DIR/B10.tap"
+          node --test --test-reporter=tap --test-concurrency=1 tests/integration-batch3/invoice-upgrade.test.mjs tests/integration-batch3/invoice.test.mjs 2>&1 | tee "$PMS_B08_EVIDENCE_DIR/INVOICE.tap"
         env:
           PMS_C02_TEST_ADMIN_URL: postgresql://pms_b08_ci:b08_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_b08_linux
           PMS_B08_EVIDENCE_DIR: ${{ runner.temp }}/pms-b08-evidence
@@ -1285,6 +1295,7 @@ jobs:
           PMS_B08_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b08-old/dist/server/apps/api/src/main.js
           PMS_PAYMENT_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/payment-0023-old/dist/server/apps/api/src/main.js
           PMS_B09_CAPACITY_BASE_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/unsettled-0024-old/dist/server/apps/api/src/main.js
+          PMS_INVOICE_0024_API: ${{ github.workspace }}/.tmp/invoice-0024-old/dist/server/apps/api/src/main.js
       - name: Check B08 evidence before upload
         id: evidence-scan
         if: always()
@@ -1344,6 +1355,15 @@ jobs:
       - name: Build fixed 0024 unsettled overview baseline
         run: npm ci && npm run build
         working-directory: .tmp/unsettled-0024-old
+      - name: Checkout fixed 0024 API for invoice migration
+        uses: actions/checkout@v4
+        with:
+          ref: 07a8801efe64888d5f33bbe9dcf939e035b50471
+          path: .tmp/invoice-0024-old
+          persist-credentials: false
+      - name: Build fixed 0024 API for invoice migration
+        run: npm ci && npm run build
+        working-directory: .tmp/invoice-0024-old
       - name: B08 on disposable Windows PostgreSQL 17
         shell: pwsh
         env:
@@ -1352,6 +1372,7 @@ jobs:
           PMS_B08_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b08-old/dist/server/apps/api/src/main.js
           PMS_PAYMENT_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/payment-0023-old/dist/server/apps/api/src/main.js
           PMS_B09_CAPACITY_BASE_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/unsettled-0024-old/dist/server/apps/api/src/main.js
+          PMS_INVOICE_0024_API: ${{ github.workspace }}/.tmp/invoice-0024-old/dist/server/apps/api/src/main.js
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -1374,6 +1395,8 @@ jobs:
             npm run test:integration:b08 2>&1 | Tee-Object -FilePath (Join-Path $env:PMS_B08_EVIDENCE_DIR 'B08.tap')
             npm run test:integration:b09 2>&1 | Tee-Object -FilePath (Join-Path $env:PMS_B08_EVIDENCE_DIR 'B09.tap')
             npm run test:integration:b10 2>&1 | Tee-Object -FilePath (Join-Path $env:PMS_B08_EVIDENCE_DIR 'B10.tap')
+            node --test --test-reporter=tap --test-concurrency=1 tests/integration-batch3/invoice-upgrade.test.mjs tests/integration-batch3/invoice.test.mjs 2>&1 | Tee-Object -FilePath (Join-Path $env:PMS_B08_EVIDENCE_DIR 'INVOICE.tap')
+            if ($LASTEXITCODE -ne 0) { throw "Invoice integration failed ($LASTEXITCODE)" }
           } finally {
             if ($started) { & $pgctl -D $data -m fast -w stop }
             Remove-Item -LiteralPath $data -Recurse -Force

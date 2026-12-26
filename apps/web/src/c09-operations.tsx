@@ -8,14 +8,15 @@ import {ReceiptPaper} from './c09-receipt-paper.js';
 import {B07Request} from './b07-approvals.js';
 import {B01PriceAdjustment,B01Convert} from './b01-order-actions.js';
 import {hotelMinute,hotelInput} from './b01-time.js';
+import {OrderInvoice} from './order-invoice.js';
 import {B04DailyMisc,B04MiscCharges} from './b04-misc-charges.js';
 import {B02OrderAction,type B02Action} from './b02-order-actions.js';
 
 type Room = { id: string; number: string; typeId: string };
 export type OperationsProps = {
-  view: IdentityView; b01?: boolean; b02?: boolean; b04?:boolean; b07?:boolean; paymentMethodsV2?:boolean; businessDay: string; room: Room | null; reservationId: string | null; day: string;
+  view: IdentityView; b01?: boolean; b02?: boolean; b04?:boolean; b07?:boolean; paymentMethodsV2?:boolean; invoiceNotes?:boolean; businessDay: string; room: Room | null; reservationId: string | null; day: string;
   mode: 'room' | 'audit'; onChange: () => void; onDirty: (dirty: boolean) => void; onClose: () => void;
-  rooms?: Room[]; boardVersion?:string|null; hourlyThreshold?:string; linkedGroupId?: string | null; reservationOptions?: C09MemberOption[]; canCheckInRoom?:boolean;
+  rooms?: Room[]; boardVersion?:string|null; invoiceRefresh?:number; hourlyThreshold?:string; linkedGroupId?: string | null; reservationOptions?: C09MemberOption[]; canCheckInRoom?:boolean;
 };
 export type Account = { id: string; status: string; roomId: string | null; plannedCents: number; chargedCents: number;
   externalCents: number; roomPaymentCents: number; bookingDepositHeldCents: number; stayDepositHeldCents: number;
@@ -24,7 +25,7 @@ export type Entry = { id: string; category: Category; cents: string; method: Met
 type Night = { date: string; cents: number; source?: string };
 type Reservation = { id: string; kind?:string; status: string; revision: number; room_type_id: string; assigned_room_id: string | null;
   begin_at: string; end_at: string; room_locked: boolean; linked_group_id?: string | null; channel: string; channel_order_no: string | null };
-type TaskPanel = B02Action | 'misc' | 'price-adjust' | 'convert' | 'check-in' | 'assign' | 'folio' | 'checkout' | 'linked' | 'receipt';
+type TaskPanel = B02Action | 'misc' | 'price-adjust' | 'convert' | 'check-in' | 'assign' | 'folio' | 'checkout' | 'linked' | 'receipt' | 'invoice';
 const reservationPath = (id: string) => '/reservations/' + encodeURIComponent(id);
 const plusDay = (date: string) => date ? new Date(Date.parse(date + 'T00:00:00Z') + 86400000).toISOString().slice(0,10) : '';
 function businessDate(iso: string): string { return new Date(Date.parse(iso) + 28800000).toISOString().slice(0, 10); }
@@ -197,7 +198,7 @@ function Assign({view,res,room,rooms,onDirty,onChange}:{view:IdentityView;res:Re
   </form>;
 }
 
-function CheckIn({view,b01,res,booked,account,nights,onDirty,onChange,canCheckInRoom,paymentMethodsV2}:{view:IdentityView;b01?:boolean;res:Reservation;booked:string;account:Account;nights:Night[];paymentMethodsV2?:boolean;
+function CheckIn({view,b01,res,booked,account,nights,onDirty,onChange,canCheckInRoom,paymentMethodsV2}:{view:IdentityView;b01?:boolean;res:Reservation;booked:string;account:Account;nights:Night[];paymentMethodsV2?:boolean; invoiceNotes?:boolean;
   onDirty:OperationsProps['onDirty'];onChange:()=>void;canCheckInRoom?:boolean}) {
   const [deposit,setDeposit]=useState('0'), [roomPayment,setRoomPayment]=useState('0');
   const [depositMethod,setDepositMethod]=useState<Method|''>(''),[roomMethod,setRoomMethod]=useState<Method|''>('');
@@ -384,9 +385,11 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
         {props.b01&&['confirmed','checked_in'].includes(res.status)&&<button type="button" disabled={checking} data-testid="b01-price-adjust-open" onClick={()=>switchPanel('price-adjust')}>手工改价</button>}
         {hourly&&res.status==='checked_in'&&<button type="button" disabled={checking} data-testid="b01-convert-open" onClick={()=>switchPanel('convert')}>超时转全天</button>}
         {showLink && <button type="button" disabled={checking} onClick={()=>switchPanel('linked')}>联房办理</button>}
+        {props.invoiceNotes&&canBook(view)&&<button type="button" disabled={checking} onClick={()=>switchPanel('invoice')}>开票记录</button>}
         <button type="button" disabled={checking} onClick={()=>switchPanel('receipt')}>打印与凭证</button>
       </div>
     </header>}
+    {res&&props.invoiceNotes&&canBook(view)&&panel==='invoice'&&<OrderInvoice key={[view.selected?.property_id,view.selectionVersion,view.selected?.roles[0],res.id].join(':')} view={view} id={res.id} refreshEpoch={props.invoiceRefresh} onDirty={markDirty}/>}
     {props.b02&&b02Panel&&!b02Available&&<p role="status">原单状态已变化，当前步骤不可办理，请重新核对。</p>}
     {props.b02&&res&&b02Panel&&b02Available&&panel&&
       <B02OrderAction key={res.id+':'+panel} view={view} res={res} rooms={props.rooms??[]} businessDay={props.businessDay} boardVersion={props.boardVersion}
@@ -412,7 +415,7 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
       {acct.depositWaived&&<p>本单已确认免押。</p>}
       {acct.status==='checked_out'&&<p>已退房，原实收保留，不要重复结账。</p>}
     </section>}
-    {res?.status==='checked_out'&&panel&&panel!=='receipt'&&panel!=='misc'&&<p className="c09-op-notice" role="status">本单已退房。无需重复结账；原实收可在凭证中核对。</p>}
+    {res?.status==='checked_out'&&panel&&panel!=='receipt'&&panel!=='invoice'&&panel!=='misc'&&<p className="c09-op-notice" role="status">本单已退房。无需重复结账；原实收可在凭证中核对。</p>}
     {res?.status==='checked_in'&&panel==='check-in'&&<p className="c09-op-notice" role="status">已入住，请勿重复收取押金或房款。</p>}
     {props.b01&&res&&['confirmed','checked_in'].includes(res.status)&&panel==='price-adjust'&&<B01PriceAdjustment b07={props.b07} view={view} path={path} onDirty={markDirty} onChange={refreshed}/>}
     {hourly&&res?.status==='checked_in'&&panel==='convert'&&<B01Convert view={view} path={path} threshold={props.hourlyThreshold} onDirty={markDirty} onChange={()=>{setPanel(null);refreshed();}}/>}

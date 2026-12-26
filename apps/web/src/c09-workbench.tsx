@@ -33,7 +33,7 @@ type Role = 'frontdesk'|'manager'|'admin'|'housekeeping';
 type Block = {roomId:string;begin:string;end:string;kind:'reserved'|'occupied'|'maintenance'|'cleaning';reservationId?:string};
 interface Board {
   tenantId:string;propertyId:string;businessDay:string|null;begin:string|null;days:number;role:Role;
-  canConfirmClean:boolean;version:string;b01?:true;b02?:true;b03?:true;b04?:true;b05?:true;b06?:true;b07?:true;paymentMethodsV2?:true;faults?:B03Fault[];
+  canConfirmClean:boolean;version:string;b01?:true;b02?:true;b03?:true;b04?:true;b05?:true;b06?:true;b07?:true;invoiceNotes?:true;paymentMethodsV2?:true;faults?:B03Fault[];
   floors:{id:string;code:string;display_name:string}[];
   roomTypes:{id:string;code:string;display_name:string}[];
   rooms:Room[];reservations?:Order[];
@@ -446,10 +446,10 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
           // The audit preview owns its date/version lifecycle. An updated board day
           // must not discard a fresh preview that already reflects the audit receipt.
           key={roomDrawer ? 'room:'+(roomDrawer.reservationId??'')+':'+(roomDrawer.roomId??'')+':'+roomDrawer.day : 'audit'}
-          view={opsView} b07={caps?.b07===true} b01={caps?.b01===true} b02={caps?.b02===true} b04={caps?.b04===true} paymentMethodsV2={caps?.paymentMethodsV2===true} businessDay={day} room={picked?{id:picked.id,number:picked.room_no,typeId:picked.room_type_id}:null}
+          view={opsView} b07={caps?.b07===true} b01={caps?.b01===true} b02={caps?.b02===true} b04={caps?.b04===true} invoiceNotes={caps?.invoiceNotes===true} paymentMethodsV2={caps?.paymentMethodsV2===true} businessDay={day} room={picked?{id:picked.id,number:picked.room_no,typeId:picked.room_type_id}:null}
           rooms={(board?.rooms??[]).filter(r=>r.enabled&&!r.maintenance_locked).map(r=>({id:r.id,number:r.room_no,typeId:r.room_type_id}))}
           reservationOptions={orders.filter(o=>['confirmed','checked_in'].includes(o.status)&&(!latest?.b01||o.kind==='overnight')).map(o=>({id:o.id,label:(roomById.get(roomIdFor(o))?.room_no??'未排房')+' · '+orderRef(o),status:o.status,revision:o.revision,departure:o.end_at}))}
-          boardVersion={caps?.version??null} reservationId={roomDrawer?.reservationId??null} hourlyThreshold={hourlyThreshold(pickedOrder)} linkedGroupId={pickedOrder?.linked_group_id??null}
+          boardVersion={caps?.version??null} invoiceRefresh={overviewEpoch} reservationId={roomDrawer?.reservationId??null} hourlyThreshold={hourlyThreshold(pickedOrder)} linkedGroupId={pickedOrder?.linked_group_id??null}
           canCheckInRoom={!!latest&&!!picked&&picked.enabled&&!picked.maintenance_locked&&picked.status==='available'}
           day={roomDrawer?.day??day} mode={drawer.kind==='audit'?'audit':'room'} onChange={reload} onDirty={markDirty} onClose={closeDrawer}/>}
         </div>}

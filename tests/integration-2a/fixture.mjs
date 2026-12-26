@@ -4,10 +4,12 @@ import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {chromium} from 'playwright';
+import {gracefulWorker} from '../integration-b02/worker-process.mjs';
 import {hashPassword} from '../../dist/server/packages/identity/src/secrets.js';
-import {api,freePort,migrations,nodeProcess,sandbox} from '../helpers/process.mjs';
+import {api,freePort,migrations,nodeProcess,sandbox,worker} from '../helpers/process.mjs';
 
-export async function makeFixture(t) {
+export async function makeFixture(t,{transport='chromium'}={}) {
+  assert.ok(['chromium','http'].includes(transport));
   const url = new URL(process.env.PMS_C02_TEST_ADMIN_URL);
   assert.equal(url.hostname,'127.0.0.1');
   assert.ok(['postgres:','postgresql:'].includes(url.protocol));
@@ -16,7 +18,7 @@ export async function makeFixture(t) {
   const admin=new pg.Client({connectionString:url.href});
   await admin.connect();
   const suffix=process.pid+'_'+Date.now(),db='pms_2a_'+suffix;
-  const makeRole=(x)=>'test_2a_'+x+'_'+suffix, [owner,web,auth]=['owner','web','auth'].map(makeRole);
+  const makeRole=(x)=>'test_2a_'+x+'_'+suffix, [owner,web,auth,workerRole]=['owner','web','auth','worker'].map(makeRole);
   const groups=[],roles=[],jobs=[],password='synthetic-2a-employee';
   let root, made=false, browser;
   t.after(async()=>{
@@ -34,8 +36,9 @@ export async function makeFixture(t) {
     assert.ok([0,2].includes(existing.rowCount));
     if(!existing.rowCount){await admin.query(await readFile(new URL('../../ops/'+file+'-roles.example.sql',import.meta.url),'utf8'));groups.push(...n);}
   }
-  for(const r of [owner,web,auth]) {await admin.query("CREATE ROLE "+r+" LOGIN PASSWORD 'synthetic_2a'");roles.push(r);}
+  for(const r of [owner,web,auth,...(transport==='http'?[workerRole]:[])]) {await admin.query("CREATE ROLE "+r+" LOGIN PASSWORD 'synthetic_2a'");roles.push(r);}
   await admin.query('GRANT pms_web_runtime TO '+web);await admin.query('GRANT pms_identity_runtime TO '+auth);
+  if(transport==='http')await admin.query('GRANT pms_worker_runtime TO '+workerRole);
   await admin.query('CREATE DATABASE '+db+' OWNER '+owner);made=true;
   function conn(role){const u=new URL(url.href);u.pathname='/'+db;if(role){u.username=role;u.password='synthetic_2a';}return u.href;}
   root=new pg.Client({connectionString:conn()});await root.connect();
@@ -62,15 +65,30 @@ export async function makeFixture(t) {
   await root.query("INSERT INTO pms_app.property_roles VALUES ($1,$2,$3,'frontdesk')",[tenant,S.propertyId,clerk]);
   await root.query('INSERT INTO pms_identity.property_access(tenant_id,property_id,user_id) VALUES ($1,$2,$3)',[tenant,S.propertyId,clerk]);
   const cwd=await sandbox(t);
-  browser=await chromium.launch({executablePath:process.env.PMS_C01_CHROMIUM_BINARY||undefined});
+  if(transport==='chromium')browser=await chromium.launch({executablePath:process.env.PMS_C01_CHROMIUM_BINARY||undefined});
   async function open(entrypoint=api){
     const port=await freePort(),origin='http://127.0.0.1:'+port;
     const job=nodeProcess(entrypoint,{cwd,env:{DATABASE_URL:conn(web),PMS_IDENTITY_DATABASE_URL:conn(auth),PMS_HOST:'127.0.0.1',PMS_PORT:String(port),PMS_ORIGIN:origin}});
     jobs.push(job);await job.waitFor('PMS_API_LISTENING');return origin;
   }
+  async function verifyWorker(){
+    assert.equal(transport,'http');const job=gracefulWorker(worker,{cwd,env:{DATABASE_URL:conn(workerRole),PMS_WORKER_PROPERTY_SCOPES:''}});
+    jobs.push(job);await job.waitFor('PMS_WORKER_READY');
+    const connections=async()=>(await root.query('SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND usename=$1',[workerRole])).rows[0].n;
+    assert.ok(await connections()>0,'ready worker connected to migrated database');
+    const result=await job.stop();assert.equal(result.code,0);assert.equal(result.signal,null);assert.equal(await connections(),0);
+  }
   async function client(origin,scope,account='linked-fixture'){
-    const page=await browser.newPage();await page.goto(origin);
-    const call=(path,body,op)=>page.evaluate(async([path,body,op])=>{
+    const page=browser?await browser.newPage():null;
+    if(page)await page.goto(origin);
+    let cookie='';
+    const httpCall=async(path,body,op,discardResponseBody=false)=>{
+      const response=await fetch(origin+'/api/saas/v1'+path,{method:body==null?'GET':'POST',headers:{origin,cookie,...(body==null?{}:{'content-type':'application/json'}),...(op?{'Idempotency-Key':op}:{})},...(body==null?{}:{body:JSON.stringify(body)})});
+      const next=response.headers.getSetCookie()[0];if(next)cookie=next.split(';',1)[0];
+      if(discardResponseBody){assert.equal(response.status,200);await response.body?.cancel();return;}
+      return {status:response.status,data:response.status===204?null:await response.json()};
+    };
+    const call=page===null?httpCall:(path,body,op)=>page.evaluate(async([path,body,op])=>{
       const init=body==null?{}:{method:'POST',headers:{'Content-Type':'application/json',...(op?{'Idempotency-Key':op}:{})},body:JSON.stringify(body)};
       const r=await fetch('/api/saas/v1'+path,init);
       return {status:r.status,data:r.status===204?null:await r.json()};
@@ -84,7 +102,9 @@ export async function makeFixture(t) {
     async function lose(path){let committedStatus;await page.route('**/'+path,async route=>{
       try{committedStatus=(await route.fetch()).status();} finally{await route.abort();}
     },{times:1});return ()=>committedStatus;}
-    return {get,post,catalog,lose};
+    const postWithoutBody=(endpoint,body,key)=>{assert.equal(transport,'http');return httpCall(prefix+endpoint,{...body,selectionVersion},key,true);};
+    const changeAccess=(user,enabled)=>call('/me/staff/access',{selectionVersion,user,enabled});
+    return {get,post,catalog,lose,postWithoutBody,changeAccess};
   }
-  return {root,upgrade,open,client,S,T,U,actor,clerk,browserVersion:browser.version()};
+  return {root,upgrade,open,client,verifyWorker,S,T,U,actor,clerk,browserVersion:browser?.version()??null};
 }
