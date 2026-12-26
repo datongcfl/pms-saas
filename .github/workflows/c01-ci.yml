@@ -1227,6 +1227,15 @@ jobs:
       - name: Build fixed 0022 API baseline
         run: npm ci && npm run build
         working-directory: .tmp/b08-old
+      - name: Checkout fixed 0023 payment API baseline
+        uses: actions/checkout@v4
+        with:
+          ref: 73c7e68c0325d09f98fc9354204ed971c04d7c0c
+          path: .tmp/payment-0023-old
+          persist-credentials: false
+      - name: Build fixed 0023 payment API baseline
+        run: npm ci && npm run build
+        working-directory: .tmp/payment-0023-old
       - name: B08 on Linux PostgreSQL 17
         shell: bash
         run: |
@@ -1239,6 +1248,7 @@ jobs:
           PMS_C02_TEST_ADMIN_URL: postgresql://pms_b08_ci:b08_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_b08_linux
           PMS_B08_EVIDENCE_DIR: ${{ runner.temp }}/pms-b08-evidence
           PMS_B08_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b08-old/dist/server/apps/api/src/main.js
+          PMS_PAYMENT_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/payment-0023-old/dist/server/apps/api/src/main.js
       - name: Check B08 evidence before upload
         id: evidence-scan
         if: always()
@@ -1280,11 +1290,21 @@ jobs:
       - name: Build fixed 0022 API baseline
         run: npm ci && npm run build
         working-directory: .tmp/b08-old
+      - name: Checkout fixed 0023 payment API baseline
+        uses: actions/checkout@v4
+        with:
+          ref: 73c7e68c0325d09f98fc9354204ed971c04d7c0c
+          path: .tmp/payment-0023-old
+          persist-credentials: false
+      - name: Build fixed 0023 payment API baseline
+        run: npm ci && npm run build
+        working-directory: .tmp/payment-0023-old
       - name: B08 on disposable Windows PostgreSQL 17
         shell: pwsh
         env:
           PMS_B08_EVIDENCE_DIR: ${{ runner.temp }}/pms-b08-win-evidence
           PMS_B08_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/b08-old/dist/server/apps/api/src/main.js
+          PMS_PAYMENT_OLD_API_ENTRYPOINT: ${{ github.workspace }}/.tmp/payment-0023-old/dist/server/apps/api/src/main.js
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true

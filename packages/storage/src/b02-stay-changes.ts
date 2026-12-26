@@ -10,6 +10,7 @@ import {lockRoomType,lockRoomNightsUnion} from './inventory-locks.js';
 import {day,token} from './settlement.js';
 import {b01Money,effectiveContract,effectiveNights} from './b01-finance.js';
 import {postFolioEntry} from './folio.js';
+import {isPaymentMethod} from './payment-methods.js';
 import {quoteStoredRates} from '../../pricing/src/persistence.js';
 
 type Scope=Parameters<typeof withEmployeeScope>[1];
@@ -187,10 +188,10 @@ export async function changeStay(db:Database,s:Scope,op:string,r:string,action:'
   return {receipt:{id,revision:p.revision+1,roomId:p.assignedAfter?p.roomId:null,oldRoomId:p.res.assigned_room_id||p.res.status==='checked_in'?p.oldRoomId:null,priceTotalCents:p.expectedTotalCents,deltaCents:p.deltaCents,cleaningTaskId,begin:p.begin,end:p.end,roomLocked:p.roomLocked},event:{topic:'inventory.changed',subjectId:id}};
  }},op,{id,...data,quote,expected});
 }
-function refunds(v:unknown){if(!Array.isArray(v)||v.length>30)throw invalid();const list=v.map(x=>{if(!x||typeof x!=='object'||Array.isArray(x))throw invalid();const r=x as Record<string,unknown>;if(!['cash','wechat','alipay','card'].includes(r.method as string))throw invalid();const n=amount(r.cents);if(!n)throw invalid();return {originalId:uid(r.originalId),method:r.method as string,cents:n};}).sort((a,b)=>a.originalId.localeCompare(b.originalId));if(new Set(list.map(x=>x.originalId)).size!==list.length)throw invalid();return list;}
+function refunds(s:Scope,v:unknown){if(!Array.isArray(v)||v.length>30)throw invalid();const list=v.map(x=>{if(!x||typeof x!=='object'||Array.isArray(x))throw invalid();const r=x as Record<string,unknown>;if(!isPaymentMethod(s,r.method))throw invalid();const n=amount(r.cents);if(!n)throw invalid();return {originalId:uid(r.originalId),method:r.method as string,cents:n};}).sort((a,b)=>a.originalId.localeCompare(b.originalId));if(new Set(list.map(x=>x.originalId)).size!==list.length)throw invalid();return list;}
 export async function cancelStay(db:Database,s:Scope,op:string,r:string,action:'cancel'|'no_show',input:Record<string,unknown>){
  const id=uid(r);if(input.quoteVersion===undefined)await malformedOrTerminal(db,s,id);
- const data=request(input,action),quote=input.quoteVersion,forfeited=amount(input.forfeitedCents),parts=refunds(input.refunds);
+ const data=request(input,action),quote=input.quoteVersion,forfeited=amount(input.forfeitedCents),parts=refunds(s,input.refunds);
  if(typeof quote!=='string'||!/^[a-f0-9]{64}$/.test(quote))throw invalid();
  const command='b02.'+action;
  return runPropertyCommand(db,s,{name:command,roles:bookingRoles,async execute(tx){

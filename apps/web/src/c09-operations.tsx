@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ClientIdentityError, type IdentityView } from './identity-client.js';
-import { c09Request, c09ScopeKey, c09CommitEvent, c09OperationStorageKey, useC09Command, useC09Pending, checkC09Pending, methods, categories, operationMessage,
+import { c09Request, c09ScopeKey, c09CommitEvent, c09OperationStorageKey, useC09Command, useC09Pending, checkC09Pending, methods, categories, collectionMethods, isCollectionMethod, operationMessage,
   yuan, yuanToCents, type Category, type Method } from './c09-finance.js';
 import { C09Linked, C09Checkout, type C09MemberOption } from './c09-linked.js';
 import './c09-actions.css';
@@ -12,7 +12,7 @@ import {B02OrderAction,type B02Action} from './b02-order-actions.js';
 
 type Room = { id: string; number: string; typeId: string };
 export type OperationsProps = {
-  view: IdentityView; b01?: boolean; b02?: boolean; b04?:boolean; b07?:boolean; businessDay: string; room: Room | null; reservationId: string | null; day: string;
+  view: IdentityView; b01?: boolean; b02?: boolean; b04?:boolean; b07?:boolean; paymentMethodsV2?:boolean; businessDay: string; room: Room | null; reservationId: string | null; day: string;
   mode: 'room' | 'audit'; onChange: () => void; onDirty: (dirty: boolean) => void; onClose: () => void;
   rooms?: Room[]; boardVersion?:string|null; hourlyThreshold?:string; linkedGroupId?: string | null; reservationOptions?: C09MemberOption[]; canCheckInRoom?:boolean;
 };
@@ -98,9 +98,9 @@ export function Amount({ label, value, set, disabled = false }: {label:string; v
   return <label>{label}<input inputMode="decimal" value={value} onChange={e=>set(e.target.value)}
     autoComplete="off" disabled={disabled} placeholder="0.00" /></label>;
 }
-export function MethodPicker({label,value,set,disabled=false}:{label:string;value:Method|'';set:(v:Method|'')=>void;disabled?:boolean}) {
-  return <label>{label}<select aria-label={label} value={value} disabled={disabled} onChange={e=>set(e.target.value as Method|'')}>
-    <option value="">请选择</option>{Object.entries(methods).map(([v,l])=><option key={v} value={v}>{l}</option>)}
+export function MethodPicker({label,value,set,disabled=false,paymentMethodsV2=false}:{label:string;value:Method|'';set:(v:Method|'')=>void;disabled?:boolean;paymentMethodsV2?:boolean}) {
+  return <label>{label}<select aria-label={label} value={isCollectionMethod(value,paymentMethodsV2)?value:''} disabled={disabled} onChange={e=>set(e.target.value as Method|'')}>
+    <option value="">请选择</option>{collectionMethods(paymentMethodsV2).map(v=><option key={v} value={v}>{methods[v]}</option>)}
   </select></label>;
 }
 export function Pair({label,value}:{label:string;value:ReactNode}) { return <div className="c09-op-pair"><span>{label}</span><strong>{value}</strong></div>; }
@@ -196,7 +196,7 @@ function Assign({view,res,room,rooms,onDirty,onChange}:{view:IdentityView;res:Re
   </form>;
 }
 
-function CheckIn({view,b01,res,booked,account,nights,onDirty,onChange,canCheckInRoom}:{view:IdentityView;b01?:boolean;res:Reservation;booked:string;account:Account;nights:Night[];
+function CheckIn({view,b01,res,booked,account,nights,onDirty,onChange,canCheckInRoom,paymentMethodsV2}:{view:IdentityView;b01?:boolean;res:Reservation;booked:string;account:Account;nights:Night[];paymentMethodsV2?:boolean;
   onDirty:OperationsProps['onDirty'];onChange:()=>void;canCheckInRoom?:boolean}) {
   const [deposit,setDeposit]=useState('0'), [roomPayment,setRoomPayment]=useState('0');
   const [depositMethod,setDepositMethod]=useState<Method|''>(''),[roomMethod,setRoomMethod]=useState<Method|''>('');
@@ -207,7 +207,7 @@ function CheckIn({view,b01,res,booked,account,nights,onDirty,onChange,canCheckIn
   const hourly=!!b01&&res.kind==='hourly';
   const quote=b01?account.plannedCents:nights.reduce((sum,n)=>sum+n.cents,0);
   const possible=!account.legacyHourly && canCheckInRoom!==false && booked===businessDate(res.begin_at) && !!res.assigned_room_id && (hourly||nights.length>0) && dg!==null && rm!==null &&
-    (held>0 || dg>0 || waived) && (!waived||held===0&&dg===0) && (dg===0||!!depositMethod) && (rm===0||!!roomMethod);
+    (held>0 || dg>0 || waived) && (!waived||held===0&&dg===0) && (dg===0||isCollectionMethod(depositMethod,paymentMethodsV2)) && (rm===0||isCollectionMethod(roomMethod,paymentMethodsV2));
   return <form className="c09-op-columns" data-testid="c09-check-in" onChange={()=>onDirty(true)} onSubmit={e=>{e.preventDefault();
     if(possible)void command.submit(reservationPath(res.id)+'/check-in','folio.check_in',{
       roomId:res.assigned_room_id,revision:res.revision,quotedCents:quote,
@@ -217,11 +217,11 @@ function CheckIn({view,b01,res,booked,account,nights,onDirty,onChange,canCheckIn
       <Pair label="可转入原定金" value={yuan(held)} />
       {held>0 && <p>原定金将自动结转为入住押金，不算作再次实收。</p>}
       <Amount label="入住押金" value={deposit} set={setDeposit} disabled={waived} />
-      <MethodPicker label="押金渠道" value={depositMethod} set={setDepositMethod} disabled={!dg} />
+      <MethodPicker label="押金渠道" value={depositMethod} set={setDepositMethod} disabled={!dg} paymentMethodsV2={paymentMethodsV2} />
       <label className="c09-op-check"><input type="checkbox" checked={waived} disabled={held>0||dg!==0}
         onChange={e=>{setWaived(e.target.checked);if(e.target.checked)setDepositMethod('');}} /> 免押金入住</label>
       <Amount label="房款" value={roomPayment} set={setRoomPayment} />
-      <MethodPicker label="房款渠道" value={roomMethod} set={setRoomMethod} disabled={!rm} />
+      <MethodPicker label="房款渠道" value={roomMethod} set={setRoomMethod} disabled={!rm} paymentMethodsV2={paymentMethodsV2} />
     </section>
     <section className="c09-op-card"><h3>核对冻结房价与实收</h3>
       {nights.map(n=><Pair key={n.date} label={n.date+' 房晚'} value={yuan(n.cents)} />)}
@@ -237,14 +237,14 @@ function CheckIn({view,b01,res,booked,account,nights,onDirty,onChange,canCheckIn
   </form>;
 }
 
-function Folio({view,res,entries,onDirty,onChange}:{view:IdentityView;res:Reservation;entries:Entry[];onDirty:OperationsProps['onDirty'];onChange:()=>void}) {
+function Folio({view,res,entries,onDirty,onChange,paymentMethodsV2}:{view:IdentityView;res:Reservation;entries:Entry[];onDirty:OperationsProps['onDirty'];onChange:()=>void;paymentMethodsV2?:boolean}) {
   const [amount,setAmount]=useState(''), [method,setMethod]=useState<Method|''>(''), [original,setOriginal]=useState('');
   const [category,setCategory]=useState<Category>(res.status==='confirmed'?'booking_deposit':'room_payment');
   const [mode,setMode]=useState<'collect'|'refund'>('collect');
   const command=useC09Command(view,()=>{setAmount('');onDirty(false);onChange();});
   const options = refundableEntries(entries,res.status==='confirmed'?['booking_deposit']:['room_payment','stay_deposit']);
   const source=options.find(o=>o.id===original),cents=yuanToCents(amount);
-  const valid = cents!==null && cents>0 && (mode==='refund'?!!source&&cents<=source.left:!!method);
+  const valid = cents!==null && cents>0 && (mode==='refund'?!!source&&cents<=source.left:isCollectionMethod(method,paymentMethodsV2));
   return <form data-testid="c09-folio" className="c09-op-card" onChange={()=>onDirty(true)} onSubmit={e=>{e.preventDefault();
     if(valid)void command.submit(reservationPath(res.id)+'/folio','folio.post',{
       category: mode==='refund'?source!.category:category,cents,method:mode==='refund'?source!.method:method,
@@ -258,7 +258,7 @@ function Folio({view,res,entries,onDirty,onChange}:{view:IdentityView;res:Reserv
     {mode==='collect'? <>
       {res.status!=='confirmed' && <label>款项<select aria-label="款项" value={category} onChange={e=>setCategory(e.target.value as Category)}>
         <option value="room_payment">房款</option><option value="stay_deposit">入住押金</option></select></label>}
-      <MethodPicker label="支付渠道" value={method} set={setMethod} />
+      <MethodPicker label="支付渠道" value={method} set={setMethod} paymentMethodsV2={paymentMethodsV2} />
     </> : <label>原流水<select aria-label="原流水" value={original} onChange={e=>setOriginal(e.target.value)}>
       <option value="">选择原流水</option>{options.map(e=><option key={e.id} value={e.id}>{categories[e.category]} · {methods[e.method]} · 可退 {yuan(e.left)} · {e.id.slice(0,8)}</option>)}
     </select></label>}
@@ -416,14 +416,14 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
     {props.b01&&res&&['confirmed','checked_in'].includes(res.status)&&panel==='price-adjust'&&<B01PriceAdjustment b07={props.b07} view={view} path={path} onDirty={markDirty} onChange={refreshed}/>}
     {hourly&&res?.status==='checked_in'&&panel==='convert'&&<B01Convert view={view} path={path} threshold={props.hourlyThreshold} onDirty={markDirty} onChange={()=>{setPanel(null);refreshed();}}/>}
     {res?.status==='confirmed'&&panel==='assign'&&<Assign view={view} res={res} room={room} rooms={props.rooms??[]} onDirty={markDirty} onChange={refreshed} />}
-    {res?.status==='confirmed'&&panel==='check-in'&&acct&&(hourly||nights.data)&&<CheckIn view={view} b01={props.b01} res={res} booked={props.businessDay} account={acct}
+    {res?.status==='confirmed'&&panel==='check-in'&&acct&&(hourly||nights.data)&&<CheckIn view={view} b01={props.b01} paymentMethodsV2={props.paymentMethodsV2} res={res} booked={props.businessDay} account={acct}
       nights={nights.data?.nights??[]} canCheckInRoom={props.canCheckInRoom} onDirty={markDirty} onChange={refreshed} />}
     {res&&['confirmed','checked_in'].includes(res.status)&&panel==='folio'&&folio.data&&acct&&
-      <Folio key={res.status} view={view} res={res} entries={folio.data.entries} onDirty={markDirty} onChange={refreshed} />}
+      <Folio key={res.status} view={view} paymentMethodsV2={props.paymentMethodsV2} res={res} entries={folio.data.entries} onDirty={markDirty} onChange={refreshed} />}
     {res?.status==='checked_in'&&panel==='checkout'&&folio.data&&acct&&<C09Checkout view={view} hourly={hourly} ids={[res.id]} entries={{[res.id]:folio.data.entries}}
       sourceReady={!checking} basis={props.b07?JSON.stringify([props.businessDay,res.revision,acct,folio.data.entries]):undefined}
       roomLabels={{[res.id]:room?.number??res.id.slice(0,8)}} onDirty={markDirty} onChange={refreshed} />}
-    {res&&showLink&&panel==='linked'&&<C09Linked view={view} orderId={res.id} groupId={props.linkedGroupId??res.linked_group_id??null}
+    {res&&showLink&&panel==='linked'&&<C09Linked view={view} paymentMethodsV2={props.paymentMethodsV2} orderId={res.id} groupId={props.linkedGroupId??res.linked_group_id??null}
       rooms={props.rooms??[]} quoteDay={props.b07?props.businessDay:undefined} boardVersion={props.b01?props.boardVersion:undefined} reservationOptions={props.reservationOptions??[]} onDirty={markDirty} onChange={refreshed} />}
     {res&&panel==='receipt'&&acct&&folio.data&&<section className="c09-op-card c09-op-print"><h3>客账流水凭证</h3>
       <p>{view.selected?.display_name} · {props.businessDay} · {room?.number??''} 房</p><p>订单号 {res.id}</p>
