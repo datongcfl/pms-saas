@@ -1,0 +1,10 @@
+.s04-local{margin:.5rem 1rem;color:#30342e;font-size:14px;overflow-wrap:anywhere}
+.s04-panel{margin:.4rem 0 1rem;padding:1rem;border:1px solid #d8d4ca;border-radius:.6rem;background:#fffefb;min-width:0}
+.s04-local>button,.s04-panel :is(button,input,select){max-width:100%;min-width:0;min-height:38px;box-sizing:border-box;font:inherit;color:inherit;border:1px solid #acaea4;background:#fffefb;border-radius:6px;padding:.35rem .6rem}
+.s04-panel :is(h2,h3,p){margin:.45em 0}.s04-panel h2{font-size:18px}.s04-panel h3{font-size:16px}
+.s04-heading,.s04-summary,.s04-actions,.s04-usage{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
+.s04-heading{justify-content:space-between}.s04-summary{padding:.5rem;background:#eff1e9}.s04-usage{gap:.8rem 1.25rem}.s04-usage dd{margin:0;font-weight:600}.s04-usage dt{font-size:12px}
+.s04-panel form,.s04-panel label{display:grid;gap:.4rem;max-width:34rem}.s04-panel .s04-check{display:flex;align-items:center}.s04-check input{min-height:0}
+.s04-confirm,.s04-result{padding:.5rem .8rem;margin:.8rem 0;border-inline-start:3px solid #415c4a;background:#f3f2ed}
+.s04-panel [role=alert]{color:#843a2e}.s04-panel button:disabled{opacity:.65}
+@media print{.s04-local{display:none!important}}

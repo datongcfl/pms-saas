@@ -4,9 +4,9 @@
 
 面向中小酒店的多门店前台工作台。前台按当前门店和营业日看房态、排房和办预订，处理单房/联房入住、收退押金、夜审、结账与交班；客房员工在自己的权限内处理清扫和故障。老板或获权经理可以核对经营报表和渠道回款。**这里是独立云版，不是单机版的远程安装包，也未放行真实营业。**
 
-**最近一次已合并验收：** [主线 `6a8c886a`](https://github.com/datongcfl/pms-saas/commit/6a8c886af353b450c0ecd4fbfa529e2a2e3c1fc9)，数据库 0027；[S02 客服授权与审计](docs/S02-support-access.md)已验收。仅本店管理员可授权具名客服在限定期内读取脱敏诊断，也可随时撤销。[主线 CI](https://github.com/datongcfl/pms-saas/actions/runs/51957297107) 22/22 项首轮通过。Windows 测试机不是实体酒店终端，浏览器小票预览不是热敏机出纸，模拟流水不是实际扣款。[验收索引](docs/acceptance-index.md#已合并基线与未验范围)列出各阶段的候选、合并版本、失败记录和保留风险。
+**最近一次已合并验收：** [主线 `de847a37`](https://github.com/datongcfl/pms-saas/commit/de847a374e8c06c1e29c24a4e6008c3045449ed1)，数据库 0028；[S03 门店应用授权、REST 与 MCP](docs/S03-open-api-and-mcp.md)已验收：仅本店管理员授权，开放最小房态读取及管理员逐笔审批后的应用排房，其余 25 项工具明确禁用。[主线 CI](https://github.com/datongcfl/pms-saas/actions/runs/51962711594)最终 24/24 项通过，首轮旧 Windows B08 导航失败一次，同 SHA 重跑通过，原因继续观察。Windows 测试机不是实体酒店终端，浏览器小票预览不是热敏机出纸，模拟流水不是实际扣款。[验收索引](docs/acceptance-index.md#已合并基线与未验范围)列出各阶段的候选、合并版本、失败记录和保留风险。
 
-**开发中，尚未验收：** [S03 门店应用授权、REST 与 MCP](docs/S03-open-api-and-mcp.md)，含原 27 项工具对照与验证边界。
+**开发中，尚未验收：** [S04 AI 管家与模型治理](docs/S04-ai-governance.md)。仅隔离模拟服务，无真实模型外发、真实密钥或自动经营写入。
 
 ## 按场景查文档
 

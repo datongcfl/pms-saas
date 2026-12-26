@@ -60,6 +60,7 @@ export async function adminChange(tx:PoolClient,s:Scope,kind:'granted'|'revoked'
   ||typeof expiresAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(expiresAt)||!Number.isFinite(Date.parse(expiresAt))||new Date(expiresAt).toISOString()!==expiresAt)throw bad();
   data={...data,displayName:displayName.trim(),credentialHash,canAssign:tools.includes('assign_room'),expiresAt};
  }else only(b,common);
+ if(s.aiReady)await tx.query("SELECT set_config('pms.ai_write_version','0029',true)");
  const digest=hash(JSON.stringify(data));await lock(tx,s.tenantId+'/'+s.propertyId+'/'+op);
  const prior=(await tx.query('SELECT * FROM pms_integration.audit WHERE tenant_id=$1 AND property_id=$2 AND admin_op=$3',[s.tenantId,s.propertyId,op])).rows[0];
  if(prior){if(prior.employee_id!==s.actorId||prior.input_hash!==digest||prior.event!==kind)throw conflict();
@@ -86,11 +87,12 @@ export function roomList(db:Database,h:string,p:string,b:Body){
  return identityTransaction(db,async tx=>{const g=await authenticated(tx,h,p);const r=(await tx.query('SELECT room_id AS "roomId",room_no AS "roomNo",type_id AS "roomTypeId",state FROM pms_integration.room_page($1,$2,$3)',[g.tenant_id,p,after])).rows;
  await fresh(tx,g);await log(tx,g,'rooms_read');return {items:r.slice(0,50),nextBefore:r.length>50?r[49].roomId:null};});
 }
-export function submit(db:Database,h:string,p:string,op:string,b:Body){
+export function submit(db:Database,h:string,p:string,op:string,b:Body,aiReady=false){
  only(b,['reservationId','roomId','revision']);const order=uid(b.reservationId),room=uid(b.roomId),rev=b.revision;
  if(typeof rev!=='number'||!Number.isSafeInteger(rev)||rev<1||rev>=2147483647)throw bad();
  return identityTransaction(db,async tx=>{const g=await authenticated(tx,h,p,true);const prior=(await tx.query<Row>('SELECT * FROM pms_integration.requests WHERE grant_id=$1 AND operation_id=$2',[g.id,op])).rows[0];
  if(prior){if(prior.reservation_id!==order||prior.room_id!==room||prior.revision!==rev)throw conflict();return projection(prior);}
+ if(aiReady)await tx.query("SELECT set_config('pms.ai_write_version','0029',true)");
  const target=await tx.query('SELECT pms_integration.assignment_target($1,$2,$3,$4,$5,$6) AS valid',[g.id,g.tenant_id,p,order,room,rev]);
  if(!target.rows[0]?.valid)throw forbidden();
  const r=(await tx.query<Row>('INSERT INTO pms_integration.requests(id,grant_id,tenant_id,property_id,operation_id,business_op,reservation_id,room_id,revision) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',[randomUUID(),g.id,g.tenant_id,p,op,randomUUID(),order,room,rev])).rows[0];
@@ -109,9 +111,10 @@ export async function execute(db:Database,h:string,p:string,id:string,op:string,
   approvedBy:r.approved_by,credentialDigest:h,externalOperationId:op,b01Ready:ready.b01Ready,b02Ready:ready.b02Ready,
   b03Ready:ready.b03Ready,b04Ready:ready.b04Ready,b05Ready:ready.b05Ready,b06Ready:ready.b06Ready,b07Ready:ready.b07Ready,
   b08Ready:ready.b08Ready,paymentChannelsReady:ready.paymentChannelsReady,invoiceReady:ready.invoiceReady,subscriptionReady:ready.subscriptionReady,
-  supportReady:ready.supportReady,integrationReady:ready.integrationReady};
+  supportReady:ready.supportReady,integrationReady:ready.integrationReady,aiReady:ready.aiReady};
  await assign(db,s,r.business_op,r.reservation_id,{roomId:r.room_id,revision:r.revision},true,{
   complete:async(tx,receipt)=>{const g=await authenticated(tx,h,p,true);
+   if(ready.aiReady)await tx.query("SELECT set_config('pms.ai_write_version','0029',true)");
    const updated=await tx.query('UPDATE pms_integration.requests SET result=$3::jsonb WHERE id=$1 AND grant_id=$2 AND result IS NULL',[id,g.id,JSON.stringify(receipt)]);
    if(updated.rowCount!==1)throw conflict();await log(tx,g,'executed',id,s.approvedBy);}
  });
