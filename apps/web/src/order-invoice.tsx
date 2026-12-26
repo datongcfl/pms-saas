@@ -90,10 +90,10 @@ function InvoiceEditor({data,path,view,onDirty,saved,refresh,checking,started}:E
   const [title,setTitle]=useState(data.title??''),[taxNumber,setTaxNumber]=useState(data.taxNumber??''),[note,setNote]=useState(data.note??''),[status,setStatus]=useState(data.status??'');
   const command=useC09Command(view,saved),locked=checking||command.busy||!!command.pending;
   return <form onChange={()=>onDirty(true)} onSubmit={e=>{e.preventDefault();if(locked)return;void command.submit(path,'invoice.record',{role:view.selected?.roles[0],revision:data.revision,status,title,taxNumber,note},id=>started(id,'invoice.record'));}}>
-    <label>发票抬头<input disabled={locked} maxLength={150} autoComplete="off" value={title} onChange={e=>setTitle(e.target.value)}/></label>
-    <label>税号<input disabled={locked} maxLength={64} autoComplete="off" value={taxNumber} onChange={e=>setTaxNumber(e.target.value)}/></label>
-    <label>开票状态<select disabled={locked} required value={status} onChange={e=>setStatus(e.target.value)}><option value="">核对后选择</option><option value="not_issued">未开票</option><option value="issued">已开票</option></select></label>
-    <label>开票备注<textarea disabled={locked} maxLength={300} value={note} onChange={e=>setNote(e.target.value)}/></label>
+    <label>发票抬头<input aria-label="发票抬头" disabled={locked} maxLength={150} autoComplete="off" value={title} onChange={e=>setTitle(e.target.value)}/></label>
+    <label>税号<input aria-label="税号" disabled={locked} maxLength={64} autoComplete="off" value={taxNumber} onChange={e=>setTaxNumber(e.target.value)}/></label>
+    <label>开票状态<select aria-label="开票状态" disabled={locked} required value={status} onChange={e=>setStatus(e.target.value)}><option value="">核对后选择</option><option value="not_issued">未开票</option><option value="issued">已开票</option></select></label>
+    <label>开票备注<textarea aria-label="开票备注" disabled={locked} maxLength={300} value={note} onChange={e=>setNote(e.target.value)}/></label>
     <button disabled={!status||locked}>保存人工记录</button><p role="status">{command.message}</p>
     {!!command.message&&!command.busy&&!command.pending&&<button type="button" onClick={()=>{if(window.confirm('放弃未保存的输入并重读最新记录？')){onDirty(false);refresh();}}}>重读原单记录</button>}
   </form>;
@@ -103,7 +103,7 @@ function CorrectionEditor({data,path,view,onDirty,saved,refresh,checking,started
   const [reason,setReason]=useState('');
   const command=useC09Command(view,saved),locked=checking||command.busy||!!command.pending;
   return <form onChange={()=>onDirty(true)} onSubmit={e=>{e.preventDefault();if(locked)return;if(window.confirm('确认此前为误标？仅更正本地记录，不作废任何真实发票。'))void command.submit(path+'/correct','invoice.correct',{role:view.selected?.roles[0],revision:data.revision,reason},id=>started(id,'invoice.correct'));}}>
-    <label>误标更正理由<textarea disabled={command.busy||!!command.pending||(locked&&!permissionRevoked)} readOnly={permissionRevoked} required maxLength={300} value={reason} onChange={e=>setReason(e.target.value)}/></label>
+    <label>误标更正理由<textarea aria-label="误标更正理由" disabled={command.busy||!!command.pending||(locked&&!permissionRevoked)} readOnly={permissionRevoked} required maxLength={300} value={reason} onChange={e=>setReason(e.target.value)}/></label>
     <button disabled={!reason.trim()||locked}>更正为未开票</button>
     <p role="status">{command.message}</p>
     {!!command.message&&!command.busy&&!command.pending&&<button type="button" onClick={()=>{if(window.confirm('放弃当前更正并重读原单？')){onDirty(false);refresh();}}}>重读原单记录</button>}

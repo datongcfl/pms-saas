@@ -80,6 +80,15 @@ test('invoice fixture waits for route completion before removal and propagates e
  }
 });
 
+async function assertStableInvoiceLabel(page,label,role='textbox'){
+ const control=page.getByLabel(label,{exact:true});
+ assert.equal(await page.getByRole(role,{name:label,exact:true}).count(),1,'unique accessible control: '+label);
+ // Native label keeps the visible caption; explicit accessible name must
+ // identify the field independently of filled textarea/selected option text.
+ assert.deepEqual(await control.evaluate(el=>({aria:el.getAttribute('aria-label'),
+  captions:Array.from(el.labels??[],l=>Array.from(l.childNodes).filter(n=>n.nodeType===Node.TEXT_NODE).map(n=>n.textContent).join('').trim())})),{aria:label,captions:[label]});
+}
+
 test('manual invoice: original order, roles, two APIs, idempotence, privacy and no financial writes', {timeout:240000},async t=>{
  const f=await seed(t,{bootstrapEvidence:false,migrateBeyondB02:async({cwd,ownerUrl})=>{
   for(const target of ['0024','0025']){const m=await nodeProcess(migrations,{cwd,args:['up',target],env:{DATABASE_URL:ownerUrl}}).exited;assert.equal(m.code,0,m.stderr);}
@@ -133,11 +142,12 @@ test('manual invoice: original order, roles, two APIs, idempotence, privacy and 
   await page.getByRole('region',{name:'原单开票记录'}).getByText('尚未记录，不能据此判断是否已开票。',{exact:true}).waitFor();
  }catch(e){t.diagnostic('Initial invoice browser error classes: '+(pageErrors.join(',')||'none'));throw e;}
  assert.deepEqual(pageErrors,[],'no error rendering original-order invoice component');
- await page.getByLabel('发票抬头').fill('合成 UI 抬头');await page.getByLabel('税号').fill('UI-TEST-TAX');await page.getByLabel('开票备注').fill('合成 UI 备注');await page.getByLabel('开票状态').selectOption('issued');
+ await page.getByLabel('发票抬头',{exact:true}).fill('合成 UI 抬头');await page.getByLabel('税号',{exact:true}).fill('UI-TEST-TAX');await page.getByLabel('开票备注',{exact:true}).fill('合成 UI 备注');await page.getByLabel('开票状态',{exact:true}).selectOption('issued');
  let recordOp;
  await withHeldPost(page,'**/invoice-note','invoice.record',()=>page.getByRole('button',{name:'保存人工记录'}).click(),async({op,body})=>{
   recordOp=op;assert.equal(body.title,'合成 UI 抬头');assert.equal(body.taxNumber,'UI-TEST-TAX');assert.equal(body.note,'合成 UI 备注');assert.equal(body.status,'issued');
   for(const [label,value] of [['发票抬头','合成 UI 抬头'],['税号','UI-TEST-TAX'],['开票备注','合成 UI 备注'],['开票状态','issued']]){
+    await assertStableInvoiceLabel(page,label,label==='开票状态'?'combobox':'textbox');
     const field=page.getByLabel(label,{exact:true});assert.equal(await field.isDisabled(),true,label+' must not allow new edits while saving');
     assert.equal(await field.inputValue(),value);
   }
@@ -187,6 +197,7 @@ test('manual invoice: original order, roles, two APIs, idempotence, privacy and 
  let correctionOp;
  await withHeldPost(page,'**/invoice-note/correct','invoice.correct',()=>page.getByRole('button',{name:'更正为未开票'}).click(),async({op,body})=>{
   correctionOp=op;assert.equal(body.reason,'合成浏览器更正理由');
+  await assertStableInvoiceLabel(page,'误标更正理由');
   const reason=page.getByLabel('误标更正理由',{exact:true});assert.equal(await reason.isDisabled(),true);
   assert.equal(await reason.inputValue(),'合成浏览器更正理由');
   assert.equal(await page.getByRole('button',{name:'更正为未开票'}).isDisabled(),true);
@@ -197,31 +208,31 @@ test('manual invoice: original order, roles, two APIs, idempotence, privacy and 
  assert.equal(ok(await admin.get('reservations/'+secondOrder+'/invoice-note',{role:'admin'})).correctionReason,'合成浏览器更正理由');
  assert.ok(!(await page.evaluate(()=>JSON.stringify(localStorage))).includes('合成浏览器更正理由'));
  // Same signed-in employee, another browser tab, another order: its confirmed operation must not clear locally unsubmitted data.
- await page.getByLabel('发票抬头').fill('未提交的本单草稿');
- await page.getByLabel('开票状态').selectOption('issued');
+ await page.getByLabel('发票抬头',{exact:true}).fill('未提交的本单草稿');
+ await page.getByLabel('开票状态',{exact:true}).selectOption('issued');
  const tab=await page.context().newPage();observeErrors(tab);await tab.goto(s.api);await tab.getByTestId('c09-workbench').waitFor();
  await tab.getByTestId('c09-room-101').click();await tab.getByRole('button',{name:'开票记录',exact:true}).click();
- await tab.getByLabel('误标更正理由').fill('另一单独立更正');tab.once('dialog',d=>d.accept());
+ await tab.getByLabel('误标更正理由',{exact:true}).fill('另一单独立更正');tab.once('dialog',d=>d.accept());
  const otherUpdate=page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname===ownProjection);
  await tab.getByRole('button',{name:'更正为未开票'}).click();await tab.getByText('已记录：未开票。').waitFor();
  await otherUpdate;
  await eventual(async()=>await page.getByRole('button',{name:'保存人工记录'}).isEnabled(),'unrelated receipt blocked this draft');
- assert.equal(await page.getByLabel('发票抬头').inputValue(),'未提交的本单草稿');
- assert.equal(await page.getByLabel('开票状态').inputValue(),'issued');
+ assert.equal(await page.getByLabel('发票抬头',{exact:true}).inputValue(),'未提交的本单草稿');
+ assert.equal(await page.getByLabel('开票状态',{exact:true}).inputValue(),'issued');
  await tab.close();
  // The same permission update must not clear or lock an ordinary registration draft.
  const ordinaryRevoke=page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname===ownProjection);
  ownerPage.once('dialog',d=>d.accept());await staffRow.getByRole('button',{name:'撤销开票更正'}).click();
  await staffRow.getByText('未授权误标更正',{exact:true}).waitFor();await ordinaryRevoke;
  await eventual(async()=>await page.getByRole('button',{name:'保存人工记录'}).isEnabled(),'correction-only grant locks ordinary entry');
- assert.equal(await page.getByLabel('发票抬头').inputValue(),'未提交的本单草稿');
+ assert.equal(await page.getByLabel('发票抬头',{exact:true}).inputValue(),'未提交的本单草稿');
  ownerPage.once('dialog',d=>d.accept());await staffRow.getByRole('button',{name:'授权开票更正'}).click();
  await staffRow.getByText('已授权误标更正',{exact:true}).waitFor();
  await page.getByRole('button',{name:'保存人工记录'}).click();await page.getByText('已开票，请勿重复索票。').waitFor();
  // Real committed correction whose response is lost by Chromium, then revoke before querying the original ID.
  let lostOp;
  await withHeldPost(page,'**/invoice-note/correct','invoice.correct',async()=>{
-  await page.getByLabel('误标更正理由').fill('原号查回后立即显示');page.once('dialog',d=>d.accept());
+  await page.getByLabel('误标更正理由',{exact:true}).fill('原号查回后立即显示');page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'更正为未开票'}).click();
  },async({op,response})=>{
   lostOp=op;assert.equal(response.status(),200,'lost correction was not committed');
