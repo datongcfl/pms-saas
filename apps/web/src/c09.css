@@ -256,3 +256,35 @@ body{background:var(--c09-paper);color:var(--c09-ink);
   .c09-op-print .c09-op-pair{display:flex;justify-content:space-between;gap:2mm;padding:1mm 0;border-bottom:1px dashed #000;font-size:10.5px}
   .c09-op-print button{display:none!important}
 }
+
+@media screen{
+/* B10-3: one warm-grey panel language across shifts, reports, housekeeping, approvals, feedback and unsettled stays. */
+.pms-app .c09-op-card{padding:16px;border:1px solid var(--c09-line);border-radius:14px;background:var(--c09-white);box-shadow:0 1px 2px rgba(22,22,20,.03)}
+.pms-app .c09-op-stack{gap:14px}
+.pms-app .c09-op-notice{border-color:#e4d2b7;border-radius:12px;background:var(--c09-wash);color:#5b4329}
+.pms-app .c09-op-pair{padding:8px 0;border-color:var(--c09-line)}
+.pms-app .c09-list{gap:8px}
+.pms-app .c09-list li{padding-bottom:8px;border-bottom:1px solid var(--c09-line)}
+.pms-app .c09-list li:last-child{padding-bottom:0;border-bottom:0}
+.pms-app .b06-report{margin-block:0 18px;padding:16px;border:1px solid var(--c09-line);border-radius:14px;background:var(--c09-white);box-shadow:0 1px 2px rgba(22,22,20,.03)}
+.pms-app .b06-caption{margin:16px 0 8px;padding-block-start:13px;border-color:var(--c09-line);font-size:16px}
+.pms-app .b06-kpis{gap:12px 18px}
+.pms-app .b06-kpis dd{color:var(--c09-ink)}
+.pms-app .b06-filters,.pms-app .b06-entry{margin-block:12px}
+.pms-app .b06-entry{border-color:var(--c09-line)}
+.pms-app .b05-history li{padding:12px 0;border-color:var(--c09-line)}
+.pms-app .b05-history li:last-child{border-bottom:0}
+.pms-app .b05-disclose{padding:8px 0}
+.pms-app .b03-section{padding-block-start:14px;border-color:var(--c09-line)}
+.pms-app .b03-services{gap:16px}
+.pms-app .b07-request>.c09-note{border-color:var(--c09-line);background:var(--c09-wash)}
+.pms-app [data-testid=b08-feedback]{display:grid;gap:14px}
+.pms-app [data-testid=b08-feedback]>div+div{margin-top:0}
+.pms-app [data-testid=b08-feedback] ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.pms-app [data-testid=b08-feedback] li{padding:12px;border:1px solid var(--c09-line);border-radius:12px;background:var(--c09-white)}
+.pms-app [data-testid=b09-frontdesk]{display:grid;gap:14px}
+.pms-app [data-testid=b09-frontdesk] ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.pms-app [data-testid=b09-frontdesk] li{display:grid;gap:6px;padding:12px;border:1px solid var(--c09-line);border-radius:12px;background:var(--c09-white)}
+.pms-app [data-testid=b09-frontdesk] li>span{color:var(--c09-muted);font-size:12.5px}
+
+}
