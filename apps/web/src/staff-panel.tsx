@@ -1,6 +1,7 @@
 import React, { useEffect, useState, type FormEvent } from 'react';
 import { identityMessage, identityRequest, roleLabel, type Staff, type IdentityView } from './identity-client.js';
 
+import {useC09Read} from './c09-operations.js';
 import {useC09Command} from './c09-finance.js';
 
 export function StaffPanel({ selectionVersion, view }: { selectionVersion: number; view:IdentityView }) {
@@ -11,6 +12,8 @@ export function StaffPanel({ selectionVersion, view }: { selectionVersion: numbe
   const [notice, setNotice] = useState('');
   const [reload, setReload] = useState(0);
   const cleaning = useC09Command(view,()=>setReload(n=>n+1));
+  const invoice = useC09Command(view,()=>setReload(n=>n+1));
+  const grants = useC09Read<{userId:string;enabled:boolean}[]>(view,'/invoice-correction-permissions?role=admin',reload);
   useEffect(() => {
     const controller = new AbortController();
     void identityRequest<Staff[]>('/me/staff?selectionVersion=' + selectionVersion, undefined, controller.signal)
@@ -45,6 +48,7 @@ export function StaffPanel({ selectionVersion, view }: { selectionVersion: numbe
         <button type="submit">生成邀请码</button>
       </form>
       <p aria-live="polite">{notice}</p>
+      {invoice.message&&<p role="status">{invoice.message}</p>}
       {cleaning.message&&<p role="status">{cleaning.message}</p>}
       {code && <output aria-label="本次邀请码">{code}</output>}
       <ul>{staff.map(user => <li key={user.user_id}>
@@ -56,6 +60,12 @@ export function StaffPanel({ selectionVersion, view }: { selectionVersion: numbe
             const label=enabled?'授权':'撤销';
             if(window.confirm(label+' '+user.account_name+' 的本店清扫确认权限？')) void cleaning.submit('/cleaning-confirm-permissions/'+encodeURIComponent(user.user_id),'cleaning.permission',{enabled});
           }}>{enabled?'授权清扫确认':'撤销清扫确认'}</button>)}</div>}
+        {grants.data&&user.enabled&&user.roles.some(r=>r==='frontdesk'||r==='manager')&&!user.roles.includes('admin')&&<div className="c09-row">
+          <span>{grants.data.some(g=>g.userId===user.user_id&&g.enabled)?'已授权误标更正':'未授权误标更正'}</span>
+          {([true,false] as const).map(enabled=><button type="button" key={'invoice-'+String(enabled)} disabled={invoice.busy||!!invoice.pending}
+            onClick={()=>{if(window.confirm((enabled?'授权':'撤销')+' '+user.account_name+' 的本店开票误标更正权限？'))void invoice.submit('/invoice-correction-permissions/'+encodeURIComponent(user.user_id),'invoice.permission',{role:'admin',enabled});}}>
+            {enabled?'授权开票更正':'撤销开票更正'}</button>)}
+        </div>}
       </li>)}</ul>
     </section>
   );

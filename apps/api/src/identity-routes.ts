@@ -1,4 +1,6 @@
 import {registerB07Realtime} from './b07-realtime-routes.js';
+import {invoiceAuthorization} from '../../../packages/storage/src/order-invoice.js';
+import {registerInvoiceRoutes} from './invoice-routes.js';
 import {registerB08} from './b08-routes.js';
 import {b08Roles} from '../../../packages/storage/src/b08-feedback.js';
 import {findApprovalReceipt} from '../../../packages/storage/src/b07-approvals.js';
@@ -37,7 +39,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false,b06Ready=false,b07Ready=false,b05ShiftReadReady=false,b08Ready=false,paymentChannelsReady=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false,b06Ready=false,b07Ready=false,b05ShiftReadReady=false,b08Ready=false,paymentChannelsReady=false,invoiceReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -127,11 +129,11 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
 
   if (catalogDb) {
     // One startup snapshot for every scoped command, including the separately authorized cleaning grant.
-    const readyScope={b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,b07Ready,b05ShiftReadReady,b08Ready,paymentChannelsReady};
+    const readyScope={b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,b07Ready,b05ShiftReadReady,b08Ready,paymentChannelsReady,invoiceReady};
     // Hold the identity selection/access row through the scoped catalog
     // transaction, so switch/logout cannot race the authorized command.
     const catalogAccess = (workingRole: (req: Request) => unknown, sessionMode:(req:Request)=>SessionLockMode=()=>'update') => <T>(req: Request, version: number, run: (s: {
-      tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; b05ShiftReadReady?: boolean; b08Ready?: boolean; paymentChannelsReady?: boolean; activeRole?: Role;
+      tenantId: string; propertyId: string; actorId: string; authorizationVersion: number; propertyVersion: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; b05ShiftReadReady?: boolean; b08Ready?: boolean; paymentChannelsReady?: boolean; invoiceReady?:boolean; activeRole?: Role;
     }, identity:PoolClient) => Promise<T>, roles:readonly Role[]=['admin'], expectedProperty?:string,wrongPropertyStatus:403|409=409) => identityTransaction(db, async tx => {
       const { s, scope } = await requireStoreRoles(tx, cookie(req), version,roles,sessionMode(req));
       if (expectedProperty && expectedProperty!==scope.property_id) throw new InventoryError(wrongPropertyStatus,wrongPropertyStatus===403?'SCOPE_DENIED':'STORE_SELECTION_CHANGED');
@@ -183,6 +185,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         registerApprovalRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
       }
       if(b06Ready)registerB06(router,catalogDb,wrap,body,selectedVersion,withWorkingRole);
+      if(invoiceReady)registerInvoiceRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole);
       if(b08Ready)registerB08(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
       if(b05Ready)registerShiftRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,throttle);
       if(b04Ready){
@@ -376,10 +379,11 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
           const b05Roles=b05Ready&&['shift.open','shift.seal','shift.handover'].includes(command)?bookingRoles:null;
           const b06Roles=b06Ready&&channelCommands.some(c=>c===command)?['admin','manager'] as const:null;
           const b07Roles=b07Ready&&Object.hasOwn(approvalRoles,command)?approvalRoles[command as keyof typeof approvalRoles]:null;
+          const invoiceRoles=invoiceReady&&(['invoice.record','invoice.correct','invoice.permission'].includes(command))?(command==='invoice.permission'?['admin'] as const:bookingRoles):null;
           const b08CommandRoles=b08Ready&&command==='feedback.create'?b08Roles:b08Ready&&command==='feedback.update'?['admin'] as const:b08Ready&&(command==='export.operating'||command==='export.channel')?['admin','manager'] as const:null;
-          if(!b07Roles&&!b06Roles&&!b05Roles&&!b04Roles&&!b03Roles&&!b08CommandRoles&&!(b02Ready&&['b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show'].includes(command))&&!b01Operation&&!(workbenchReady&&(command==='inventory.book'||command==='inventory.assign'))&&command!=='folio.check_in'&&command!=='folio.post'&&!(linkedReady&&(command==='linked.create'||command==='linked.post'||command==='linked.checkout'))&&!(settlementReady&&(command==='stay.checkout'||command==='day.audit'||command==='day.initialize'||command==='night.price_lock'||command==='cleaning.confirm'||command==='cleaning.permission')))throw new InventoryError(422,'INVALID_COMMAND');
-          const roles=b07Roles??b06Roles??b05Roles??b04Roles??b03Roles??b08CommandRoles??(b01Ready&&b01Config?['admin'] as const:command==='day.audit'||command==='night.price_lock'?['admin','manager'] as const:command==='day.initialize'||command==='cleaning.permission'?['admin'] as const:command==='cleaning.confirm'?(b03Ready?b03CleaningRoles:cleaningRoles):bookingRoles);
-          const result=await withWorkingRole(req,selectedVersion(req),scope=>b07Roles?findApprovalReceipt(catalogDb,scope,uid(req.params.op),command as keyof typeof approvalRoles):findPropertyCommandResult(catalogDb,scope,{name:command,roles,...(b06Roles?{authorize:(tx:PoolClient,r:readonly Role[])=>reportAccess(tx,scope,r)}:{}),...(b08CommandRoles?{authorize:async(tx:PoolClient,allowed:readonly Role[])=>{if(!scope.activeRole||!allowed.includes(scope.activeRole))throw new InventoryError(403,'STORE_ROLE_REQUIRED');await tx.query("SELECT set_config('pms.active_role',$1,true)",[scope.activeRole]);}}:{}),...(command==='cleaning.confirm'?{authorize:cleaningAuthorization(scope)}:{})},uid(req.params.op)),roles,uid(req.params.p));
+          if(!b07Roles&&!b06Roles&&!b05Roles&&!b04Roles&&!b03Roles&&!invoiceRoles&&!b08CommandRoles&&!(b02Ready&&['b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show'].includes(command))&&!b01Operation&&!(workbenchReady&&(command==='inventory.book'||command==='inventory.assign'))&&command!=='folio.check_in'&&command!=='folio.post'&&!(linkedReady&&(command==='linked.create'||command==='linked.post'||command==='linked.checkout'))&&!(settlementReady&&(command==='stay.checkout'||command==='day.audit'||command==='day.initialize'||command==='night.price_lock'||command==='cleaning.confirm'||command==='cleaning.permission')))throw new InventoryError(422,'INVALID_COMMAND');
+          const roles=b07Roles??b06Roles??b05Roles??b04Roles??b03Roles??invoiceRoles??b08CommandRoles??(b01Ready&&b01Config?['admin'] as const:command==='day.audit'||command==='night.price_lock'?['admin','manager'] as const:command==='day.initialize'||command==='cleaning.permission'?['admin'] as const:command==='cleaning.confirm'?(b03Ready?b03CleaningRoles:cleaningRoles):bookingRoles);
+          const result=await withWorkingRole(req,selectedVersion(req),scope=>b07Roles?findApprovalReceipt(catalogDb,scope,uid(req.params.op),command as keyof typeof approvalRoles):findPropertyCommandResult(catalogDb,scope,{name:command,roles,...(b06Roles?{authorize:(tx:PoolClient,r:readonly Role[])=>reportAccess(tx,scope,r)}:{}),...(invoiceRoles?{authorize:invoiceAuthorization(scope,command,true)}:{}),...(b08CommandRoles?{authorize:async(tx:PoolClient,allowed:readonly Role[])=>{if(!scope.activeRole||!allowed.includes(scope.activeRole))throw new InventoryError(403,'STORE_ROLE_REQUIRED');await tx.query("SELECT set_config('pms.active_role',$1,true)",[scope.activeRole]);}}:{}),...(command==='cleaning.confirm'?{authorize:cleaningAuthorization(scope)}:{})},uid(req.params.op)),roles,uid(req.params.p));
           res.json(result===null?{status:'unknown'}:{status:'completed',result});
         }));
         router.post('/properties/:p/reservations/:r/check-in',wrap(async(req,res)=>{

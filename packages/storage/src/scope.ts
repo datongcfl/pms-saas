@@ -3,7 +3,7 @@ import type { Database } from './postgres.js';
 import { runtimeRoleEligible, type RuntimeGroup } from './scope-role.js';
 
 type PropertyScope = { tenantId: string; propertyId: string };
-type EmployeeScope = PropertyScope & { actorId: string; authorizationVersion: number; propertyVersion?: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; b05ShiftReadReady?: boolean; b08Ready?: boolean; paymentChannelsReady?: boolean; activeRole?: PropertyRole };
+type EmployeeScope = PropertyScope & { actorId: string; authorizationVersion: number; propertyVersion?: number; b01Ready?: boolean; b02Ready?: boolean; b03Ready?: boolean; b04Ready?: boolean; b05Ready?: boolean; b06Ready?: boolean; b07Ready?: boolean; b05ShiftReadReady?: boolean; b08Ready?: boolean; invoiceReady?:boolean; paymentChannelsReady?: boolean; activeRole?: PropertyRole };
 type PropertyRole = 'admin' | 'manager' | 'frontdesk' | 'housekeeping';
 
 export class PropertyScopeError extends Error {
@@ -29,7 +29,7 @@ async function clean(connection: PoolClient): Promise<void> {
         AND coalesce(current_setting('pms.property_version', true), '') = ''
         AND coalesce(current_setting('pms.inventory_write_version', true), '') = ''
         AND coalesce(current_setting('pms.linked_write_version', true), '') = '' AND coalesce(current_setting('pms.business_write_version', true), '') = ''
-        AND coalesce(current_setting('pms.b01_write_version', true), '') = '' AND coalesce(current_setting('pms.b02_write_version', true), '') = '' AND coalesce(current_setting('pms.b03_write_version', true), '') = '' AND coalesce(current_setting('pms.b04_write_version', true), '') = '' AND coalesce(current_setting('pms.b05_write_version', true), '') = '' AND coalesce(current_setting('pms.b06_write_version', true), '') = '' AND coalesce(current_setting('pms.b07_write_version', true), '') = '' AND coalesce(current_setting('pms.b08_write_version', true), '') = '' AND coalesce(current_setting('pms.payment_channels_write_version', true), '') = '' AND coalesce(current_setting('pms.active_role', true), '') = '' AS clean`,
+        AND coalesce(current_setting('pms.b01_write_version', true), '') = '' AND coalesce(current_setting('pms.b02_write_version', true), '') = '' AND coalesce(current_setting('pms.b03_write_version', true), '') = '' AND coalesce(current_setting('pms.b04_write_version', true), '') = '' AND coalesce(current_setting('pms.b05_write_version', true), '') = '' AND coalesce(current_setting('pms.b06_write_version', true), '') = '' AND coalesce(current_setting('pms.b07_write_version', true), '') = '' AND coalesce(current_setting('pms.b08_write_version', true), '') = '' AND coalesce(current_setting('pms.invoice_write_version',true),'')='' AND coalesce(current_setting('pms.payment_channels_write_version', true), '') = '' AND coalesce(current_setting('pms.active_role', true), '') = '' AS clean`,
   );
   if (result.rows[0]?.clean !== true) throw new PropertyScopeError('UNCLEAN_CONNECTION');
 }

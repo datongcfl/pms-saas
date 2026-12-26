@@ -6,4 +6,4 @@
 
 **发生断网**：按[空表及指引](../apps/web/src/guides/offline-reconciliation.html)逐笔登记、暂缓新增写入；支付方式已选或纸上已记不等于渠道实收。恢复后回到同店按原操作号查单，由另一名获授权员工独立核对回执、原渠道、流水与班次。任何未决款都不得换号重收、自动补单或先行结账；两人不能确认就挂待核、移交负责人。此项不提供离线库存、离线自动支付或批量回灌。
 
-**复跑**（仅隔离合成库）：按现有 B10 开发环境配置 PostgreSQL 与 Chromium，执行 `npm run build`，再运行 `node --test --test-concurrency=1 tests/integration-b10/room-ui.test.mjs tests/integration-b10/receipt-paper.test.mjs`。可用 `PMS_B08_EVIDENCE_DIR` 指定仓库外输出目录，保留合成小票 PDF 和空表。PDF 的版面验证不是酒店 Windows、实体热敏机或真实支付验收。
+**复跑**（仅隔离合成库）：按现有 B10 开发环境配置 PostgreSQL 与 Chromium，执行 `npm run build`，再运行 `node --test --test-concurrency=1 tests/integration-b10/room-ui.test.mjs tests/integration-b10/receipt-paper.test.mjs`。合成小票 PDF、截图、提取文本和空表仅在临时目录生成，完成核验后清理。`PMS_B08_EVIDENCE_DIR` 存放供扫描的 TAP 摘要与哈希；CI 不上传原始媒体或空表。PDF 的版面验证不是酒店 Windows、实体热敏机或真实支付验收。

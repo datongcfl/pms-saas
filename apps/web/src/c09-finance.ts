@@ -96,6 +96,13 @@ export function operationMessage(error: unknown): string {
     ROOM_UNAVAILABLE: '当前房间不可用，请重新核对房态。',
     DATABASE_WRITE_VERSION_MISMATCH: '系统正在升级，写入未执行，请核对后重试。',
     ATTACHMENT_TOO_LARGE: '每张截图不能超过 5 MiB，请压缩后重试。',
+    INVOICE_RECORD_CHANGED:'其他员工已更新本单开票记录，请重读原单后核对。',
+    INVOICE_ALREADY_RECORDED:'原单已标为已开票，请勿重复登记。',
+    INVOICE_CORRECTION_PERMISSION_REQUIRED:'本店管理员尚未授权开票误标更正，或权限已失效。',
+    INVOICE_NOT_ISSUED:'本单未标为已开票，不需要更正。',
+    INVALID_INVOICE_PERMISSION:'请核对员工与授权选择。',
+    INVOICE_EMPLOYEE_NOT_FOUND:'员工不属于当前门店、已停用或不是可授权岗位。',
+    INVALID_INVOICE_RECORD:'请明确选择已开或未开，并核对开票资料的长度和格式。',
     INVALID_ATTACHMENT_TYPE: '只支持 PNG、JPEG、GIF 或 WebP 图片。',
     INVALID_ATTACHMENT: '附件格式或内容无效，请重新选择。',
     INVALID_ATTACHMENT_NAME: '文件名无效，请重命名后重试。',
@@ -134,10 +141,10 @@ export function operationMessage(error: unknown): string {
 
 export type C09CommandName = 'inventory.book' | 'inventory.assign' | 'folio.check_in' | 'folio.post' |
   'stay.checkout' | 'linked.create' | 'linked.post' | 'linked.checkout' | 'day.audit' |
-  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert' | 'b02.move' | 'b02.reschedule' | 'b02.extend' | 'b02.cancel' | 'b02.no_show' | 'misc.charge' | 'misc.void' | 'misc.reduce' | 'b03.cleaning_assign' | 'b03.fault_report' | 'b03.fault_resolve' | 'inventory.maintenance' | 'b03.maintenance_release' | 'catalog.room.maintenance' | 'shift.open' | 'shift.handover' | 'shift.seal' | 'report.channel_expected' | 'report.channel_actual' | 'approval.request' | 'approval.approve' | 'approval.reject';
+  'night.price_lock' | 'cleaning.confirm' | 'cleaning.permission' | 'day.initialize' | 'b01.hourly_rule' | 'b01.price_limit' | 'b01.daily_range' | 'b01.price_adjust' | 'hourly.convert' | 'b02.move' | 'b02.reschedule' | 'b02.extend' | 'b02.cancel' | 'b02.no_show' | 'misc.charge' | 'misc.void' | 'misc.reduce' | 'b03.cleaning_assign' | 'b03.fault_report' | 'b03.fault_resolve' | 'inventory.maintenance' | 'b03.maintenance_release' | 'catalog.room.maintenance' | 'shift.open' | 'shift.handover' | 'shift.seal' | 'report.channel_expected' | 'report.channel_actual' | 'approval.request' | 'approval.approve' | 'approval.reject' | 'invoice.record' | 'invoice.correct' | 'invoice.permission';
 export type C09Pending = { id: string; command: C09CommandName };
 const commandNames: readonly C09CommandName[] = ['inventory.book','inventory.assign','folio.check_in','folio.post','stay.checkout',
-  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert','b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show','misc.charge','misc.void','misc.reduce','b03.cleaning_assign','b03.fault_report','b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance','shift.open','shift.handover','shift.seal','report.channel_expected','report.channel_actual','approval.request','approval.approve','approval.reject'];
+  'linked.create','linked.post','linked.checkout','day.audit','night.price_lock','cleaning.confirm','cleaning.permission','day.initialize','b01.hourly_rule','b01.price_limit','b01.daily_range','b01.price_adjust','hourly.convert','b02.move','b02.reschedule','b02.extend','b02.cancel','b02.no_show','misc.charge','misc.void','misc.reduce','b03.cleaning_assign','b03.fault_report','b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance','shift.open','shift.handover','shift.seal','report.channel_expected','report.channel_actual','approval.request','approval.approve','approval.reject','invoice.record','invoice.correct','invoice.permission'];
 const storageEvent = 'pms:c09:pending';
 export const approvalFeedbackEvent='pms:b07:local-confirmed';
 export const approvalOutcome={
@@ -160,7 +167,7 @@ function authorized(view: IdentityView, command: C09CommandName): boolean {
   if (command==='misc.void'||command==='misc.reduce') return roles.includes('admin');
   if (['b03.fault_resolve','inventory.maintenance','b03.maintenance_release','catalog.room.maintenance'].includes(command)) return roles.some(r=>r==='admin'||r==='manager');
   if (command === 'cleaning.confirm'||command === 'b03.fault_report') return roles.some(r => ['housekeeping','frontdesk','manager','admin'].includes(r));
-  if (['day.initialize','cleaning.permission','b01.hourly_rule','b01.price_limit','b01.daily_range'].includes(command)) return roles.includes('admin');
+  if (['invoice.permission','day.initialize','cleaning.permission','b01.hourly_rule','b01.price_limit','b01.daily_range'].includes(command)) return roles.includes('admin');
   if (command === 'day.audit' || command === 'night.price_lock' || command === 'report.channel_expected' || command === 'report.channel_actual') return roles.some(r => ['admin','manager'].includes(r));
   return roles.some(r => ['admin','manager','frontdesk'].includes(r));
 }
@@ -226,7 +233,7 @@ export function useC09Command(view: IdentityView, onChange: () => void) {
   const scope = key(view) + ':' + view.selectionVersion + ':' + (view.selected?.roles ?? []).join(',');
   rendered.current = scope;
   useEffect(() => { rendered.current = scope; return () => { rendered.current = ''; }; }, [scope]);
-  async function submit(path: string, command: C09CommandName, body: Record<string, unknown>): Promise<boolean> {
+  async function submit(path: string, command: C09CommandName, body: Record<string, unknown>, onStarted?: (id:string)=>void): Promise<boolean> {
     if (!authorized(view, command) || running.current || !navigator.locks) {
       if (!navigator.locks) setMessage('浏览器无法锁定此操作；请通过安全连接打开工作台。');
       return false;
@@ -244,6 +251,7 @@ export function useC09Command(view: IdentityView, onChange: () => void) {
         }
         const id = crypto.randomUUID();
         writePending(view, { id, command });
+        onStarted?.(id);
         if(Object.hasOwn(approvalOutcome,command))dispatchEvent(new CustomEvent(approvalFeedbackEvent,{
           detail:{scope:c09ScopeKey(view),selection:view.selectionVersion,role:view.selected?.roles[0],message:''}}));
         try {
