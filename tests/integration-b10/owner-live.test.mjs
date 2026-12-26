@@ -65,21 +65,20 @@ test('B10 owner/manager counts follow real external-desk check-in and checkout; 
   });
   try{
     await holdOldOverview(page);
-    // Fail only summary reads until the error is visible, including a possible
-    // initial realtime refresh; room state remains real and counts unknown.
-    const summaryFailure='**/shifts/overview?**';
-    await page.route(summaryFailure,route=>route.fulfill({status:503,contentType:'application/json',body:'{"code":"REQUEST_TIMEOUT"}'}));
     await signIn(page,f.secondApi,name);await choose(page,one,'前台');
     await page.getByLabel('切换岗位').selectOption('manager');
     await page.getByText(one.label+' · 值班经理',{exact:true}).waitFor();
+    await eventual(async()=>await page.getByTestId('b07-connection').innerText()==='已连接','owner SSE not live');
+    await expectMetrics(page,['0 / 1','1 / 0','0','0','0'],'initial real KPI');
+    const summaryFailure='**/shifts/overview?**';
+    await page.route(summaryFailure,route=>route.fulfill({status:503,contentType:'application/json',body:'{"code":"REQUEST_TIMEOUT"}'}));
+    const reservation=ok(await clerk.post('reservations',{kind:'overnight',begin:one.day,end:'2027-04-12',channel:'FIXTURE',channelOrderNo:'B10-LIVE-BOOK',roomId:one.room,roomTypeId:one.type})).id;
+    await page.getByTestId('c09-room-101').getByText('B10-LIVE-BOOK',{exact:true}).waitFor();
     await page.getByTestId(kpiId).getByRole('alert').waitFor();
     assert.deepEqual(await metrics(page),['0 / 1','1 / 0','—','—','—']);
-    await eventual(async()=>await page.getByTestId('b07-connection').innerText()==='已连接','owner SSE not live');
     await page.unroute(summaryFailure);
     await page.getByTestId(kpiId).getByRole('button',{name:'重试'}).click();
-    await expectMetrics(page,['0 / 1','1 / 0','0','0','0'],'initial real KPI');
-    await eventual(async()=>await page.getByTestId('b07-connection').innerText()==='已连接','owner SSE not live');
-    const reservation=ok(await clerk.post('reservations',{kind:'overnight',begin:one.day,end:'2027-04-12',channel:'FIXTURE',roomId:one.room,roomTypeId:one.type})).id;
+    await expectMetrics(page,['0 / 1','1 / 0','0','0','0'],'real KPI restored after explicit retry');
     await checkIn(clerk,reservation,one.room);
     await expectMetrics(page,['1 / 1','0 / 0','1','0','1'],'live owner KPI did not follow desk check-in');
     const quote=ok(await clerk.get('reservations/'+reservation+'/checkout-preview',{role:'frontdesk'}));

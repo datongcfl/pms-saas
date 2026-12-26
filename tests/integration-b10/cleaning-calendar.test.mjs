@@ -11,6 +11,17 @@ test('B10 today cleaning is an arrival gate, not a future calendar inventory blo
  const f=await full(t),s=f.stores[0],a=s.admin,day=s.day,d1=plus(day,1),d2=plus(day,2),d3=plus(day,3),d4=plus(day,4),d8=plus(day,8);
  const old=await dirty(f,s);
  const hk=await cleaner(f,s,'b10-calendar-cleaner');
+ const grantPath='cleaning-confirm-permissions/'+hk.id;
+ assert.equal((await board(hk.client,'housekeeping')).canConfirmClean,true);
+ assert.deepEqual(ok(await a.post(grantPath,{enabled:false})),{userId:hk.id,enabled:false});
+ const revoked=await board(hk.client,'housekeeping');
+ assert.equal(revoked.canConfirmClean,false);
+ assert.ok(!revoked.cleaningOrders.some(x=>x.id===old.task));
+ await noWrite(f.root,()=>hk.client.post(confirmUri(old.task),{role:'housekeeping'}),403,'CLEAN_CONFIRM_PERMISSION_REQUIRED');
+ assert.deepEqual(ok(await a.post(grantPath,{enabled:true})),{userId:hk.id,enabled:true});
+ const regranted=await board(hk.client,'housekeeping');
+ assert.equal(regranted.canConfirmClean,true);
+ assert.ok(regranted.cleaningOrders.some(x=>x.id===old.task));
  await s.book(s.room,d2,d3);
  ok(await a.post('maintenance',{roomId:s.room,begin:d3+'T00:00',end:d4+'T00:00'}));
  ok(await a.post('daily-rates',{roomTypeId:s.type,date:d8,cents:s.second,revision:null}));
