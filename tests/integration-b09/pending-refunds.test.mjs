@@ -80,7 +80,12 @@ test('0023 B09: closed reduction appears as pending refund, not payment or re-op
  }
  const {context,page}=await browserDesk(f,s);
  try{
+   // A mounted shell is not yet a confirmed business-day/room projection.
+   await page.waitForFunction(day=>document.querySelector('[data-testid="c09-day"]')?.textContent==='营业日 '+day &&
+     document.querySelector('[data-testid="b07-connection"]')?.textContent==='已连接' &&
+     document.querySelector('[data-testid="c09-room-103"]')?.getAttribute('data-kind')==='stay',DEPARTURE);
    await page.getByTestId('b09-unsettled-open').click();
+   await page.getByRole('dialog',{name:'未结清订单',exact:true}).waitFor();
    const panel=page.getByTestId('b09-frontdesk');await panel.waitFor();
    const counts=panel.getByTestId('b09-unsettled-counts');await counts.waitFor();assert.match(await counts.innerText(),/在住未结账 1 单 · 已退房待退款 1 单/);
    const pending=panel.getByTestId('b09-pending-refund-'+closed[0].pendingId);
@@ -92,6 +97,16 @@ test('0023 B09: closed reduction appears as pending refund, not payment or re-op
    await page.getByTestId('b04-misc-open').click();
    const original=page.getByTestId('b04-pending-refund');await original.waitFor();assert.match(await original.innerText(),/12\.01/);
    assert.equal(await page.getByTestId('b04-adjust-'+closed[0].original).count(),0,'frontdesk cannot perform an admin-only correction');
+ }catch(error){
+   const observed=await page.evaluate(()=>({
+     day:document.querySelector('[data-testid="c09-day"]')?.textContent??null,
+     connection:document.querySelector('[data-testid="b07-connection"]')?.textContent??null,
+     room103:document.querySelector('[data-testid="c09-room-103"]')?.getAttribute('data-kind')??null,
+     dialogOpen:!!document.querySelector('dialog[open]'),
+     hasOverview:!!document.querySelector('[data-testid="b09-frontdesk"]')
+   })).catch(()=>null);
+   t.diagnostic('B09 board and drawer readiness: '+JSON.stringify(observed));
+   throw error;
  }finally{await context.close();}
  assert.deepEqual(await historical(f.root),viewBefore,'list, summaries and viewing original order make no financial/room mutations');
 });
