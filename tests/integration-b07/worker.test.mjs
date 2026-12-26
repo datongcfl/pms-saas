@@ -39,4 +39,19 @@ test('B07 independent worker stays alive during an approval request, attempts it
  const approval=(await f.root.query('select status from pms_app.approvals where id=$1',[r.id])).rows[0];
  assert.equal(approval.status,'pending','worker attempts cannot change the pending approval');
  await artifact('B07-worker',{pid:f.worker.child.pid,aliveAfterAttempt:true,outbox:attempted,approvalStatus:approval.status});
+ // One controlled transport failure is not a recreation of the old Windows
+ // incident. Confirm that the original error stays a failure and diagnostics
+ // distinguish it from an exited API.
+ const probe=await f.browser.newPage();
+ try {
+   await probe.route(f.firstApi+'/',route=>route.abort('failed'),{times:1});
+   await assert.rejects(f.navigate(probe,f.firstApi),error=>{
+     assert.match(error.message,/page.goto/);const e=error.navigationEvidence;
+     assert.ok(e,'failure diagnosis missing');assert.equal(e.apiKnown,true);assert.equal(e.pid,f.firstApiPid);
+     assert.equal(e.exitCode,null);assert.equal(e.signalCode,null);assert.equal(e.afterProbe.exitCode,null);assert.equal(e.afterProbe.signalCode,null);
+     assert.equal(e.http.status,200);assert.equal(e.http.contentType,'text/html');assert.equal(e.browserConnected,true);assert.equal(e.pageClosed,false);
+     return true;
+   });
+ }finally{await probe.close();}
+ assert.equal((await f.root.query('SELECT status FROM pms_app.approvals WHERE id=$1',[r.id])).rows[0].status,'pending');
 });

@@ -278,8 +278,7 @@ export async function seed(t,{days=[DAY,DAY,DAY], bootstrapEvidence='B02-bootstr
       for(const {context} of ownerPages.values()) await context.close();
     }
   }
-  async function client(origin,scope,account=stores.find(s=>s.scope.propertyId===scope.propertyId)?.owner) {
-    const page=await browser.newPage();
+  async function navigate(page,origin) {
     try {
       await page.goto(origin);
     } catch (cause) {
@@ -297,11 +296,16 @@ export async function seed(t,{days=[DAY,DAY,DAY], bootstrapEvidence='B02-bootstr
       } catch (error) {
         http={error:error?.cause?.code??error?.name??'HTTP request failed'};
       }
-      t.diagnostic('B02 navigation failed: '+JSON.stringify({
-        apiKnown:!!job,...before,afterProbe:childState(),http,browserConnected:browser.isConnected(),pageClosed:page.isClosed(),
-      }));
+      const evidence={apiKnown:!!job,...before,afterProbe:childState(),http,browserConnected:browser.isConnected(),pageClosed:page.isClosed(),
+        contexts:browser.contexts().length,pages:browser.contexts().reduce((n,c)=>n+c.pages().length,0)};
+      t.diagnostic('B02 navigation failed: '+JSON.stringify(evidence));
+      if(cause instanceof Error)Object.defineProperty(cause,'navigationEvidence',{value:evidence});
       throw cause;
     }
+  }
+  async function client(origin,scope,account=stores.find(s=>s.scope.propertyId===scope.propertyId)?.owner) {
+    const page=await browser.newPage();
+    await navigate(page,origin);
     const call=(path,body,op)=>page.evaluate(async([path,body,op])=>{
       const init=body===null?{}:{method:'POST',headers:{'Content-Type':'application/json',...(op?{'Idempotency-Key':op}:{})},body:JSON.stringify(body)};
       const r=await fetch('/api/saas/v1'+path,init);
@@ -348,7 +352,7 @@ export async function seed(t,{days=[DAY,DAY,DAY], bootstrapEvidence='B02-bootstr
     stores:stores.map(s=>({label:s.label,businessDay:s.day,roomsConfiguredVia:'official catalog API'})),
     tenants:2, provisionedVia:'npm run identity:provision', enrolled,
   });
-  return {root,browser,firstApi,secondApi,firstApiPid:resources.jobs[0][0].child.pid,stores,S,T,U,client,employee,dbUrls,
+  return {root,browser,firstApi,secondApi,firstApiPid:resources.jobs[0][0].child.pid,stores,S,T,U,client,navigate,employee,dbUrls,
     worker:workerProcess, beforeBrowserClose:finalize=>resources.beforeClose.push(finalize)};
 }
 

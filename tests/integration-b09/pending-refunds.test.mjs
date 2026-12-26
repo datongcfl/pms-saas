@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {full,ok} from '../integration-b08/fixture.mjs';
-import {DAY,NIGHT2,DEPARTURE,NEXT,checkIn,audit,browserDesk} from '../integration-b02/helpers.mjs';
+import {DAY,NIGHT2,DEPARTURE,NEXT,checkIn,audit,signIn,choose,eventual} from '../integration-b02/helpers.mjs';
 import {uri,charge,adjust} from '../integration-b04/fixture.mjs';
 
 const rp=(id,action)=>`reservations/${id}/${action}`;
@@ -78,8 +78,29 @@ test('0023 B09: closed reduction appears as pending refund, not payment or re-op
      const live=detail.unsettled[1];assert.deepEqual([live.status,live.settlementClosed,live.pendingRefundCents,live.postedBalanceCents,live.plannedBalanceCents],['checked_in',false,0,0,s.second]);
    }
  }
- const {context,page}=await browserDesk(f,s);
+ const context=await f.browser.newContext({viewport:{width:1440,height:900}}),page=await context.newPage();page.setDefaultTimeout(8000);
+ let release;const gate=new Promise(r=>{release=r;});
+ let captured=null,firstFailure=null,overviewReads=0;
+ page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/shifts/overview'))overviewReads++;});
  try{
+   await page.route('**/workbench?**',async route=>{
+     try{captured=await route.fetch();await gate;await route.fulfill({response:captured});}
+     catch(e){firstFailure=e;await route.abort().catch(()=>{});}
+   },{times:1});
+   await signIn(page,s.api,s.desk);await choose(page,s,'前台');
+   await eventual(()=>captured!==null||firstFailure!==null,'first board response not captured');
+   assert.ifError(firstFailure);assert.equal(captured.status(),200);
+   await page.getByTestId('b09-unsettled-open').click();
+   await page.getByRole('dialog',{name:'未结清订单',exact:true}).waitFor();
+   await page.getByText('营业日未确认，暂不能统计。',{exact:true}).waitFor();
+   assert.equal(overviewReads,0,'do not request overview before day is confirmed');
+   release();
+   await page.getByTestId('b09-frontdesk').waitFor();
+   const automatic=page.getByTestId('b09-pending-refund-'+closed[0].pendingId);
+   await automatic.waitFor();assert.match(await automatic.innerText(),/12\.01/);
+   assert.ifError(firstFailure);
+   await page.getByRole('button',{name:'关闭操作',exact:true}).click();
+
    // A mounted shell is not yet a confirmed business-day/room projection.
    await page.waitForFunction(day=>document.querySelector('[data-testid="c09-day"]')?.textContent==='营业日 '+day &&
      document.querySelector('[data-testid="b07-connection"]')?.textContent==='已连接' &&
@@ -107,6 +128,6 @@ test('0023 B09: closed reduction appears as pending refund, not payment or re-op
    })).catch(()=>null);
    t.diagnostic('B09 board and drawer readiness: '+JSON.stringify(observed));
    throw error;
- }finally{await context.close();}
+ }finally{release();await context.close();}
  assert.deepEqual(await historical(f.root),viewBefore,'list, summaries and viewing original order make no financial/room mutations');
 });
