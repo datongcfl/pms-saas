@@ -252,9 +252,7 @@ export async function seed(t,{days=[DAY,DAY,DAY], bootstrapEvidence='B02-bootstr
   assert.equal(await count('pms_app.properties'),3);
   async function employee(account,memberships) {
     const ownerPages = new Map();
-    const applicant=await browser.newContext();
     try {
-      const application=await applicant.newPage();
       for(const [i,[store,role]] of memberships.entries()) {
         const origin=firstApi, key=store.owner;
         if(!ownerPages.has(key)) {
@@ -265,13 +263,18 @@ export async function seed(t,{days=[DAY,DAY,DAY], bootstrapEvidence='B02-bootstr
         const {page} = ownerPages.get(key);
         await choose(page,store,roleText.admin);
         const invitation=await issue(page,account,role);
-        if(i>0) await signIn(application,origin,account);
-        await activate(application,origin,invitation,i===0?PASS:undefined);
+        // Each independent invitation starts with an empty browser session.
+        // Returning accounts still sign in and accept via the official UI.
+        const applicant=await browser.newContext();
+        try {
+          const application=await applicant.newPage();
+          if(i>0) await signIn(application,origin,account);
+          await activate(application,origin,invitation,i===0?PASS:undefined);
+        } finally { await applicant.close(); }
         enrolled.push({store:store.label,role,via:'official Chromium invitation and claim'});
       }
       return (await root.query('SELECT id FROM pms_app.users WHERE account_name=$1',[account])).rows[0].id;
     } finally {
-      await applicant.close();
       for(const {context} of ownerPages.values()) await context.close();
     }
   }

@@ -33,7 +33,7 @@ export function registerShiftRoutes(router:Router,db:Database,wrap:Wrap,body:(r:
  }));
  router.get(base+'/overview',wrap(async(req,res)=>{
    const day=typeof req.query.day==='string'?req.query.day:'';
-   res.json(await access(req,selected(req),s=>frontdeskOverview(db,s,day),bookingRoles,uid(req.params.p),403));
+   res.json(await access(req,selected(req),s=>frontdeskOverview(db,s,day,req.query.summary==='1'),bookingRoles,uid(req.params.p),403));
  }));
  router.get(base+'/:id',wrap(async(req,res)=>{
    res.json(await access(req,selected(req),s=>shiftDetail(db,s,uid(req.params.id)),bookingRoles,uid(req.params.p),403));

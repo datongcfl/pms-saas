@@ -126,6 +126,8 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
   }));
 
   if (catalogDb) {
+    // One startup snapshot for every scoped command, including the separately authorized cleaning grant.
+    const readyScope={b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,b07Ready,b05ShiftReadReady,b08Ready};
     // Hold the identity selection/access row through the scoped catalog
     // transaction, so switch/logout cannot race the authorized command.
     const catalogAccess = (workingRole: (req: Request) => unknown) => <T>(req: Request, version: number, run: (s: {
@@ -136,7 +138,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
       const requested=b03Ready?workingRole(req):undefined;
       if(requested!==undefined && (!roles.includes(requested as Role)||!scope.roles.includes(requested as Role)))throw new InventoryError(403,'STORE_ROLE_REQUIRED');
       return run({tenantId: scope.tenant_id, propertyId: scope.property_id, actorId:s.user_id,
-        authorizationVersion:scope.membership_version, propertyVersion:scope.property_version,b01Ready,b02Ready,b03Ready,b04Ready,b05Ready,b06Ready,b07Ready,b05ShiftReadReady,b08Ready,activeRole:requested as Role|undefined},tx);
+        authorizationVersion:scope.membership_version, propertyVersion:scope.property_version,...readyScope,activeRole:requested as Role|undefined},tx);
     });
     // Bind role semantics at route registration. Never infer a working role from a
     // business field inside the shared store-authorization transaction.
@@ -314,7 +316,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
               WHERE (a.tenant_id,a.property_id,a.user_id)=($1,$2,$3) FOR SHARE`,[scope.tenant_id,scope.property_id,userId]);
             if(!target||(enabled&&(!target.enabled||!target.eligible)))throw new InventoryError(404,'CLEAN_CONFIRM_EMPLOYEE_NOT_FOUND');
             return setCleaningGrant(catalogDb,{tenantId:scope.tenant_id,propertyId:scope.property_id,actorId:s.user_id,
-              authorizationVersion:scope.membership_version,propertyVersion:scope.property_version,b01Ready,b02Ready,b03Ready,b04Ready,b05Ready},uid(req.get('Idempotency-Key')),userId,enabled,target.version);
+              authorizationVersion:scope.membership_version,propertyVersion:scope.property_version,...readyScope},uid(req.get('Idempotency-Key')),userId,enabled,target.version);
           }));
         }));
         router.post('/properties/:p/cleaning-orders/:id/confirm',wrap(async(req,res)=>{

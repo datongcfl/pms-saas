@@ -137,6 +137,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
   const feedback=approvalMessage&&<aside className="c09-note" data-testid="b07-feedback" role="status">{approvalMessage} <button type="button" onClick={()=>setApprovalMessage('')}>知道了</button></aside>;
   const search=useRef<HTMLInputElement>(null);
   const [refresh,setRefresh]=useState(0);
+  const [overviewEpoch,setOverviewEpoch]=useState(0);
   const live=useRef<Board|null>(null);
   const [noticeTick,setNoticeTick]=useState(0),[approvalsTick,setApprovalsTick]=useState(0);
   const [streamStatus,setStreamStatus]=useState<'connecting'|'retrying'|'live'>('connecting');
@@ -186,11 +187,14 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
       try {
         if (initialized&&live.current?.days===days) {
           const notice=await identityRequest<{version:string}>(changePath,undefined,AbortSignal.any([controller.signal,AbortSignal.timeout(7000)]));
-          if (!active()||notice.version===live.current?.version) return;
+          if (!active()) return;
+          // A committed sequence may restore the same room board (e.g. check in,
+          // check out and clean). Today/settlement counters can still change.
+          if (notice.version===live.current?.version) {setOverviewEpoch(v=>v+1);return;}
         }
         const result=validateBoard(await identityRequest<Board>(workbench,undefined,AbortSignal.any([controller.signal,AbortSignal.timeout(7000)])),view,role,days);
         if(!active()) return;
-        live.current=result;lastRead.current=readKey;initialized=true;setBoard(result);setError('');setDayUnset(!result.businessDay);
+        live.current=result;lastRead.current=readKey;initialized=true;setBoard(result);setOverviewEpoch(v=>v+1);setError('');setDayUnset(!result.businessDay);
       }catch(e){fail(e);}
       finally {if(active()&&(!live.current?.b07||!initialized))timer=setTimeout(()=>void load(),3500);}
     };
@@ -339,7 +343,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         </div>
       </nav>
       <main className="c09-main">
-        {(role==='admin'||role==='manager')&&latest&&day&&<B10OwnerKpi view={opsView} role={role} day={day} stats={roomStats} refresh={refresh}/>}
+        {(role==='admin'||role==='manager')&&latest?.b05&&day&&<B10OwnerKpi view={opsView} role={role} day={day} stats={roomStats} refresh={overviewEpoch}/>}
         <div className="c09-hero">
           <div><h1>{({today:'今日房态',calendar:'远期排房',history:'历史订单',summary:'门店汇总'})[tab]}</h1>
           <small>{latest?rooms.length+' 间客房 · '+property.display_name:'以当前门店实况为准'}</small></div>
@@ -381,15 +385,16 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         </>}
         {tab==='calendar'&&<div className="c09-row" aria-label="排房区间">{([7,30] as const).map(n=><button type="button" key={n} data-testid={'c09-calendar-'+n} aria-pressed={n===span} onClick={()=>setSpan(n)}>{n} 天</button>)}</div>}
         {latest&&day&&tab==='calendar'&&<>
-          <p><small>甘特视图 · 退房日不占当晚；本表可横向滚动。创建预订仍需核对全段房晚。</small></p>
+          <p><small>甘特视图 · 退房日不占当晚；本表可横向滚动。创建预订仍需核对全段房晚。 今日待扫仅标当日，未来可核价不等于现在可入住。</small></p>
           <div className="c09-table-scroll c10-gantt" tabIndex={0} aria-label={span+'天排房表'}>
             <table><thead><tr><th scope="col">房号</th>{visibleDays.map(d=><th key={d} scope="col" data-today={d===day}>{displayDate(d)}</th>)}</tr></thead>
               <tbody>{list.map(r=><tr key={r.id}><th scope="row">{r.room_no}</th>{visibleDays.map(d=>{
                 const block=latest.blocks.find(x=>x.roomId===r.id&&overlapsDay(x,d));
                 const order=block?.reservationId?orders.find(o=>o.id===block.reservationId):forRoom(r.id).find(o=>['confirmed','checked_in'].includes(o.status)&&dayOf(o.begin_at)<=d&&d<dayOf(o.end_at));
                 const unavailable=!r.enabled||r.maintenance_locked||block?.kind==='maintenance'||(r.overduePhysicalHold&&order?.status!=='checked_in')||(d===day&&r.status!=='available'&&!order);
-                const label=order?(order.status==='checked_in'?'在住':'已订'):unavailable?'暂不可排':block?(block.kind==='occupied'?'在住':block.kind==='cleaning'?'待扫':'已占用'):'可核价';
-                const state=order?(order.status==='checked_in'?'stay':'arrive'):block?(block.kind==='cleaning'?'dirty':block.kind==='maintenance'?'maint':'stay'):unavailable?'maint':!r.enabled||r.maintenance_locked?'maint':'clean';
+                const cleaning=block?.kind==='cleaning'&&d===day&&r.enabled&&!r.maintenance_locked&&!r.overduePhysicalHold&&!hasBlocking(r.id);
+                const label=order?(order.status==='checked_in'?'在住':'已订'):cleaning?'待扫':unavailable?'暂不可排':block?(block.kind==='occupied'?'在住':'已占用'):'可核价';
+                const state=order?(order.status==='checked_in'?'stay':'arrive'):cleaning?'dirty':unavailable?'maint':block?(block.kind==='maintenance'?'maint':'stay'):'clean';
                 return <td key={d} data-state={state}>{canOperate&&(order||(!unavailable&&!block))?<button type="button" data-busy={!!order} aria-label={r.room_no+' '+displayDate(d)+' '+label} onClick={()=>openRoom(r.id,order?.id??null,d)}>{label}</button>:<small>{label}</small>}</td>;
               })}</tr>)}</tbody>
             </table>
@@ -416,13 +421,13 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
       {available.length>1&&<label>岗位 <select aria-label="切换岗位" value={role} onChange={e=>onRole(e.target.value as Role)}>{available.map(r=><option key={r} value={r}>{roles[r]}</option>)}</select></label>}
       <button type="button" onClick={onSignOut}>退出登录</button></>}>
       {feedback}<C09PendingRecovery view={opsView} onChange={reload}/>
-      {drawer.kind==='unsettled'?(day?<B09Frontdesk view={opsView} role={role} day={day} onOpen={(reservationId,roomId)=>openRoom(roomId,reservationId,day)}/>:<p>营业日未确认，暂不能统计。</p>):drawer.kind==='feedback'?<B08Feedback view={opsView} role={role}/>:drawer.kind==='approvals'?(latest?.b07&&canOperate?<B07Approvals view={opsView} version={approvalsTick} onChange={reload}/>:<p>当前门店尚未确认。</p>):drawer.kind==='shifts'?(latest?.b05&&canOperate&&day?<B05Shifts view={opsView} day={day} onDirty={markDirty} onChange={reload}/>:<p role="status">门店或连接未确认，暂不能办理交接。</p>):drawer.kind==='service'?(latest?.b03&&picked?<B03RoomServices key={picked.id} view={opsView} role={role} room={picked} task={selectedTask} faults={(latest.faults??[]).filter(f=>f.roomId===picked.id)} onDirty={markDirty} onChange={reload}/>:<p>房态未确认，暂不能办理。</p>):drawer.kind==='tasks'?(latest?taskList():<p>等待房态确认</p>):drawer.kind==='pricing'?(latest?.b01?<B01Settings view={opsView} roomTypes={latest.roomTypes} onDirty={markDirty} onChange={reload}/>:<p>配置未确认，暂不可保存。</p>):<>
+      {drawer.kind==='unsettled'?(day?<B09Frontdesk view={opsView} role={role} day={day} refresh={overviewEpoch} onOpen={(reservationId,roomId)=>openRoom(roomId,reservationId,day)}/>:<p>营业日未确认，暂不能统计。</p>):drawer.kind==='feedback'?<B08Feedback view={opsView} role={role}/>:drawer.kind==='approvals'?(latest?.b07&&canOperate?<B07Approvals view={opsView} version={approvalsTick} onChange={reload}/>:<p>当前门店尚未确认。</p>):drawer.kind==='shifts'?(latest?.b05&&canOperate&&day?<B05Shifts view={opsView} day={day} onDirty={markDirty} onChange={reload}/>:<p role="status">门店或连接未确认，暂不能办理交接。</p>):drawer.kind==='service'?(latest?.b03&&picked?<B03RoomServices key={picked.id} view={opsView} role={role} room={picked} task={selectedTask} faults={(latest.faults??[]).filter(f=>f.roomId===picked.id)} onDirty={markDirty} onChange={reload}/>:<p>房态未确认，暂不能办理。</p>):drawer.kind==='tasks'?(latest?taskList():<p>等待房态确认</p>):drawer.kind==='pricing'?(latest?.b01?<B01Settings view={opsView} roomTypes={latest.roomTypes} onDirty={markDirty} onChange={reload}/>:<p>配置未确认，暂不可保存。</p>):<>
         {(!latest||!day)&&<p className="c09-note">房态未确认，暂不能办理。连接恢复后请核对原单。</p>}
         {day&&<div inert={!latest}>
         {roomDrawer&&picked&&latest?.b03&&<button type="button" data-testid="b03-open" onClick={()=>choose({kind:'service',roomId:picked.id})}>房务处理</button>}
         {selectedTask&&arrivals.filter(o=>orderRoom(o)===selectedTask.roomId).map(o=><p key={o.id} className="c09-note" data-warn="true">清扫后可从此房预抵原单接续办理。</p>)}
         {selectedTask&&<Cleaning view={opsView} task={selectedTask} b03={latest?.b03===true} allowed={latest?.canConfirmClean??false} onChange={reload} />}
-        {canOperate&&(drawer.kind==='audit'||roomDrawer)&&(!picked||picked.enabled)&&<C09Operations
+        {canOperate&&(drawer.kind==='audit'||roomDrawer)&&(!picked||picked.enabled||!!roomDrawer?.reservationId)&&<C09Operations
           // The audit preview owns its date/version lifecycle. An updated board day
           // must not discard a fresh preview that already reflects the audit receipt.
           key={roomDrawer ? 'room:'+(roomDrawer.reservationId??'')+':'+(roomDrawer.roomId??'')+':'+roomDrawer.day : 'audit'}

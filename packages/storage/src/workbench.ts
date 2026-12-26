@@ -36,12 +36,14 @@ export function workbench(db:Database,s:Scope,input:Record<string,unknown>,chang
  let projected:Record<string,unknown>|undefined;
  if(active==='housekeeping'){const validated=range(input.begin??'2000-01-01',input.days,'2000-01-01');projected=(await tx.query('SELECT pms_app.c09_housekeeping_board($1::date,$2::int) data',[input.begin??null,validated.days])).rows[0].data;}
  const businessDay=fallback??projected!.businessDay as string,r=range(input.begin,input.days,businessDay);
+ const includesToday=r.begin<=businessDay&&businessDay<r.end;
+ const cleaningEnd=new Date(Date.parse(businessDay+'T00:00:00Z')+86400000).toISOString().slice(0,10);
  const {rows:[property]}=await tx.query('SELECT id,display_name FROM pms_app.properties');
  const {rows:floors}=await tx.query('SELECT id,code,display_name FROM pms_app.floors ORDER BY code,id');
  const {rows:roomTypes}=await tx.query('SELECT id,code,display_name FROM pms_app.room_types ORDER BY code,id');
  const {rows:[permission]}=await tx.query('SELECT pms_app.can_confirm_clean($1,$2) allowed',[s.tenantId,s.propertyId]);
  if(active==='housekeeping'){
-  projected!.blocks=blocksCivil(projected!.blocks as {begin:unknown;end:unknown}[]);
+  projected!.blocks=blocksCivil((projected!.blocks as {kind:string;begin:unknown;end:unknown}[]).filter(v=>v.kind!=='cleaning'||includesToday).map(v=>v.kind==='cleaning'?{...v,begin:businessDay,end:cleaningEnd}:v));
   const data={...(s.b07Ready?{b07:true}:{}),...(s.b03Ready?{b03:true}:{}),...(s.b02Ready?{b02:true}:{}),tenantId:s.tenantId,propertyId:s.propertyId,businessDay,begin:r.begin,days:r.days,role:active,canConfirmClean:permission.allowed===true,property,floors,roomTypes,...projected};
   const version=stamp(data);return changesOnly?{version}:{...data,version};
  }
@@ -63,7 +65,7 @@ export function workbench(db:Database,s:Scope,input:Record<string,unknown>,chang
    'SELECT revision::text FROM pms_app.misc_entries WHERE tenant_id=$1 AND property_id=$2 ORDER BY revision DESC LIMIT 1',
    [s.tenantId,s.propertyId])).rows[0]?.revision??null:null;
  const priceRevision=s.b01Ready&&reservations.length?(await tx.query('SELECT COALESCE(max(sequence),0)::text AS revision FROM pms_app.price_adjustments WHERE tenant_id=$1 AND property_id=$2 AND reservation_id=ANY($3::uuid[])',[s.tenantId,s.propertyId,reservations.map(v=>v.id)])).rows[0]?.revision:null;
- const blocks=[...maintenance,...reservations.map(v=>({roomId:v.held_room_id,begin:v.begin_at,end:v.status==='checked_in'?r.end:(s.b01Ready&&v.kind==='hourly'?v.blocked_until:v.end_at),kind:v.status==='checked_in'?'occupied':'reserved',reservationId:v.id})),...cleaningOrders.map(c=>({roomId:c.roomId,begin:businessDay,end:r.end,kind:'cleaning'}))];
+ const blocks=[...maintenance,...reservations.map(v=>({roomId:v.held_room_id,begin:v.begin_at,end:v.status==='checked_in'?r.end:(s.b01Ready&&v.kind==='hourly'?v.blocked_until:v.end_at),kind:v.status==='checked_in'?'occupied':'reserved',reservationId:v.id})),...(includesToday?cleaningOrders.map(c=>({roomId:c.roomId,begin:businessDay,end:cleaningEnd,kind:'cleaning'})):[])];
  const enriched=rooms.map(({current_maintenance,...room})=>{const occupied=reservations.find(v=>v.held_room_id===room.id&&v.status==='checked_in');return {...room,status:occupied?'occupied':cleaningOrders.some(c=>c.roomId===room.id)?'dirty':(!room.enabled||room.maintenance_locked||faults.some(f=>f.roomId===room.id&&f.impact==='blocking')||(s.b03Ready?current_maintenance:maintenance.some(m=>m.roomId===room.id&&civil(m.begin)<=businessDay&&businessDay<civil(m.end,true))))?'maintenance':'available',overduePhysicalHold:occupied?new Date(occupied.end_at).getTime()<=Date.parse(businessDay+'T00:00:00+08:00'):false};});
  const data={...(s.b07Ready?{b07:true}:{}),...(s.b06Ready?{b06:true}:{}),...(s.b05Ready?{b05:true}:{}),...(s.b04Ready?{b04:true}:{}),...(s.b03Ready?{b03:true}:{}),...(s.b02Ready?{b02:true}:{}),...(s.b01Ready?{b01:true}:{}),tenantId:s.tenantId,propertyId:s.propertyId,businessDay,begin:r.begin,days:r.days,role:active,canConfirmClean:permission.allowed===true,property,floors,roomTypes,rooms:enriched,reservations,cleaningOrders,...(s.b03Ready?{faults,maintenancePeriods:maintenance.map(({id,roomId,begin,end})=>({id,roomId,begin,end}))}:{}),rates:rates.map(v=>({...v,cents:cents(v.cents)})),blocks:blocksCivil(blocks)};
  const version=stamp(s.b04Ready?[data,ledger,priceRevision,miscRevision]:s.b01Ready?[data,ledger,priceRevision]:[data,ledger]);return changesOnly?{version}:{...data,version};

@@ -32,10 +32,11 @@ const canAudit = (view: IdentityView) => view.selected?.roles.some(r => ['manage
 const stateTitle: Record<string,string> = { confirmed:'已预订', checked_in:'在住', checked_out:'已退房', cancelled:'已取消', no_show:'未到' };
 
 type Read<T> = { data: T | null; error: string; pending: boolean };
-export function useC09Read<T>(view: IdentityView, path: string | null, refresh: number|string = 0, preserveDraft=false): Read<T> {
+export function useC09Read<T>(view: IdentityView, path: string | null, refresh: number|string = 0, preserveDraft=false, followLocalMutations=true): Read<T> {
   const scope = c09ScopeKey(view);
   const [mutation, onMutation] = useState(0);
   useEffect(() => {
+    if(!followLocalMutations)return;
     const invalidate = (event: Event) => {
       if ((event as CustomEvent<string>).detail === scope) onMutation(x=>x+1);
     };
@@ -44,7 +45,7 @@ export function useC09Read<T>(view: IdentityView, path: string | null, refresh: 
     };
     addEventListener(c09CommitEvent, invalidate); addEventListener('storage', crossTab);
     return () => { removeEventListener(c09CommitEvent, invalidate); removeEventListener('storage', crossTab); };
-  }, [scope]);
+  }, [scope,followLocalMutations]);
   const resource=JSON.stringify([scope,view.selectionVersion,view.selected?.roles??[],path]);
   const key=JSON.stringify([resource,mutation,refresh]);
   // Only a mounted, same-scope draft may retain its backing data while a new
