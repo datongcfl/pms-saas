@@ -48,7 +48,9 @@ export async function authenticate(db: Database, accountValue: unknown, password
   });
 }
 
-export async function session(db: Client, token: unknown, lock = false): Promise<Session> {
+export type SessionLockMode='update'|'share';
+
+export async function session(db: Client, token: unknown, lock: boolean|'share'=false): Promise<Session> {
   const digest = tokenDigest(token);
   if (!digest) throw new IdentityError(401, 'SIGN_IN_REQUIRED');
   const result = await db.query<Session>(
@@ -56,7 +58,7 @@ export async function session(db: Client, token: unknown, lock = false): Promise
     + 's.membership_version,s.property_version FROM pms_identity.sessions s'
     + ' JOIN pms_identity.credentials c ON c.user_id=s.user_id AND c.credential_version=s.credential_version'
     + ' JOIN pms_app.users u ON u.id=s.user_id AND u.enabled'
-    + ' WHERE s.token_digest=$1 AND s.expires_at>now()' + (lock ? ' FOR UPDATE OF s' : ''), [digest],
+    + ' WHERE s.token_digest=$1 AND s.expires_at>now()' + (lock==='share'?' FOR SHARE OF s':lock?' FOR UPDATE OF s':''), [digest],
   );
   if (!result.rows[0]) throw new IdentityError(401, 'SIGN_IN_REQUIRED');
   return result.rows[0];
@@ -110,8 +112,8 @@ export async function selectProperty(db: Database, token: unknown, tenant: strin
   });
 }
 
-export async function requireStoreRoles(db: PoolClient, token: unknown, version: number, roles: readonly Role[]) {
-  const s = await session(db, token, true);
+export async function requireStoreRoles(db: PoolClient, token: unknown, version: number, roles: readonly Role[], mode:SessionLockMode='update') {
+  const s = await session(db, token, mode==='share'?'share':true);
   if (s.selection_version !== version) throw new IdentityError(409, 'STORE_SELECTION_CHANGED');
   const scope = matchingSelection(s, await properties(db, s.user_id));
   if (!scope || !scope.roles.some(role=>roles.includes(role))) throw new IdentityError(403, roles.length===1 && roles[0]==='admin' ? 'STORE_ADMIN_REQUIRED' : 'STORE_ROLE_REQUIRED');
@@ -123,4 +125,4 @@ export async function requireStoreRoles(db: PoolClient, token: unknown, version:
   return { s, scope };
 }
 
-export const requireStoreAdmin=(db:PoolClient,token:unknown,version:number)=>requireStoreRoles(db,token,version,['admin']);
+export const requireStoreAdmin=(db:PoolClient,token:unknown,version:number,mode:SessionLockMode='update')=>requireStoreRoles(db,token,version,['admin'],mode);
