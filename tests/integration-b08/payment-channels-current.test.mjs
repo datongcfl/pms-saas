@@ -12,7 +12,11 @@ const external=rows=>rows.map(x=>[x.method,Number(x.cents)]).sort((a,b)=>a[0].lo
 async function submit(page,form,label,path){
  await eventual(()=>button(form,label).isEnabled(),'valid confirmed form: '+label);
  const [r]=await Promise.all([page.waitForResponse(x=>matches(x,'POST','/'+path)),button(form,label).click()]);
- assert.ok([200,201].includes(r.status()),'normal business '+path+' returned '+r.status());return r.json();
+ assert.ok([200,201].includes(r.status()),'normal business '+path+' returned '+r.status());const receipt=await r.json();
+ // Do not reload before the actual workbench has processed the response and
+ // cleared its saved operation. The next action must not repeat an open operation.
+ await page.waitForFunction(()=>!Object.keys(localStorage).some(k=>k.startsWith('pms.c09.pending.v1.')));
+ return receipt;
 }
 async function methods(select){const opts=await select.locator('option').evaluateAll(xs=>xs.map(x=>x.value).filter(Boolean).sort());assert.deepEqual(opts,['alipay','bank_transfer','cash','pos_card','wechat']);assert.match(await select.locator('option[value="pos_card"]').innerText(),/POS 机刷卡/);assert.match(await select.locator('option[value="bank_transfer"]').innerText(),/银行卡转账/);}
 async function full24(t){const f=await seed(t,{bootstrapEvidence:false,migrateBeyondB02:async({cwd,ownerUrl,root})=>{
