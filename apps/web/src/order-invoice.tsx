@@ -4,7 +4,7 @@ import {useC09Read} from './c09-operations.js';
 import {useC09Command,useC09Pending,c09ScopeKey,c09CommitEvent,c09OperationStorageKey,c09Request,type C09CommandName} from './c09-finance.js';
 type RecordView={revision:number,status:'issued'|'not_issued'|null,title?:string,taxNumber?:string,note?:string;canCorrect?:boolean;action?:string;correctionReason?:string|null;history?:{revision:number;status:string;action:string;actorId:string;recordedAt:string;correctionReason?:string|null}[];historyTruncated?:boolean};
 
-export function OrderInvoice({view,id,refreshEpoch,onDirty}:{view:IdentityView,id:string,refreshEpoch?:number,onDirty:(v:boolean)=>void}){
+export function OrderInvoice({view,id,refreshEpoch,originalChecking,originalReadError,onDirty}:{view:IdentityView,id:string,refreshEpoch?:number,originalChecking:boolean,originalReadError:boolean,onDirty:(v:boolean)=>void}){
   const path='/reservations/'+encodeURIComponent(id)+'/invoice-note';
   const role=view.selected?.roles[0];
   const scope=c09ScopeKey(view);
@@ -66,7 +66,7 @@ export function OrderInvoice({view,id,refreshEpoch,onDirty}:{view:IdentityView,i
   },[refreshEpoch]);
   if(!read.data)return <section aria-label="原单开票记录"><p role="status">{read.error||'读取开票记录…'}</p>
     {read.error&&<button onClick={()=>setRefresh(v=>v+1)}>重新读取开票记录</button>}</section>;
-  const checking=read.pending||!!read.error||!!stale||verifying;
+  const checking=originalChecking||originalReadError||read.pending||!!read.error||!!stale||verifying;
   return <section aria-label="原单开票记录" className="c09-op-card"><h3>开票记录</h3>
     <p>只记录人工核对的结果，不开具发票，不影响账款。</p>
     <p role="status">{read.data.status==='issued'?'已开票，请勿重复索票。':read.data.status==='not_issued'?'已记录：未开票。':'尚未记录，不能据此判断是否已开票。'}</p>
@@ -82,7 +82,7 @@ export function OrderInvoice({view,id,refreshEpoch,onDirty}:{view:IdentityView,i
     {read.data.status==='issued'?<dl><dt>发票抬头</dt><dd>{read.data.title||'未填'}</dd><dt>税号</dt><dd>{read.data.taxNumber||'未填'}</dd><dt>备注</dt><dd>{read.data.note||'未填'}</dd></dl>:
     <InvoiceEditor key={id+':'+read.data.revision+':'+editorEpoch} data={read.data} path={path} view={view} onDirty={markDirty} checking={checking} started={started}
       refresh={reload} saved={()=>saved('已保存本单人工记录。')}/>}
-    {read.data.status==='issued'&&read.data.canCorrect&&<CorrectionEditor readBlocked={read.pending||!!read.error||!!stale} permissionRevoked={permissionRevoked} key={id+':'+read.data.revision+':'+editorEpoch} data={read.data} path={path} view={view} onDirty={markDirty} checking={checking} started={started} saved={()=>saved('已更正为未开票；原标记保留。')} refresh={reload}/>}
+    {read.data.status==='issued'&&read.data.canCorrect&&<CorrectionEditor readBlocked={originalReadError||read.pending||!!read.error||!!stale} permissionRevoked={permissionRevoked} key={id+':'+read.data.revision+':'+editorEpoch} data={read.data} path={path} view={view} onDirty={markDirty} checking={checking} started={started} saved={()=>saved('已更正为未开票；原标记保留。')} refresh={reload}/>}
   </section>;
 }
 type EditorProps={data:RecordView,path:string,view:IdentityView,onDirty:(v:boolean)=>void,saved:()=>void,refresh:()=>void,checking:boolean,started:(id:string,command:C09CommandName)=>void};

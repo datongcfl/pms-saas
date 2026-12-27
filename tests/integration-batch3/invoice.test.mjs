@@ -196,30 +196,50 @@ test('manual invoice: original order, roles, two APIs, idempotence, privacy and 
  // A current-scope projection notification may arrive while an authorized
  // employee types. Hold the verified real GET, not the decision or the POST.
  // Never disable/blur the local draft; never submit before validation returns.
+ await page.bringToFront();
+ await page.locator('section[aria-label="原单办理"][aria-busy="false"]').waitFor();
+ await page.getByRole('region',{name:'原单开票记录'}).getByText('正在核对开票记录…',{exact:true}).waitFor({state:'hidden'});
  await correctionReason.fill('合成浏览器');
- const waiting=Promise.withResolvers(),release=Promise.withResolvers(),done=Promise.withResolvers();
- void done.promise.catch(()=>{}); // awaited in finally if the route ran
- let handlerActive=false;
- const heldRead=async route=>{
-  handlerActive=true;
-  try{const response=await route.fetch();waiting.resolve(response);await release.promise;await route.fulfill({response});done.resolve();}
-  catch(e){waiting.reject(e);done.reject(e);}
- };
+ await correctionReason.focus();
+ assert.equal(await correctionReason.evaluate(e=>document.activeElement===e),true,'precondition: focused invoice draft');
+ const originalDraft=await correctionReason.elementHandle();
+ // This notification independently reloads both the invoice and original-order
+ // projections. Hold both, to catch an inert ancestor around an editable input.
+ function holdGet(match){
+  const waiting=Promise.withResolvers(),release=Promise.withResolvers(),done=Promise.withResolvers();
+  void waiting.promise.catch(()=>{});void done.promise.catch(()=>{});
+  let active=false,finished=false;
+  const handler=async route=>{
+   active=true;
+   try{const response=await route.fetch();waiting.resolve(response);await release.promise;await route.fulfill({response});done.resolve();}
+   catch(e){waiting.reject(e);done.reject(e);}
+  };
+  return {install:()=>page.route(match,handler,{times:1}),
+   wait:async()=>{let timer;try{return await Promise.race([waiting.promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('expected projection GET')),8000);})]);}finally{clearTimeout(timer);}},
+   finish:async()=>{if(finished)return;finished=true;release.resolve();try{if(active)await done.promise;}finally{await page.unroute(match,handler);}}};
+ }
  const scopeKey=[s.deskId,s.scope.tenantId,s.scope.propertyId].join('.');
- const exactProjection=url=>url.pathname===ownProjection;
- await page.route(exactProjection,heldRead,{times:1});
+ const invoiceRead=holdGet(url=>url.pathname===ownProjection);
+ const orderRead=holdGet(url=>url.pathname===ownProjection.replace(/\/invoice-note$/,''));
+ await invoiceRead.install();await orderRead.install();
  try{
   await page.evaluate(detail=>window.dispatchEvent(new CustomEvent('pms:c09:committed',{detail})),scopeKey);
-  const held=await Promise.race([waiting.promise,new Promise((_,reject)=>{const t=setTimeout(()=>reject(Error('expected projection GET')),8000);t.unref();})]);
-  assert.equal(held.status(),200);assert.equal((await held.json()).canCorrect,true);
-  const region=page.getByRole('region',{name:'原单开票记录'});
+  const [held,orderHeld]=await Promise.all([invoiceRead.wait(),orderRead.wait()]);
+  assert.equal(held.status(),200);assert.equal((await held.json()).canCorrect,true);assert.equal(orderHeld.status(),200);
+  const region=page.locator('section[aria-label="原单开票记录"]');
   await region.getByText('正在核对开票记录…',{exact:true}).waitFor();
+  const currentDraft=await correctionReason.elementHandle();
+  assert.equal(await originalDraft.evaluate((e,current)=>e===current,currentDraft),true,'background check must keep same draft node');
   assert.equal(await correctionReason.isEditable(),true,'background check must not disable local draft input');
   assert.equal(await correctionReason.evaluate(e=>document.activeElement===e),true,'background check must not blur the active draft');
   await correctionReason.press('End');await correctionReason.pressSequentially('X');
   assert.equal(await correctionReason.inputValue(),'合成浏览器X');
   assert.equal(await region.getByRole('button',{name:'更正为未开票'}).isDisabled(),true,'unverified correction must not submit');
- }finally{release.resolve();if(handlerActive)await done.promise;await page.unroute(exactProjection,heldRead);}
+  await invoiceRead.finish();
+  await region.getByText('正在核对开票记录…',{exact:true}).waitFor({state:'hidden'});
+  assert.equal(await page.locator('section[aria-label="原单办理"]').getAttribute('aria-busy'),'true');
+  assert.equal(await region.getByRole('button',{name:'更正为未开票'}).isDisabled(),true,'unchecked original order alone still gates writes');
+ }finally{await Promise.all([invoiceRead.finish(),orderRead.finish()]);}
  await correctionReason.fill('合成浏览器更正理由');page.once('dialog',d=>d.accept());
  let correctionOp;
  await withHeldPost(page,'**/invoice-note/correct','invoice.correct',()=>page.getByRole('button',{name:'更正为未开票'}).click(),async({op,body})=>{
