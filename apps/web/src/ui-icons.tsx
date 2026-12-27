@@ -3,6 +3,7 @@ import React from 'react';
 export type UiIconName =
   | 'grid' | 'calendar' | 'search' | 'user-plus' | 'list-todo' | 'history' | 'wallet'
   | 'message' | 'check-square' | 'handover' | 'moon' | 'tag' | 'chart' | 'bell'
+  | 'users' | 'sparkles' | 'plug' | 'shield' | 'archive' | 'log-out'
   | 'panel-left-close' | 'panel-left-open' | 'panel-right-close' | 'panel-right-open';
 
 const paths: Record<UiIconName, React.ReactNode> = {
@@ -20,6 +21,12 @@ const paths: Record<UiIconName, React.ReactNode> = {
   tag: <><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2.6 12.6V2.6h10l8 8a2 2 0 0 1 0 2.8Z"/><circle cx="7" cy="7" r="1.3"/></>,
   chart: <><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></>,
   bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/></>,
+  users: <><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.3 2.8-5.8 6.5-5.8s6.5 2.5 6.5 5.8"/><circle cx="17" cy="9" r="2.5"/><path d="M17.5 14.4c2.4.5 4 2.3 4 5.6"/></>,
+  sparkles: <><path d="m12 3 1.7 4.3L18 9l-4.3 1.7L12 15l-1.7-4.3L6 9l4.3-1.7L12 3Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z"/></>,
+  plug: <><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 0 1-12 0V8Z"/></>,
+  shield: <><path d="M12 3 5 6v6c0 4.5 3 7.6 7 9 4-1.4 7-4.5 7-9V6l-7-3Z"/><path d="m9.5 12 1.8 1.8 3.5-3.8"/></>,
+  archive: <><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4"/></>,
+  'log-out': <><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></>,
   'panel-left-close': <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M16 9l-3 3 3 3"/></>,
   'panel-left-open': <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M13 9l3 3-3 3"/></>,
   'panel-right-close': <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M8 9l3 3-3 3"/></>,

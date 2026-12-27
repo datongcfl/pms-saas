@@ -114,12 +114,25 @@ export function IdentityPanel() {
   const reloadScope = useCallback(() => sync(true), [sync]);
 
   if (!enabled) return null;
+  const workbenchActive = !locked && !!view?.selected && view.selected.roles.some(r => ['frontdesk', 'manager', 'admin', 'housekeeping'].includes(r));
+  const inviteClaim = <details className="c09-invite-claim">
+    <summary>领取员工邀请</summary>
+    <form aria-label="领取员工邀请" onSubmit={event => void claim(event, false)}>
+      <label>邀请码 <input name="code" autoComplete="off" required /></label>
+      <label>新账号密码 <input type="password" name="password" autoComplete="new-password" /></label>
+      <p>已有账号须以对应账号登录后领取，不替换密码。</p>
+      <button disabled={busy} type="submit">领取邀请</button>
+    </form>
+  </details>;
   return (
     <>
-    {!locked && view?.selected && <C09Workbench key={[view.id,view.selected.tenant_id,view.selected.property_id,view.selectionVersion,view.selected.roles.join(',')].join(':')}
+    {workbenchActive && view?.selected && <C09Workbench key={[view.id,view.selected.tenant_id,view.selected.property_id,view.selectionVersion,view.selected.roles.join(',')].join(':')}
       view={view} onActiveRole={setActiveRole} onDirty={reportDirty} onScopeChanged={reloadScope} onSignOut={() => void signOut()}
-      onSelect={(tenantId, propertyId) => void select(tenantId,propertyId)} />}
-    <section className="pms-identity" aria-label="员工身份">
+      onSelect={(tenantId, propertyId) => void select(tenantId,propertyId)}
+      identityNotice={notice}
+      staffPanel={activeRole==='admin' && view.selected.roles.includes('admin') ? <StaffPanel key={view.id + ':' + view.selectionVersion} selectionVersion={view.selectionVersion} view={view} /> : null}
+      inviteClaim={inviteClaim} />}
+    {!workbenchActive && <section className="pms-identity" aria-label="员工身份">
       <p role="alert">{notice}</p>
       {locked && <section aria-label="退出未确认">
         <h2>退出未确认，已锁屏</h2>
@@ -143,15 +156,7 @@ export function IdentityPanel() {
           {activeRole==='admin' && view.selected.roles.includes('admin') && <StaffPanel key={view.id + ':' + view.selectionVersion} selectionVersion={view.selectionVersion} view={view} />}
         </>}
       </>}
-      {!locked && <details>
-        <summary>领取员工邀请</summary>
-        <form aria-label="领取员工邀请" onSubmit={event => void claim(event, false)}>
-          <label>邀请码 <input name="code" autoComplete="off" required /></label>
-          <label>新账号密码 <input type="password" name="password" autoComplete="new-password" /></label>
-          <p>已有账号须以对应账号登录后领取，不替换密码。</p>
-          <button disabled={busy} type="submit">领取邀请</button>
-        </form>
-      </details>}
+      {!locked && inviteClaim}
       {!locked && !view && <details>
         <summary>使用找回码重设密码</summary>
         <form aria-label="找回密码" onSubmit={event => void claim(event, true)}>
@@ -160,7 +165,7 @@ export function IdentityPanel() {
           <button disabled={busy} type="submit">重设密码</button>
         </form>
       </details>}
-    </section>
+    </section>}
     </>
   );
 }

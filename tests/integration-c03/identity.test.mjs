@@ -196,7 +196,7 @@ test('C03 real PostgreSQL and Chromium: controlled setup, scoped accounts, invit
     const timer=setTimeout(()=>{if(server.child.exitCode===null&&server.child.signalCode===null)server.child.kill('SIGKILL');},4000);
     try {await server.stop();} finally {clearTimeout(timer);}
   };
-  await server.waitForPage(base, '栖云智宿 PMS · 工程底座');
+  await server.waitForPage(base, '栖云智宿 PMS');
 
   const missingPublicSetup = await fetch(base + namespace + '/auth/register', {
     method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json' }, body: '{}',

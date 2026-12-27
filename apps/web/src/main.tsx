@@ -27,7 +27,7 @@ function App() {
     <div className="pms-app">
       <div className="pms-entry">
       <h1>栖云智宿 PMS</h1>
-      <p>云版工程底座，暂未开放营业功能。</p>
+      <p>多门店云端酒店管理工作台</p>
       <p role="status">{status}</p>
       </div>
       <IdentityPanel />

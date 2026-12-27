@@ -5,7 +5,7 @@ import {grantFreshMs,grantRefreshMs,freshAt} from './s02-model.js';
 import {actions,actionLabel,answerText,configValid,statusValid,usageValid,replyValid,limitValid,type Action,type Config,type ModelStatus,type Usage,type Reply} from './s04-model.js';
 import './s04.css';
 
-type Props={property:PropertyItem;selectionVersion:number;role:'admin'|'frontdesk'|'manager';onRooms:()=>void};
+type Props={property:PropertyItem;selectionVersion:number;role:'admin'|'frontdesk'|'manager';onRooms:()=>void;open?:boolean;onClose?:()=>void};
 type Draft={enabled:boolean;dailyLimit:number;expectedVersion:number};
 type Attempt={kind:'config'|'ask';id:string;body:Record<string,unknown>;scope:string;configVersion:number};
 type Data={status:ModelStatus;config:Config|null;usage:Usage|null};
@@ -19,9 +19,14 @@ function failure(e:unknown){
  return unavailable;
 }
 export function PropertyAI(props:Props){
- const [open,setOpen]=useState(false),[mounted,setMounted]=useState(false);
- return <section className="s04-local"><button type="button" data-testid="s04-open" aria-expanded={open} onClick={()=>{setMounted(true);setOpen(v=>!v);}}>{open?'收起 AI 管家':'AI 管家与模型'}</button>
- {mounted&&<div hidden={!open}><Manage key={props.property.tenant_id+':'+props.property.property_id+':'+props.selectionVersion} {...props} open={open} onRooms={()=>{setOpen(false);props.onRooms();}}/></div>}</section>;
+ const [localOpen,setLocalOpen]=useState(false),[mounted,setMounted]=useState(false);
+ const controlled=props.open!==undefined;
+ const open=props.open!==undefined?props.open:localOpen;
+ useEffect(()=>{if(open)setMounted(true);},[open]);
+ const close=()=>{if(controlled)props.onClose?.();else setLocalOpen(false);props.onRooms();};
+ if(controlled) return mounted?<div className="s04-local s04-embedded" hidden={!open}><Manage key={props.property.tenant_id+':'+props.property.property_id+':'+props.selectionVersion} {...props} open={open} onRooms={close}/></div>:null;
+ return <section className="s04-local"><button type="button" data-testid="s04-open" aria-expanded={open} onClick={()=>{setMounted(true);setLocalOpen(v=>!v);}}>{open?'收起 AI 管家':'AI 管家与模型'}</button>
+ {mounted&&<div hidden={!open}><Manage key={props.property.tenant_id+':'+props.property.property_id+':'+props.selectionVersion} {...props} open={open} onRooms={close}/></div>}</section>;
 }
 function Manage({property,selectionVersion,role,open,onRooms}:Props&{open:boolean}){
  const base='/properties/'+encodeURIComponent(property.property_id)+'/ai',scope={role,selectionVersion};

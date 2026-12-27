@@ -11,7 +11,7 @@ test('B10-2 housekeeping room card opens a 520 drawer, never the booking modal',
   const port=await freePort(),origin='http://127.0.0.1:'+port;
   const extra=nodeProcess(api,{cwd:process.cwd(),env:{DATABASE_URL:f.dbUrls.web,PMS_IDENTITY_DATABASE_URL:f.dbUrls.auth,PMS_HOST:'127.0.0.1',PMS_PORT:String(port),PMS_ORIGIN:origin}});
   try{
-    await extra.waitFor('PMS_API_LISTENING');await extra.waitForPage(origin,'栖云智宿 PMS · 工程底座');
+    await extra.waitFor('PMS_API_LISTENING');await extra.waitForPage(origin,'栖云智宿 PMS');
     const hk=await f.browser.newPage({viewport:{width:1440,height:900}});
     try{
       await signIn(hk,origin,housekeeping);await choose(hk,s,'客房');

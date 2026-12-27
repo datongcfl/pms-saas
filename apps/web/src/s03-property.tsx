@@ -7,7 +7,7 @@ import {boundary} from './session-boundary.js';
 import {approvalValid,canApprove,grantValid,newCredential,pageValid,validName,toolLabel,type Approval,type Grant,type Tool} from './s03-model.js';
 import './s03.css';
 
-type Props={property:PropertyItem;selectionVersion:number;rooms:ReadonlyArray<{id:string;room_no:string}>};
+type Props={property:PropertyItem;selectionVersion:number;rooms:ReadonlyArray<{id:string;room_no:string}>;open?:boolean};
 type Decision={kind:'grant';name:string;expiresAt:string;tools:Tool[]}|{kind:'revoke';grant:Grant}|{kind:'approve';approval:Approval};
 type Attempt={id:string;path:string;body:Record<string,unknown>;decision:Decision};
 type Receipt={operationId:string;grantId?:string;approvalId?:string;event?:string;status?:string};
@@ -22,8 +22,11 @@ function errorText(e:unknown){
  return '连接未确认，请刷新后重试。';
 }
 export function PropertyIntegrations(props:Props){
- const [open,setOpen]=useState(false);
- return <section className="s03-local"><button data-testid="s03-open" type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?'收起应用授权':'外部应用授权'}</button>
+ const [localOpen,setLocalOpen]=useState(false);
+ const controlled=props.open!==undefined;
+ const open=controlled?props.open:localOpen;
+ if(controlled) return open?<div className="s03-local s03-embedded"><Manage key={props.property.tenant_id+':'+props.property.property_id+':'+props.selectionVersion} {...props}/></div>:null;
+ return <section className="s03-local"><button data-testid="s03-open" type="button" aria-expanded={open} onClick={()=>setLocalOpen(v=>!v)}>{open?'收起应用授权':'外部应用授权'}</button>
  {open&&<Manage key={props.property.tenant_id+':'+props.property.property_id+':'+props.selectionVersion} {...props}/>}</section>;
 }
 function Manage({property,selectionVersion,rooms}:Props){

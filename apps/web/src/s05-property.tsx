@@ -5,7 +5,7 @@ import {freshAt,grantFreshMs,grantRefreshMs,uuid} from './s02-model.js';
 import {archiveValid,recoveryValid,findArchive,canConfirmExit,type Archive,type ArchiveKind,type RecoveryStatus} from './s05-model.js';
 import './s05.css';
 
-type Props={property:PropertyItem;selectionVersion:number;role:'admin'|'manager'};
+type Props={property:PropertyItem;selectionVersion:number;role:'admin'|'manager';open?:boolean};
 type Grant={userId:string;displayName:string;status:'active'|'revoked';version:number};
 type Data=RecoveryStatus&{grants:Grant[];staff:Staff[]};
 type Decision={kind:'create';archiveKind:ArchiveKind}|{kind:'verify'|'exit';archive:Archive}|{kind:'grant';user:Staff;enabled:boolean;expectedVersion:number};
@@ -27,8 +27,12 @@ function errorText(e:unknown){
  return '暂时无法核对本店归档。原营业数据不动。';
 }
 export function PropertyRecovery(props:Props){
- const [open,setOpen]=useState(false),[mounted,setMounted]=useState(false);
- return <section className="s05-local"><button type="button" data-testid="s05-open" aria-expanded={open} onClick={()=>{setMounted(true);setOpen(v=>!v);}}>{open?'收起备份与退出准备':'备份与退出准备'}</button>
+ const [localOpen,setLocalOpen]=useState(false),[mounted,setMounted]=useState(false);
+ const controlled=props.open!==undefined;
+ const open=props.open!==undefined?props.open:localOpen;
+ useEffect(()=>{if(open)setMounted(true);},[open]);
+ if(controlled) return mounted?<div className="s05-local s05-embedded" hidden={!open}><Manage {...props} open={open}/></div>:null;
+ return <section className="s05-local"><button type="button" data-testid="s05-open" aria-expanded={open} onClick={()=>{setMounted(true);setLocalOpen(v=>!v);}}>{open?'收起备份与退出准备':'备份与退出准备'}</button>
  {mounted&&<div hidden={!open}><Manage {...props} open={open}/></div>}</section>;
 }
 function Manage({property,selectionVersion,role,open}:Props&{open:boolean}){

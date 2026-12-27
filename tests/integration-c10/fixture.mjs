@@ -212,7 +212,7 @@ export async function seed(t,{days=[DAY,DAY,DAY], bootstrapEvidence='C10-bootstr
     const port=await freePort(),origin='http://127.0.0.1:'+port;
     const job=nodeProcess(entrypoint,{cwd,env:{DATABASE_URL:dbUrls.web,PMS_IDENTITY_DATABASE_URL:dbUrls.auth,PMS_HOST:'127.0.0.1',PMS_PORT:String(port),PMS_ORIGIN:origin}});
     resources.jobs.push([job,'API']);
-    await job.waitForPage(origin,'栖云智宿 PMS · 工程底座');
+    await job.waitForPage(origin,'栖云智宿 PMS');
     return origin;
   }
   const firstApi=await open(),secondApi=await open();

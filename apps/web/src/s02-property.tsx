@@ -8,10 +8,13 @@ import './s02.css';
 
 type Person={operatorId:string;displayName:string};
 type Choice={event:'granted';person:Person;expiresAt:string}|{event:'revoked';grant:Grant};
-type Props={property:PropertyItem;selectionVersion:number};
+type Props={property:PropertyItem;selectionVersion:number;open?:boolean;onClose?:()=>void};
 export function PropertySupport(props:Props){
- const [open,setOpen]=useState(false);
- return <section className="s02-local"><button type="button" data-testid="s02-property-open" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?'收起客服授权':'客服授权与记录'}</button>
+ const [localOpen,setLocalOpen]=useState(false);
+ const controlled=props.open!==undefined;
+ const open=controlled?props.open:localOpen;
+ if(controlled) return open?<div className="s02-local s02-embedded"><SupportForm key={props.property.property_id+':'+props.selectionVersion} {...props}/></div>:null;
+ return <section className="s02-local"><button type="button" data-testid="s02-property-open" aria-expanded={open} onClick={()=>setLocalOpen(v=>!v)}>{open?'收起客服授权':'客服授权与记录'}</button>
  {open&&<SupportForm key={props.property.property_id+':'+props.selectionVersion} {...props}/>}</section>;
 }
 function SupportForm({property,selectionVersion}:Props){

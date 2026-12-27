@@ -31,7 +31,7 @@ test('B09 every role and three widths keep the real workbench panels visible wit
   const port=await freePort(),origin='http://127.0.0.1:'+port;
   const extra=nodeProcess(api,{cwd:process.cwd(),env:{DATABASE_URL:f.dbUrls.web,PMS_IDENTITY_DATABASE_URL:f.dbUrls.auth,PMS_HOST:'127.0.0.1',PMS_PORT:String(port),PMS_ORIGIN:origin}});
   try {
-    await extra.waitFor('PMS_API_LISTENING');await extra.waitForPage(origin,'栖云智宿 PMS · 工程底座');
+    await extra.waitFor('PMS_API_LISTENING');await extra.waitForPage(origin,'栖云智宿 PMS');
     const login=await f.browser.newPage({viewport:{width:390,height:900}});
     try{await login.goto(origin);await login.getByRole('textbox',{name:'账号',exact:true}).waitFor();await noOverflow(login,'登录页',390);}finally{await login.close();}
     for(const [role,account,label] of [['admin',s.owner,'店长'],['manager',s.manager,'值班经理'],['frontdesk',s.desk,'前台'],['housekeeping',housekeeping,'客房']]){

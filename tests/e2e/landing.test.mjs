@@ -23,7 +23,7 @@ test('real Chromium opens both desktop and mobile cloud landing', { timeout: 350
     })
     : run(api, []);
   try {
-    await web.waitForPage(base, '栖云智宿 PMS · 工程底座');
+    await web.waitForPage(base, '栖云智宿 PMS');
     const browser = await chromium.launch({ executablePath: process.env.PMS_C01_CHROMIUM_BINARY || undefined });
     try {
       for (const width of [1440, 390]) {
@@ -34,7 +34,7 @@ test('real Chromium opens both desktop and mobile cloud landing', { timeout: 350
           await page.goto(base);
           await page.getByRole('heading', { name: '栖云智宿 PMS' }).waitFor();
           await page.getByText(previewOnly ? '暂未连接到可用服务' : '服务已就绪').waitFor();
-          assert.ok(await page.getByText('云版工程底座，暂未开放营业功能。').isVisible());
+          assert.ok(await page.getByText('多门店云端酒店管理工作台').isVisible());
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
           assert.deepEqual(errors, []);
         } finally { await page.close(); }
