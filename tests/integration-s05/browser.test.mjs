@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {randomUUID} from 'node:crypto';
+import {hashPassword} from '../../dist/server/packages/identity/src/secrets.js';
+import {mkdir} from 'node:fs/promises';
+import {join} from 'node:path';
+import {clerkPass} from '../integration-s01/platform-fixture.mjs';
+import {day} from '../integration-2b1/helpers.mjs';
+import {setup,ok} from '../integration-s02/fixture.mjs';
+import {readIsolatedArchive} from '../../dist/server/packages/storage/src/s05-isolated-restore.js';
+test('S05 true Chromium store administrator generates, verifies, and confirms exit preparation; interrupted create is checked using its original operation and role switch hides panel',{timeout:180000},async t=>{
+ const f=await setup(t,'0030');
+ for(const [s,c,n] of [[f.S,f.a,'合成恢复甲店'],[f.T,f.sibling,'合成恢复乙店']]){
+  await f.root.query('UPDATE pms_app.properties SET display_name=$1 WHERE tenant_id=$2 AND id=$3',[n,s.tenantId,s.propertyId]);
+  ok(await c.post('business-day/initialize',{businessDay:day}));
+ }
+ await f.root.query("INSERT INTO pms_app.property_roles VALUES ($1,$2,$3,'housekeeping')",[f.S.tenantId,f.S.propertyId,f.actor]);
+ const browser=await chromium.launch({executablePath:process.env.PMS_C01_CHROMIUM_BINARY||undefined});t.after(()=>browser.close());
+ const page=await browser.newPage(),errors=[];page.on('pageerror',()=>errors.push('pageerror'));
+ await page.goto(f.first);
+ const login=page.getByRole('form',{name:'员工登录'});
+ await login.getByLabel('账号',{exact:true}).fill('linked-fixture');await login.getByLabel('密码',{exact:true}).fill(clerkPass);
+ await login.getByRole('button',{name:'登录',exact:true}).click();
+ await page.getByRole('button',{name:'合成恢复甲店',exact:true}).click();
+ await page.getByTestId('s05-open').click();const panel=page.getByRole('region',{name:'本店备份与退出准备'});
+ await panel.getByText('暂无归档。',{exact:true}).waitFor();
+ let originalId,committedStatus;
+ await page.route('**/recovery/backups',async route=>{
+  originalId=route.request().headers()['idempotency-key'];
+  const response=await route.fetch();committedStatus=response.status();await route.abort();
+ },{times:1});
+ await panel.getByRole('button',{name:'生成单店备份包'}).click();
+ await panel.getByRole('button',{name:'确认办理'}).click();
+ const retry=panel.getByRole('button',{name:'以原操作号重试'});await retry.waitFor();
+ // Wait for the real request and its transport abort rather than trusting optimistic UI.
+ const failure=panel.getByRole('status').filter({hasText:'结果未确认'});
+ await failure.waitFor();
+ assert.equal(committedStatus,200);assert.match(originalId,/^[a-f0-9-]{36}$/i);
+ const responsePromise=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/recovery/backups'));
+ await retry.click();const response=await responsePromise;
+ assert.equal(response.status(),200);assert.equal(response.request().headers()['idempotency-key'],originalId);
+ await panel.getByText('待校验',{exact:false}).first().waitFor();await retry.waitFor({state:'detached'});
+ assert.equal(ok(await f.a.get('recovery/status',{role:'admin'})).backups.length,1);
+ await panel.getByRole('button',{name:'校验归档',exact:true}).click();
+ await panel.getByRole('button',{name:'确认办理'}).click();await panel.getByText('完整性已校验',{exact:false}).first().waitFor();
+ await panel.getByRole('button',{name:'生成退出导出包'}).click();await panel.getByRole('button',{name:'确认办理'}).click();
+ const exit=panel.locator('li').filter({hasText:'退出导出包'});await exit.waitFor();
+ assert.equal(await exit.getByRole('button',{name:'确认退出保留准备'}).isDisabled(),true);
+ await exit.getByRole('button',{name:'校验归档'}).click();await panel.getByRole('button',{name:'确认办理'}).click();
+ await exit.getByText('完整性已校验',{exact:false}).waitFor();
+ assert.equal(await exit.getByRole('button',{name:'确认退出保留准备'}).isDisabled(),true);
+ const exportedItem=ok(await f.a.get('recovery/status',{role:'admin'})).backups.find(x=>x.kind==='exit');
+ const exported=await readIsolatedArchive(f.root,{...f.S,archiveId:exportedItem.archiveId,sha256:exportedItem.sha256,kind:'exit'});assert.equal(exported.sha256,exportedItem.sha256);
+ await panel.getByRole('button',{name:'刷新归档状态'}).click();
+ await exit.getByRole('button',{name:'确认退出保留准备'}).click();
+ await panel.getByRole('button',{name:'确认办理'}).click();await panel.getByText(/已记录保留准备，尚未正式退出/).waitFor();
+ for(const width of [1440,1024,390]){
+  await page.setViewportSize({width,height:900});
+  const [actual,view]=await page.evaluate(()=>[document.documentElement.scrollWidth,document.documentElement.clientWidth]);
+  assert.ok(actual<=view+1,'horizontal overflow '+width);
+  const dir=process.env.PMS_S05_EVIDENCE_DIR;if(dir){await mkdir(dir,{recursive:true});await page.screenshot({path:join(dir,'s05-exit-'+width+'.png'),fullPage:true,animations:'disabled'});}
+ }
+ await page.getByRole('combobox',{name:'切换岗位'}).selectOption('housekeeping');
+ await panel.waitFor({state:'detached'});assert.equal(await page.getByTestId('s05-open').count(),0);
+ await page.getByRole('combobox',{name:'切换岗位'}).selectOption('admin');await page.getByTestId('s05-open').click();
+ await panel.getByText(/已记录保留准备，尚未正式退出/).waitFor();
+ await page.getByRole('button',{name:'合成恢复乙店',exact:true}).click();await page.getByTestId('s05-open').click();await panel.getByText('暂无归档。',{exact:true}).waitFor();
+ assert.equal(await panel.getByText(/已记录保留准备，尚未正式退出/).count(),0);
+ assert.deepEqual(errors,[]);t.diagnostic('Chromium '+browser.version()+'; real recovery metadata and original operation, exit preparation and three viewports, legitimate role/store switch');
+});
+
+test('S05 browser independently authorized manager sees only permitted store data and a revocation hides it on the next bounded status recheck',{timeout:160000},async t=>{
+ const f=await setup(t,'0030'),user=randomUUID(),account='synthetic-s05-browser-manager';
+ await f.root.query('UPDATE pms_app.properties SET display_name=$1 WHERE tenant_id=$2 AND id=$3',['合成授权甲店',f.S.tenantId,f.S.propertyId]);
+ ok(await f.a.post('business-day/initialize',{businessDay:day}));
+ await f.root.query('INSERT INTO pms_app.users(id,account_name) VALUES ($1,$2)',[user,account]);
+ await f.root.query('INSERT INTO pms_identity.credentials(user_id,password_digest) VALUES ($1,$2)',[user,await hashPassword(clerkPass)]);
+ await f.root.query('INSERT INTO pms_app.tenant_memberships(tenant_id,user_id) VALUES ($1,$2)',[f.S.tenantId,user]);
+ await f.root.query("INSERT INTO pms_app.property_roles VALUES ($1,$2,$3,'manager')",[f.S.tenantId,f.S.propertyId,user]);
+ await f.root.query('INSERT INTO pms_identity.property_access(tenant_id,property_id,user_id) VALUES ($1,$2,$3)',[f.S.tenantId,f.S.propertyId,user]);
+ const browser=await chromium.launch({executablePath:process.env.PMS_C01_CHROMIUM_BINARY||undefined});t.after(()=>browser.close());
+ const errors=[],page=await browser.newPage();page.on('pageerror',()=>errors.push('pageerror'));
+ await page.goto(f.first);
+ const login=page.getByRole('form',{name:'员工登录'});
+ await login.getByLabel('账号',{exact:true}).fill(account);await login.getByLabel('密码',{exact:true}).fill(clerkPass);
+ await login.getByRole('button',{name:'登录',exact:true}).click();
+ await page.getByRole('button',{name:'合成授权甲店',exact:true}).click();await page.getByTestId('s05-open').click();
+ const panel=page.getByRole('region',{name:'本店备份与退出准备'});
+ await panel.getByRole('alert').waitFor();
+ assert.equal(await panel.getByRole('button',{name:'生成单店备份包'}).count(),0);
+ const owner=await browser.newPage();owner.on('pageerror',()=>errors.push('pageerror'));
+ await owner.goto(f.second);const ownerLogin=owner.getByRole('form',{name:'员工登录'});
+ await ownerLogin.getByLabel('账号',{exact:true}).fill('linked-fixture');await ownerLogin.getByLabel('密码',{exact:true}).fill(clerkPass);
+ await ownerLogin.getByRole('button',{name:'登录',exact:true}).click();
+ await owner.getByRole('button',{name:'合成授权甲店',exact:true}).click();await owner.getByTestId('s05-open').click();
+ const ownerPanel=owner.getByRole('region',{name:'本店备份与退出准备'}),grantPanel=ownerPanel.getByRole('region',{name:'本店经理独立授权'});
+ const managerRow=grantPanel.locator('li').filter({hasText:account});await managerRow.getByRole('button',{name:'授予独立授权',exact:true}).click();
+ await ownerPanel.getByRole('button',{name:'确认办理'}).click();await managerRow.getByRole('button',{name:'撤销独立授权',exact:true}).waitFor();
+ assert.equal(ok(await f.a.get('recovery/grants',{role:'admin'})).items.find(x=>x.userId===user).status,'active');
+ await panel.getByRole('button',{name:'刷新归档状态'}).click();
+ await panel.getByText('暂无归档。',{exact:true}).waitFor();
+ assert.equal(await panel.getByRole('region',{name:'本店经理独立授权'}).count(),0);
+ await panel.getByRole('button',{name:'生成单店备份包'}).click();await panel.getByRole('button',{name:'确认办理'}).click();
+ await panel.getByText('待校验',{exact:false}).first().waitFor();
+ await managerRow.getByRole('button',{name:'撤销独立授权',exact:true}).click();
+ await ownerPanel.getByRole('button',{name:'确认办理'}).click();await managerRow.getByRole('button',{name:'授予独立授权',exact:true}).waitFor();
+ assert.equal(ok(await f.a.get('recovery/grants',{role:'admin'})).items.find(x=>x.userId===user).status,'revoked');
+ await panel.getByRole('alert').waitFor({timeout:9000});
+ assert.equal(await panel.locator('li').count(),0);assert.equal(await panel.getByRole('button',{name:'生成单店备份包'}).count(),0);
+ assert.deepEqual(errors,[]);t.diagnostic('Chromium '+browser.version()+'; current manager permission explicit, revoked records concealed automatically');
+});

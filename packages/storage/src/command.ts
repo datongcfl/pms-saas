@@ -43,6 +43,7 @@ export function runPropertyCommand(
   const transact=async(tx:PoolClient,roles?:readonly Role[])=>{
     if(!application){if(!roles||!definition.roles.some(role=>roles.includes(role)))throw new CommandError('FORBIDDEN');}
     await definition.authorize?.(tx,roles??[]);
+    if (scope.recoveryReady) await tx.query("SELECT set_config('pms.recovery_write_version','0030',true)");
     if (scope.aiReady) await tx.query("SELECT set_config('pms.ai_write_version','0029',true)");
     if (scope.integrationReady) await tx.query("SELECT set_config('pms.integration_write_version','0028',true)");
     if (scope.supportReady) await tx.query("SELECT set_config('pms.support_write_version','0027',true)");

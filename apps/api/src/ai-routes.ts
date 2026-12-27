@@ -14,7 +14,7 @@ export function registerAIRoutes(router:Router,db:Database,wrap:Wrap,body:(r:Req
  function admin<T>(req:Request,fn:(tx:PoolClient,s:Scope)=>Promise<T>){
   const write=req.method==='POST',b=write?body(req):req.query;
   if(b.role!=='admin')throw new IdentityError(403,'STORE_ADMIN_REQUIRED');
-  return access(req,write?choiceVersion(b.selectionVersion):selected(req),s=>asStoreAdmin(db,s,tx=>fn(tx,s)),['admin'],uid(req.params.p),403);
+  return access(req,write?choiceVersion(b.selectionVersion):selected(req),s=>asStoreAdmin(db,s,async tx=>{if(s.recoveryReady)await tx.query("SELECT set_config('pms.recovery_write_version','0030',true)");return fn(tx,s);}),['admin'],uid(req.params.p),403);
  }
  function permitted<T>(req:Request,fn:(tx:PoolClient,s:Scope)=>Promise<T>){
   const write=req.method==='POST',b=write?body(req):req.query;
@@ -22,6 +22,7 @@ export function registerAIRoutes(router:Router,db:Database,wrap:Wrap,body:(r:Req
   return access(req,write?choiceVersion(b.selectionVersion):selected(req),s=>withEmployeeScope(db,s,async(tx,roles)=>{
    if(!s.activeRole||!useRoles.includes(s.activeRole as typeof useRoles[number])||!roles.includes(s.activeRole))throw new IdentityError(403,'AI_SCOPE_DENIED');
    await tx.query("SELECT set_config('pms.active_role',$1,true)",[s.activeRole]);
+   if(s.recoveryReady)await tx.query("SELECT set_config('pms.recovery_write_version','0030',true)");
    return fn(tx,s);
   }),useRoles,uid(req.params.p),403);
  }
