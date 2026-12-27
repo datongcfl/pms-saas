@@ -10,6 +10,8 @@
   "scripts": {
     "lint": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.web.json",
     "build": "tsc -p tsconfig.server.json && vite build",
+    "build:desk": "tsc -p tsconfig.server.json --outDir dist/desk/server && vite build --config vite.desk.config.ts",
+    "start:desk": "node dist/desk/server/apps/api/src/main.js",
     "start": "node dist/server/apps/api/src/main.js",
     "start:worker": "node dist/server/apps/worker/src/main.js",
     "db:migrate": "node dist/server/db/migrate.js up",
