@@ -18,7 +18,6 @@ export function B09Frontdesk({ view, role, day, refresh=0, onOpen }: { view: Ide
     {read.data && <>
       <p data-testid="b09-counts"><b>今日入住 {read.data.arrivalsCount} 笔</b> · <b>今日退房 {read.data.departuresCount} 笔</b></p>
       <p data-testid="b09-unsettled-counts">在住未结账 {read.data.activeTotal} 单 · 已退房待退款 {read.data.pendingRefundTotal} 单</p>
-      <p><small>入住按到店日、退房按结账营业日统计；在住未结账不等于欠费。已退房待退款仅是调减后的待处理金额，不代表已退款。</small></p>
       {read.data.unsettledTruncated && <p role="status" data-testid="b09-unsettled-truncated">仅显示前 {read.data.unsettled.length} 条，共 {read.data.unsettledTotal} 条待处理订单（待退款优先）。</p>}
       {read.data.unsettled.length === 0 ? <p data-testid="b09-unsettled-empty">暂无未结清订单。</p> : <ul data-testid="b09-unsettled-list">
         {read.data.unsettled.map(row => <li key={row.reservationId} data-testid={'b09-order-'+row.reservationId}>

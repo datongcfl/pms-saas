@@ -137,7 +137,7 @@ function Manage({property,selectionVersion,role,open}:Props&{open:boolean}){
  <p>门店：{property.display_name} · {property.property_id} · {role==='admin'?'本店管理员':'本店经理（需独立授权）'}</p>
  <p>仅本店归档、完整性校验与退出保留准备。不提供生产恢复切换、真实退出、删除或外发；隔离恢复需另行核验。正式客户数据下载尚未开放；仅合成隔离演练导出。</p>
  {notice&&<p role="status">{notice}</p>}{error?<p role="alert">{error}</p>:!data&&<p role="status">正在核对本店归档…</p>}
- {ready&&data&&<>{role==='admin'&&<section aria-label="本店经理独立授权"><h3>本店经理独立授权</h3><p>仅当前合法经理，获独立授权方可办理本店归档及退出准备；经理不能自行授权。</p>
+ {ready&&data&&<>{role==='admin'&&<section aria-label="本店经理独立授权"><h3>本店经理独立授权</h3>
  {!data.staff.length?<p>暂无可授权经理。</p>:<ul className="s05-archives">{data.staff.map(user=>{const grant=data.grants.find(g=>g.userId===user.user_id),active=grant?.status==='active';return <li key={user.user_id}><strong>{user.account_name}</strong> · {active?'已授权':'未授权'}<br/>
  <button type="button" disabled={busy||!!retry||!!decision} onClick={()=>stage({kind:'grant',user,enabled:!active,expectedVersion:grant?.version??0})}>{active?'撤销独立授权':'授予独立授权'}</button></li>;})}</ul>}</section>}<p>退出准备：{data.exitState==='retention_pending'?'已记录保留准备，尚未正式退出':'未确认'}</p>
  <div className="s05-actions"><button type="button" disabled={busy||!!retry||!!decision} onClick={()=>stage({kind:'create',archiveKind:'backup'})}>生成单店备份包</button>

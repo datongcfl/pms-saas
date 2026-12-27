@@ -68,12 +68,10 @@ export function OrderInvoice({view,id,refreshEpoch,onDirty}:{view:IdentityView,i
     {read.error&&<button onClick={()=>setRefresh(v=>v+1)}>重新读取开票记录</button>}</section>;
   const checking=read.pending||!!read.error||!!stale||verifying;
   return <section aria-label="原单开票记录" className="c09-op-card"><h3>开票记录</h3>
-    <p>只记录人工核对的结果，不开具发票，不影响账款。</p>
     <p role="status">{read.data.status==='issued'?'已开票，请勿重复索票。':read.data.status==='not_issued'?'已记录：未开票。':'尚未记录，不能据此判断是否已开票。'}</p>
     {read.data.action==='correct'&&<p>已更正人工标记：{read.data.correctionReason}</p>}
     {read.data.history&&<details><summary>人工标记历史</summary>
       <ol>{read.data.history.map(h=><li key={h.revision}>版本 {h.revision} · {h.action==='correct'?'误标更正':h.status==='issued'?'登记已开':'登记未开'} · {new Date(h.recordedAt).toLocaleString()} · 经办人 {h.actorId}{h.correctionReason&&<> · {h.correctionReason}</>}</li>)}</ol>
-      {read.data.historyTruncated&&<p>此处显示最近 50 次，完整原记录仍保留。</p>}
     </details>}
     {notice&&<p role="status">{notice}</p>}
     {(read.pending||read.error||verifying)&&<p role="status">{read.error||'正在核对开票记录…'}</p>}

@@ -40,10 +40,7 @@ export function StaffPanel({ selectionVersion, view }: { selectionVersion: numbe
   return (
     <section className="c09-staff-card" aria-label="本店员工">
       <div className="c09-staff-head">
-        <div>
-          <h2>本店员工</h2>
-          <small>邀请本店员工、启停账号或调整专项权限</small>
-        </div>
+        <h2>本店员工</h2>
       </div>
       <form className="c09-staff-form" onSubmit={invite}>
         <label>邀请账号 <input name="inviteAccount" value={account} onChange={e => setAccount(e.target.value)} required /></label>

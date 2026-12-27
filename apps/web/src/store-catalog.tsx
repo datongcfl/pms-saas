@@ -92,7 +92,7 @@ function CatalogEditor({view,onDirty,onChange}:Props) {
     finally{running.current=false;if(mounted.current)setBusy(false);}
   }
   return <section data-testid="store-catalog" className="c09-op-stack">
-    <div><strong>{p.display_name}</strong><p>先建楼层和房型，再把房号关联到两者。名称由本店填写，不会自动配置价格。</p></div>
+    <div><strong>{p.display_name}</strong></div>
     <div className="c09-row" aria-label="建档类别">{(Object.keys(labels) as Action[]).map(k=><button type="button" key={k} disabled={occupied&&k!==action} aria-pressed={action===k} onClick={()=>{if(k!==action){if((code||name||floor||type)&&!window.confirm('放弃本次未提交的录入？'))return;reset();setMessage('');setAction(k);}}}>{labels[k]}{data?' · '+(k==='floor.create'?data.floors.length:k==='room_type.create'?data.roomTypes.length:data.rooms.length):''}</button>)}</div>
     <button type="button" disabled={busy} onClick={()=>setTick(v=>v+1)}>刷新本店档案</button>
     <p role="status">{!readable?'不能读取本机操作号，暂不可提交。':message}</p>
@@ -100,7 +100,7 @@ function CatalogEditor({view,onDirty,onChange}:Props) {
     {!data?<p role="status">{readError?'本店档案未能核实，请刷新重试。':'正在读取本店档案…'}</p>:<>
     <form className="c09-op-card" onChange={()=>onDirty(true)} onSubmit={e=>{e.preventDefault();void send();}}>
       <h3>新增{labels[action]}</h3>
-      {!room&&<label>本店编码<input disabled={busy} value={code} onChange={e=>setCode(e.target.value)} maxLength={48} autoComplete="off" required/><small>字母或数字开头，可含短横线和下划线；不区分大小写。</small></label>}
+      {!room&&<label>本店编码<input disabled={busy} value={code} onChange={e=>setCode(e.target.value)} maxLength={48} autoComplete="off" required/></label>}
       <label>{room?'实体房号':'显示名称'}<input disabled={busy} value={name} onChange={e=>setName(e.target.value)} maxLength={room?40:80} required autoComplete="off"/></label>
       {room&&<>{!data.floors.length||!data.roomTypes.length?<p>请先创建至少一个楼层和一个房型。</p>:null}
         <label>所属楼层<select disabled={busy} value={floor} onChange={e=>setFloor(e.target.value)}><option value="">请选择</option>{data.floors.map(v=><option key={v.id} value={v.id}>{v.display_name}（{v.code}）</option>)}</select></label>

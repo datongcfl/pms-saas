@@ -65,7 +65,6 @@ function SupportForm({property,selectionVersion}:Props){
  }
  return <section aria-label="本店客服授权" className="s02-work"><header className="s01-heading"><h2>本店客服授权</h2><button type="button" onClick={reload} disabled={busy}>刷新授权与记录</button></header>
  <p>当前门店：{property.display_name} · {scope.propertyId}</p>
- <p>仅授权指定客服查看本店的房间数量，不开放订单、财务或业务操作。可随时撤销。</p>
  {pending&&<p role="status">待核对操作号：{pending.id}。请先刷新记录；未确认时只能用原号办理同一事项。</p>}
  {ready&&!choice&&pending?.event!=='revoked'&&<form onSubmit={stage}>
  <label>客服编号<input value={enter} autoComplete="off" onChange={e=>{setEnter(e.target.value);setLookup('');setInfo('');}}/></label>

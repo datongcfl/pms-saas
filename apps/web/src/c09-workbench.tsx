@@ -436,7 +436,6 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
           </>}
           {tab==='calendar'&&<div className="c09-row" aria-label="排房区间">{([7,30] as const).map(n=><button type="button" key={n} data-testid={'c09-calendar-'+n} aria-pressed={n===span} onClick={()=>setSpan(n)}>{n} 天</button>)}</div>}
           {latest&&day&&tab==='calendar'&&<>
-            <p><small>甘特视图 · 退房日不占当晚；本表可横向滚动。余房按单晚可预订库存统计，不等于立即可入住或多晚可连住。待排订单已占库存，请勿重复扣减。 今日待扫仅标当日，未来可核价不等于现在可入住。</small></p>
             <div className="c09-table-scroll c10-gantt" tabIndex={0} aria-label={span+'天排房表'}>
               <table><thead><tr><th scope="col">房号</th>{visibleDays.map(d=><th key={d} scope="col" data-today={d===day}>{displayDate(d)}</th>)}</tr>
                 {canOperate&&latest.calendarCounts&&<tr className="calendar-property-stock" data-testid="calendar-property-stock"><th scope="row">全店余房</th>{latest.calendarCounts.available.map((n,i)=><td key={visibleDays[i]} aria-label={visibleDays[i]+' 全店余房 '+n+' 间'}>{n}</td>)}</tr>}
@@ -517,7 +516,7 @@ function InitializeDay({view,onChange}:{view:IdentityView;onChange:()=>void}){
 }
 function Cleaning({view,task,allowed,b03,onChange}:{view:IdentityView;b03:boolean;task:Board['cleaningOrders'][number];allowed:boolean;onChange:()=>void}){
   const action=useC09Command(view,onChange);
-  return <section className="c09-note"><h3>清扫确认</h3><p><small>确认只解除空脏限制，不代办入住；接续订单仍需核对房态和占用。</small></p>
+  return <section className="c09-note"><h3>清扫确认</h3>
     <button type="button" data-testid={'c09-clean-'+task.id} disabled={!allowed||action.busy||!!action.pending}
       onClick={()=>void action.submit('/cleaning-orders/'+encodeURIComponent(task.id)+'/confirm','cleaning.confirm',b03?{role:view.selected?.roles[0]}:{})}>确认已清扫</button>
     {!allowed&&<p><small>当前岗位未获本店清扫确认权限。</small></p>}
@@ -538,8 +537,7 @@ function HistoryPanel({url,search,onOpen}:{url:string;search:string;onOpen:(orde
   },[url,cursor,retry]);
   return <section data-testid="c09-history-list" aria-label="历史订单列表">
     {error?<p role="status">{plainError} <button type="button" onClick={()=>setRetry(n=>n+1)}>重试</button></p>:!page?<p role="status">正在读取历史订单…</p>:
-      <><small>按页查询；搜索仅筛选当前页。首页不会载入历史订单。</small>
-      <OrderResults title="本页历史" orders={page.reservations.filter(o=>!search||[o.id,o.channel_order_no,o.channel].some(v=>v?.toLowerCase().includes(search)))} onOpen={onOpen}/>
+      <><OrderResults title="本页历史" orders={page.reservations.filter(o=>!search||[o.id,o.channel_order_no,o.channel].some(v=>v?.toLowerCase().includes(search)))} onOpen={onOpen}/>
       <div className="c09-row">{cursor&&<button type="button" onClick={()=>setCursor(null)}>回到第一页</button>}<button type="button" data-testid="c09-history-next" disabled={!page.nextCursor} onClick={()=>setCursor(page.nextCursor)}>下一页</button></div></>}
   </section>;
 }
@@ -555,7 +553,6 @@ function OwnerSummary({url}:{url:string}){
     return()=>controller.abort();
   },[url]);
   return <section data-testid="c09-owner-summary" aria-label="本客户门店只读汇总">
-    <p><small>仅汇总本客户内本人已获管理权限的门店。实收按各店当前营业日外部流水净额统计。</small></p>
     {error?<p role="status">{plainError}</p>:!data?<p role="status">正在读取…</p>:
       <div className="c09-grid">{data.map(s=><section className="c09-note" key={s.propertyId}><h3>{s.displayName}</h3>
         <small>营业日 {s.businessDay??'未初始化'}</small><p>房间 {s.roomCount} · 在住 {s.occupied} · 待扫 {s.dirty}</p>

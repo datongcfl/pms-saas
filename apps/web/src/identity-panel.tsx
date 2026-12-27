@@ -120,7 +120,6 @@ export function IdentityPanel() {
     <form aria-label="领取员工邀请" onSubmit={event => void claim(event, false)}>
       <label>邀请码 <input name="code" autoComplete="off" required /></label>
       <label>新账号密码 <input type="password" name="password" autoComplete="new-password" /></label>
-      <p>已有账号须以对应账号登录后领取，不替换密码。</p>
       <button disabled={busy} type="submit">领取邀请</button>
     </form>
   </details>;

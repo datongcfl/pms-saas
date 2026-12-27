@@ -54,12 +54,11 @@ function Operating({view,role,range,scope,revision,onScopeChanged}:{view:Identit
   if(state.key!==key)return <p role="status">正在读取已夜审记录…</p>;
   if(state.error||!state.data)return <p role="alert">没有取得当前范围的完整响应。请重新查询，不以零代替。</p>;
   const data=state.data;
-  return <div data-testid="b06-result"><h3 className="b06-caption">{data.from} 至 {data.to} · {data.stores.length} 家门店</h3>{scope==='group'&&<p><small>仅含本客户内已授予你管理权限的门店。</small></p>}
+  return <div data-testid="b06-result"><h3 className="b06-caption">{data.from} 至 {data.to} · {data.stores.length} 家门店</h3>
     <section data-testid="b06-total"><h3>{data.complete?'已结汇总':'已结可比部分小计'}</h3>
       {!data.complete&&<p className="b06-warning">有营业日未结或缺历史快照，以下不是所选区间的完整业绩。</p>}
       <Totals value={data.totals}/></section>
     <details><summary>指标怎么算？</summary><p>出租率＝正价已售过夜房晚 ÷ 可售房晚；平均房价＝过夜房费 ÷ 正价已售过夜房晚；每可售房收益＝过夜房费 ÷ 可售房晚。跨店先加分子、分母，再计算；分母为零不报百分比或均价。押金、渠道回款不是房费收入。未夜审或缺历史快照的营业日不参与小计。停用、维修分别统计；已售后封修仍计入当日可售。</p></details>
-    <p className="b06-swipe"><small>左右滑动表格可查看全部指标。</small></p>
     <div data-testid="b06-days">{data.stores.map(store=><StoreDays store={store} key={store.propertyId}/>)}</div></div>;
 }
 

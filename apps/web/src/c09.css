@@ -322,9 +322,12 @@ body{background:var(--c09-paper);color:var(--c09-ink);
 .c09-nav-brand-text{min-width:0;display:grid;gap:1px}
 .c09-nav-brand-text strong{font-size:14px;line-height:1.25;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .c09-nav-scope{margin:0;font-size:12.5px;line-height:1.35;color:var(--c09-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.c09-nav-groups{flex:1 1 auto;min-height:0;overflow-y:auto;padding:12px 10px;gap:14px}
-.c09-nav-footer{flex:0 0 auto;padding:10px;border-top:1px solid var(--c09-line);display:grid;gap:8px;background:var(--c10-rail)}
-.c09-nav-account-card{background:rgba(255,255,255,.92);border:1px solid var(--c09-line);border-radius:12px;padding:8px;display:grid;gap:7px;min-width:0}
+.c09-nav-groups{flex:1 1 auto;min-height:0;overflow-y:auto;scrollbar-width:none;padding:10px 12px;gap:10px}
+.c09-nav-groups::-webkit-scrollbar{display:none}
+.c09-nav-title{padding:0 8px 3px}
+.pms-app .c09-nav-item{min-height:35px;padding:5px 8px;gap:9px;border-radius:10px}
+.c09-nav-footer{flex:0 0 auto;padding:10px 12px;border-top:1px solid var(--c09-line);display:grid;gap:8px;background:var(--c10-rail)}
+.c09-nav-account-card{width:100%;background:rgba(255,255,255,.92);border:1px solid var(--c09-line);border-radius:12px;padding:8px;display:grid;gap:7px;min-width:0}
 .c09-nav-footer .c09-stores{padding:0;background:transparent;border:0;display:grid;gap:4px}
 .c09-nav-footer .c09-stores small{margin:0;font-size:12.5px;color:var(--c09-muted)}
 .c09-store-pills{display:flex;flex-wrap:wrap;gap:4px}
@@ -336,6 +339,7 @@ body{background:var(--c09-paper);color:var(--c09-ink);
 .pms-app .c09-nav-signout{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;min-height:34px;padding:5px 10px;border-radius:10px;font-size:12.5px;color:var(--c09-muted);background:var(--c09-white)}
 .pms-app .c09-nav-signout:hover{color:var(--c09-ink)}
 .c09-layout[data-nav-collapsed=true] .c09-nav-account-card{display:none}
+.c09-layout[data-nav-collapsed=true] .c09-nav-groups{padding:10px 8px}
 .c09-layout[data-nav-collapsed=true] .c09-nav-footer{padding:10px 8px}
 .pms-app .c09-layout[data-nav-collapsed=true] .c09-nav-signout{padding-inline:0}
 .c09-queue{padding:0}

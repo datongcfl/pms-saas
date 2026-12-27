@@ -143,7 +143,6 @@ function Manage({property,selectionVersion,role,open,onRooms}:Props&{open:boolea
  return <section className="s04-panel" aria-label="本店模型治理">
  <header className="s04-heading"><h2>AI 管家与模型</h2><button type="button" disabled={busy} onClick={reload}>刷新模型状态</button></header>
  <p>门店：{property.display_name} · {property.property_id} · {admin?'本店管理员':role==='manager'?'本店值班经理':'本店前台'}</p>
- <p>仅本地合成模型验证，无真实模型外发、无自动写入。人工营业独立运行。每 3 秒复核，超过 5 秒未能确认则隐藏旧结果。</p>
  {notice&&<p role="status">{notice}</p>}
  {error?<p role="alert">{error}</p>:!data&&<p role="status">正在核对本店模型及用量…</p>}
  {data&&<>
@@ -157,8 +156,7 @@ function Manage({property,selectionVersion,role,open,onRooms}:Props&{open:boolea
  <button type="submit" disabled={busy||!limitValid(limit)}>核对模型配置</button></form>}
  {confirm&&!retry&&<section className="s04-confirm" aria-label="核对模型配置"><h3>确认模型配置</h3><p>{property.display_name}：{confirm.enabled?'启用本地模拟模型':'关闭模型'}，每日额度 {confirm.dailyLimit} 次。仅限本店合成任务。</p><div className="s04-actions"><button type="button" disabled={busy} onClick={()=>void submit('config')}>确认保存模型配置</button><button type="button" disabled={busy} onClick={()=>setConfirm(null)}>返回</button></div></section>}</>}
  <section aria-label="模拟 AI 管家"><h3>模拟 AI 管家</h3>
- <button type="button" onClick={onRooms}>当前房态（人工查看，不发送给模型）</button><p>此入口回到已有今日房态工作台，按当前岗位权限显示。下面的模拟任务仅提供操作帮助，不查询或上传实际房务数据。</p>
- <p>只允许结构化模拟任务。不采集住客输入、不推送、不发起或自动执行业务命令。</p>
+ <button type="button" onClick={onRooms}>当前房态（人工查看，不发送给模型）</button>
  <label>模拟任务<select value={action} disabled={!canAsk||busy||!!confirm||!!retry} onChange={e=>setAction(e.target.value as Action)}>{actions.map(a=><option key={a} value={a}>{actionLabel[a]}</option>)}</select></label>
  <div className="s04-actions"><button type="button" disabled={!canAsk||busy||!!confirm||!!retry} onClick={()=>void submit('ask')}>提交模拟任务</button><button type="button" onClick={clearContext} disabled={busy||!!retry}>清空模拟上下文</button></div>
  {!canAsk&&<p role="status">{!data.status.enabled?'模型关闭。':!data.status.configured?'没有可用的模拟模型。':'当日可用额度不足。'}人工营业照常。</p>}
