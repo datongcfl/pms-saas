@@ -57,7 +57,7 @@ export function previewReport(log,sha){
 export function previewStages(log){
  if(!log)return [];
  if(forbidden.test(log))reject();
- const allowed=/^PREVIEW_STAGE (archive|dependencies|build|initdb|pg-start|lab|bootstrap-db|migrate|provision|api-ready|worker-ready|employee-api|platform-api|browser-login|ready|lab-timeout|service-stop|service-stopped|pg-stop|cleanup|cleanup-done)$/;
+ const allowed=/^PREVIEW_STAGE (archive|dependencies|build|initdb|pg-start|pg-start-success|pg-start-exit|pg-start-timeout|pg-start-error|pg-start-unconfirmed|lab|bootstrap-db|migrate|provision|api-ready|worker-ready|employee-api|platform-api|browser-login|ready|lab-timeout|service-stop|service-stopped|pg-stop|pg-stop-success|pg-stop-exit|pg-stop-timeout|pg-stop-error|pg-stop-unconfirmed|cleanup|cleanup-done)$/;
  return log.split(/\r?\n/).flatMap(line=>{const m=allowed.exec(line);return m?[m[1]]:[];});
 }
 function browserMetrics(o){
@@ -112,7 +112,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   if(stages){let trace=null;try{trace=source(stages);}catch(e){if(e.code!=='ENOENT')throw e;}result.previewStages=previewStages(trace);}
   let b=null;try{b=source(browser);}catch(e){if(e.code!=='ENOENT')throw e;}
   if(b!=null){if(forbidden.test(b))reject();const metrics=browserMetrics(JSON.parse(b));if(JSON.stringify(metrics)!==JSON.stringify(result.browserCapacity))reject();}
-  result.complete=result.complete&&result.preview!==null&&(!stages||result.previewStages.at(-1)==='cleanup-done'&&result.previewStages.includes('service-stopped')&&!result.previewStages.includes('lab-timeout'))&&b!=null&&result.maintenance.length===2&&result.maintenanceControls.length===2
+  result.complete=result.complete&&result.preview!==null&&(!stages||result.previewStages.at(-1)==='cleanup-done'&&result.previewStages.includes('service-stopped')&&result.previewStages.includes('pg-start-success')&&result.previewStages.includes('pg-stop-success')&&!result.previewStages.includes('lab-timeout'))&&b!=null&&result.maintenance.length===2&&result.maintenanceControls.length===2
     &&result.recovery.length===6&&['0030','0031'].every(schema=>['fullRestore','propertyRestore','rotateWorker'].every(type=>result.recovery.some(x=>x.schema===schema&&x.type===type)));
   mkdirSync(out,{mode:0o700});writeFileSync(join(out,'summary.json'),JSON.stringify(result,null,2)+'\n',{flag:'wx',mode:0o600});
   if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,'safe=1\n');

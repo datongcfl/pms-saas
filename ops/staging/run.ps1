@@ -17,13 +17,16 @@ try {
   $sha=(& git rev-parse --verify "$Candidate^{commit}"); if ($sha -cne $Candidate){throw 'Expected a complete checked-in commit'}
   $tree=(& git rev-parse "$sha^{tree}")
   & node -e 'if(process.versions.node.split(".")[0]!=="24")process.exit(1)'
-  if ((& initdb --version) -notmatch ' 17\.') {throw 'PostgreSQL 17 binaries must be on PATH'}
+  $initdb=(Get-Command initdb.exe -CommandType Application).Source
+  $pgctl=Join-Path ([IO.Path]::GetDirectoryName($initdb)) 'pg_ctl.exe'
+  if (-not (Test-Path -LiteralPath $pgctl)) {throw 'Matching pg_ctl.exe required'}
+  if ((& $initdb --version) -notmatch ' 17\.') {throw 'PostgreSQL 17 binaries must be on PATH'}
   $dir=Join-Path ([IO.Path]::GetTempPath()) ('pms-s06-preview-'+[guid]::NewGuid().ToString('N'))
   [IO.Directory]::CreateDirectory($dir) | Out-Null
   # Restrict inheritance before writing any credential; CI console never receives its content.
   $sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   & icacls.exe $dir '/inheritance:r' '/grant:r' ("*"+$sid+':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' | Out-Null
-  $src=Join-Path $dir src; $data=Join-Path $dir pg; $started=$false; $junction=$null
+  $src=Join-Path $dir src; $data=Join-Path $dir pg; $started=$false; $junction=$null; $uncertain=$false; $startFailed=$false
   try {
     New-Item -ItemType Directory -Path $src | Out-Null
     $archive=Join-Path $dir source.tar
@@ -45,20 +48,21 @@ try {
       $file=Join-Path $dir 'bootstrap-password'
       [IO.File]::WriteAllText($file,[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant())
       Write-PreviewStage 'initdb'
-      & initdb -D $data -U preview_bootstrap -A scram-sha-256 --no-locale -E UTF8 "--pwfile=$file" | Out-Null
+      & $initdb -D $data -U preview_bootstrap -A scram-sha-256 --no-locale -E UTF8 "--pwfile=$file" | Out-Null
       $listener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,0)
       $listener.Start(); try {$port=$listener.LocalEndpoint.Port} finally {$listener.Stop()}
       Write-PreviewStage 'pg-start'
-      & pg_ctl -w -t 60 -D $data -l (Join-Path $dir 'postgres.log') -o "-h 127.0.0.1 -p $port" start | Out-Null
+      try { & node ops/staging/pgctl.mjs $pgctl (Join-Path $dir 'pgctl.log') pg-start -D $data -l (Join-Path $dir 'postgres.log') -o "-h 127.0.0.1 -p $port" -w -t 60 start } catch { $startFailed=$true; if ($LASTEXITCODE -eq 2) {$uncertain=$true}; throw }
       $started=$true
       Write-PreviewStage 'lab'
       & node ops/staging/lab.mjs $dir "$port" $sha $tree
     } finally {Pop-Location}
   } finally {
+    if ($uncertain) {throw 'pg_ctl exit unconfirmed; private directory retained; do not remove running data'}
     if ($started -or (Test-Path (Join-Path $data 'postmaster.pid'))) {
       Write-PreviewStage 'pg-stop'
-      & pg_ctl -w -t 60 -D $data -m fast stop | Out-Null
-    }
+      & node (Join-Path $src 'ops/staging/pgctl.mjs') $pgctl (Join-Path $dir 'pgctl.log') pg-stop -D $data -m fast -w -t 60 stop
+    } elseif ($startFailed) {throw 'Postmaster state unconfirmed after failed start; private directory retained'}
     Write-PreviewStage 'cleanup'
     # Unlink the junction itself, never recurse into the trusted checkout's dependencies.
     if ($junction -and (Test-Path -LiteralPath $junction)) {[IO.Directory]::Delete($junction)}
