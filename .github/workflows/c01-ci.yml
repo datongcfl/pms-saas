@@ -2442,7 +2442,7 @@ jobs:
           S06_TAP: ${{ runner.temp }}/pms-s06-win-text/S06.tap
           S06_BROWSER: ${{ runner.temp }}/s06-capacity-browser-private.json
           S06_PREVIEW: ${{ runner.temp }}/s06-preview-private.log
-          PMS_PREVIEW_STAGE: ${{ runner.temp }}/s06-preview-stage-private.log
+          S06_PREVIEW_STAGE: ${{ runner.temp }}/s06-preview-stage-private.log
           S06_CAP: ${{ runner.temp }}/s06-capacity-private.json
           S06_OUT: ${{ runner.temp }}/s06-safe
         run: |

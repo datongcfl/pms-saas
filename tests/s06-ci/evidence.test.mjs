@@ -63,3 +63,28 @@ test('Windows preview diagnostics project only exact fixed stages, no arbitrary 
  assert.deepEqual(previewStages('PREVIEW_STAGE pg-start\nPREVIEW_STAGE browser-login\nPREVIEW_STAGE unsafe-data\nPREVIEW_STAGE ready arbitrary-user-text\nPREVIEW_STAGE lab-timeout\n'),['pg-start','browser-login','lab-timeout']);
  assert.throws(()=>previewStages('postgres://agent:dummy@localhost'));
 });
+
+test('Windows workflow supplies the stage path to CLI even when the smoke times out',async()=>{
+ const {readFileSync,writeFileSync,mkdtempSync,rmSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const {spawnSync}=await import('node:child_process');
+ const workflow=readFileSync(new URL('../../.github/workflows/c01-ci.yml',import.meta.url),'utf8');
+ const windows=workflow.slice(workflow.indexOf('\n  windows-s06:'));
+ const stagesEnv=/^\s+S06_PREVIEW_STAGE: (.+)$/m.exec(windows)?.[1];
+ const producer=/^\s+PMS_PREVIEW_STAGE_FILE: (.+)$/m.exec(windows)?.[1];
+ assert.ok(stagesEnv&&producer,'Windows producer and projection must both specify the stage path');
+ assert.equal(stagesEnv,producer);
+ assert.match(windows,/node scripts\/s06-ci-evidence\.mjs [^\n]+ "\$S06_PREVIEW_STAGE"\s*$/m);
+ const dir=mkdtempSync(join(tmpdir(),'s06 projection '));
+ try{
+  const tap=join(dir,'test.tap'),cap=join(dir,'missing-cap.json'),out=join(dir,'out'),preview=join(dir,'missing-preview.log'),browser=join(dir,'missing-browser.json'),stage=join(dir,'stage trace.log');
+  writeFileSync(tap,counts(false));writeFileSync(stage,'PREVIEW_STAGE archive\nPREVIEW_STAGE initdb\nPREVIEW_STAGE private-payload\n');
+  const result=spawnSync(process.execPath,['scripts/s06-ci-evidence.mjs',tap,cap,out,sha,preview,browser,stage],{cwd:new URL('../../',import.meta.url),encoding:'utf8'});
+  assert.equal(result.status,1,'missing preview and failed suite may not certify');
+  const evidence=JSON.parse(readFileSync(join(out,'summary.json'),'utf8'));
+  assert.equal(evidence.complete,false);assert.equal(evidence.preview,null);
+  assert.deepEqual(evidence.previewStages,['archive','initdb']);
+  assert.ok(!JSON.stringify(evidence).includes('private-payload'));
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
