@@ -75,8 +75,9 @@ function commandInput(b:Record<string,unknown>){
  return {action,expectedVersion:b.expectedVersion,reference:b.reference,validUntil:valid,graceUntil:grace,
   ...(action==='limits'?{maxProperties:qty(b.maxProperties),maxRooms:qty(b.maxRooms)}:{})};
 }
-export function changeSubscription(db:Database,token:unknown,id:string,operationId:string,b:Record<string,unknown>,supportReady=false,integrationReady=false,aiReady=false){
+export function changeSubscription(db:Database,token:unknown,id:string,operationId:string,b:Record<string,unknown>,supportReady=false,integrationReady=false,aiReady=false,recoveryReady=false){
  return asPlatform(db,token,async(tx,actorId)=>{
+  if(recoveryReady) await tx.query("SELECT set_config('pms.recovery_write_version','0030',true)");
   if(aiReady) await tx.query("SELECT set_config('pms.ai_write_version','0029',true)");
   if(integrationReady) await tx.query("SELECT set_config('pms.integration_write_version','0028',true)");
   if(supportReady) await tx.query("SELECT set_config('pms.support_write_version','0027',true)");

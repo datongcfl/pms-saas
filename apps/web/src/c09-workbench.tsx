@@ -1,3 +1,4 @@
+import {PropertyRecovery} from './s05-property.js';
 import {PropertyAI} from './s04-property.js';
 import {PropertyIntegrations} from "./s03-property.js";
 import {PropertySupport} from "./s02-property.js";
@@ -37,7 +38,7 @@ type Role = 'frontdesk'|'manager'|'admin'|'housekeeping';
 type Block = {roomId:string;begin:string;end:string;kind:'reserved'|'occupied'|'maintenance'|'cleaning';reservationId?:string};
 interface Board {
   tenantId:string;propertyId:string;businessDay:string|null;begin:string|null;days:number;role:Role;
-  canConfirmClean:boolean;version:string;s04?:true;s03?:true;s02?:true;s01?:true;b01?:true;b02?:true;b03?:true;b04?:true;b05?:true;b06?:true;b07?:true;invoiceNotes?:true;paymentMethodsV2?:true;faults?:B03Fault[];
+  canConfirmClean:boolean;version:string;s05?:true;s04?:true;s03?:true;s02?:true;s01?:true;b01?:true;b02?:true;b03?:true;b04?:true;b05?:true;b06?:true;b07?:true;invoiceNotes?:true;paymentMethodsV2?:true;faults?:B03Fault[];
   floors:{id:string;code:string;display_name:string}[];
   roomTypes:{id:string;code:string;display_name:string}[];
   rooms:Room[];reservations?:Order[];
@@ -341,6 +342,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
       </select></label>}
     </div>
     {board?.s01===true&&<PropertyService tenantId={property.tenant_id} propertyId={property.property_id} selectionVersion={view.selectionVersion} role={role}/>}
+    {(role==="admin"||role==="manager")&&board?.s05===true&&<PropertyRecovery key={view.id+":"+property.tenant_id+":"+property.property_id+":"+view.selectionVersion+":"+role} property={property} selectionVersion={view.selectionVersion} role={role}/>}
     {role!=="housekeeping"&&board?.s04===true&&<PropertyAI key={view.id+":"+property.tenant_id+":"+property.property_id+":"+view.selectionVersion} property={property} selectionVersion={view.selectionVersion} role={role} onRooms={()=>{setTab('today');setFilter('all');}}/>}
     {role==="admin"&&latest?.s03===true&&<PropertyIntegrations key={view.id+":"+property.property_id+":"+view.selectionVersion} property={property} selectionVersion={view.selectionVersion} rooms={latest.rooms}/>}
     {role==="admin"&&latest?.s02===true&&<PropertySupport property={property} selectionVersion={view.selectionVersion}/>}
