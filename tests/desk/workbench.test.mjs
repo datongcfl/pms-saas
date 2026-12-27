@@ -5,7 +5,8 @@ import {chromium} from 'playwright';
 import {clerkPass} from '../integration-s01/platform-fixture.mjs';
 import {day, last, hotel, makeFixture, ok} from '../integration-2b1/helpers.mjs';
 
-test('desk: cancel keeps the draft, two-night reservation opens the original, offline guide works without board', {timeout:90000}, async t=>{
+for(const [width,height] of [[1440,900],[1024,768],[390,844]]) {
+ test(`desk ${width}: quote, cancel, book, recover offline, request approval, switch to housekeeping`, {timeout:90000}, async t=>{
   const f=await makeFixture(t,{transport:'http'});
   await f.upgrade('0030');
   const entry=fileURLToPath(new URL('../../dist/desk/server/apps/api/src/main.js',import.meta.url));
@@ -16,9 +17,12 @@ test('desk: cancel keeps the draft, two-night reservation opens the original, of
   ok(await a.post('business-day/initialize',{businessDay:day}));
   const h=await hotel(a);
   await h.room();
+  ok(await a.post('hourly-rules',{roomTypeId:h.type,baseMinutes:90,bufferMinutes:17,graceMinutes:7,cents:7200,revision:null}));
+  await f.root.query("INSERT INTO pms_app.property_roles VALUES ($1,$2,$3,'housekeeping')",
+    [f.S.tenantId,f.S.propertyId,f.actor]);
   const browser=await chromium.launch({executablePath:process.env.PMS_C01_CHROMIUM_BINARY||undefined});
   t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  const page=await browser.newPage({viewport:{width,height}});
   page.setDefaultTimeout(8000);
   const errors=[];
   page.on('pageerror',e=>errors.push(e.name));
@@ -31,7 +35,41 @@ test('desk: cancel keeps the draft, two-night reservation opens the original, of
   await button('7 天').click();
   await page.locator('.calendar').waitFor();
   await page.getByRole('button',{name:/新建预订/}).click();
-  await page.getByLabel('离店日期').fill(last);
+  await page.getByLabel('入住类型').selectOption('hourly');
+  await page.getByLabel('开始时间').fill('23:30');
+  await page.locator('.quote strong').filter({hasText:'¥72'}).waitFor();
+  assert.match(await page.locator('.quote').innerText(),/01:17/);
+  await page.getByLabel('入住类型').selectOption('overnight');
+  await page.getByLabel('离店日期').fill('2027-04-14');
+  await page.locator('.quote').filter({hasText:'缺少门市价 2027-04-13'}).waitFor();
+  assert.equal(await button('确认预订').isEnabled(),false);
+  // Withhold an actual two-night quote, then switch A → B → A. A stale reply
+  // cannot enable booking while the fresh two-night quote is still in flight.
+  const firstQuote=Promise.withResolvers(),secondQuote=Promise.withResolvers();
+  const oldGate=Promise.withResolvers(),newGate=Promise.withResolvers();
+  const oldSent=Promise.withResolvers();
+  let reads=0;
+  const pattern='**/price-preview?**';
+  await page.route(pattern,async route=>{
+    if(new URL(route.request().url()).searchParams.get('end')!==last)return route.continue();
+    const firstRequest=++reads===1;
+    const response=await route.fetch();
+    (firstRequest?firstQuote:secondQuote).resolve();
+    await (firstRequest?oldGate:newGate).promise;
+    await route.fulfill({response});
+    if(firstRequest)oldSent.resolve();
+  });
+  const leave=page.getByLabel('离店日期');
+  await leave.fill(last);
+  await firstQuote.promise;
+  await leave.fill('2027-04-11');
+  await page.locator('.quote strong').filter({hasText:'¥120.50'}).waitFor();
+  await leave.fill(last);
+  await secondQuote.promise;
+  oldGate.resolve();
+  await oldSent.promise;
+  assert.equal(await button('确认预订').isEnabled(),false);
+  newGate.resolve();
   const confirm=button('确认预订');
   await page.locator('.quote strong').filter({hasText:'¥241'}).waitFor();
   const prompt=page.waitForEvent('dialog');
@@ -61,6 +99,18 @@ test('desk: cancel keeps the draft, two-night reservation opens the original, of
   assert.equal(await page.locator('.calendar').count(),0);
   await page.context().setOffline(false);
   await page.locator('.calendar').waitFor();
+  await button('夜审').click();
+  await page.getByTestId('b07-request-audit').click();
+  await page.getByTestId('b07-confirm-request').click();
+  await page.getByRole('status').filter({hasText:'申请已提交，尚未执行业务'}).waitFor();
+  assert.equal(ok(await a.get('workbench',{role:'admin',days:1})).businessDay,day);
+  await page.locator('.top button').filter({hasText:'合成工作台甲店'}).click();
+  await page.locator('.property').filter({hasText:'合成工作台甲店'}).getByRole('button',{name:/客房/}).click();
+  await page.locator('[data-room="101"]').waitFor();
+  assert.equal(await page.getByRole('button',{name:/新建预订/}).count(),0);
+  assert.equal(await page.getByRole('button',{name:/业务审批/}).count(),0);
+  assert.doesNotMatch(await page.locator('body').innerText(),/¥|门市价|确认预订/);
   assert.deepEqual(errors,[]);
   t.diagnostic('Chromium '+browser.version()+' / two desk API processes / PostgreSQL '+(await f.root.query('SHOW server_version')).rows[0].server_version);
 });
+}

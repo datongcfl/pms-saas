@@ -22,7 +22,7 @@ import type {PageProps} from './Board';
 import type {IdentityView} from '../src/identity-client';
 
 function difference(title:string,value:number|null){return title+(value==null?'待核对':value===0?'已平':value>0?'还差 '+money(value):'实收多 '+money(-value));}
-export type TaskProps=PageProps&{onChange:()=>void;onDirty:(v:boolean)=>void;version:number;reset:()=>void;back:()=>void};
+export type TaskProps=PageProps&{approval:string;onChange:()=>void;onDirty:(v:boolean)=>void;version:number;reset:()=>void;back:()=>void};
 function Operations({p,target,close}:{p:TaskProps;target?:Target;close:()=>void}){
  const {view,b,m,onDirty,onChange,version}=p;
  const o=target?.id?m.byId.get(target.id):undefined;
@@ -69,6 +69,7 @@ export function Drawer({p,t,close,done,recovered}:{recovered:()=>void;p:TaskProp
    onCancel={e=>{e.preventDefault();close();}}>
  <div className="drawerTitle"><h2>{t.mode==='book'?'新建预订':t.mode==='service'?'客房服务':'订单办理'} {r?' / '+r.r.room_no:o&&!o.assigned_room_id?' / 待排房':''}</h2>
  <button aria-label="关闭" onClick={close}>×</button></div>
+ {p.approval&&<p className="toast approvalNotice" role="status">{p.approval}</p>}
  <div className="drawerBody" data-step={o?.status==='confirmed'?(o.assigned_room_id?'arrive':'assign'):o?.status==='checked_in'?'stay':undefined}>
  <C09PendingRecovery view={view} onChange={recovered}/>
  {r&&b.role!=='housekeeping'&&<div className="chips">

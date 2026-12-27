@@ -2,7 +2,7 @@ import React,{useState,useEffect,useCallback,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import {identityRequest,identityMessage,roleLabel,ClientIdentityError,type IdentityView,type PropertyItem} from '../src/identity-client';
 import {boundary,beginLogout,publishIdentity,watchBoundary} from '../src/session-boundary';
-import {c09Request,useC09Pending,operationMessage} from '../src/c09-finance';
+import {approvalFeedbackEvent,approvalOutcome,c09ScopeKey,c09Request,useC09Pending,operationMessage} from '../src/c09-finance';
 import {C09PendingRecovery,useC09Read} from '../src/c09-operations';
 import {OfflineGuide} from '../src/c09-offline-guide';
 import {followProperty} from '../src/b07-live';
@@ -90,10 +90,25 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
  const [epoch,bump]=useState(0),[snapshot,setBoard]=useState<Board>(),[error,warn]=useState('');
  const [live,setLive]=useState('connecting'),[busy,wait]=useState(true),[notice,say]=useState('');
  const [dirty,onDirty]=useState(false),[formDirty,form]=useState(false);
+ const [approval,showApproval]=useState('');
+ useEffect(()=>{
+   const notify=(event:Event)=>{
+     const d=(event as CustomEvent).detail;
+     if(!d||d.scope!==c09ScopeKey(view)||d.selection!==view.selectionVersion||d.role!==role)return;
+     if(d.message===''||Object.values(approvalOutcome).includes(d.message))showApproval(d.message);
+   };
+   addEventListener(approvalFeedbackEvent,notify);
+   return ()=>removeEventListener(approvalFeedbackEvent,notify);
+ },[view,role]);
+ useEffect(()=>{
+   if(!approval)return;
+   const timer=setTimeout(()=>showApproval(''),10000);
+   return ()=>clearTimeout(timer);
+ },[approval]);
  const pending=useC09Pending(view);
  const days=page==='排房日历'?range:page==='有效订单'?30:1;
  const reload=useCallback(()=>bump(n=>n+1),[]);
- const changed=useCallback(()=>{reload();say('办理已确认，正在同步房态。');},[reload]);
+ const changed=useCallback(()=>{reload();say('正在同步最新业务记录。');},[reload]);
  useEffect(()=>{if(notice){const timer=setTimeout(()=>say(''),4000);return()=>clearTimeout(timer);}},[notice]);
  const id=property.property_id;
  useEffect(()=>{
@@ -101,7 +116,7 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
   void followProperty({signal:ac.signal,position:{current:undefined},selectionVersion:view.selectionVersion,role,path:'/properties/'+id+'/realtime',
    status:setLive,invalidate:reload,revoked:reset});
   const refresh=()=>{if(!document.hidden)reload();};
-  const offline=()=>{warn('网络中断，房态暂时无法确认。未提交内容已关闭，已发出的操作请先查原操作号。');setBoard(undefined);target(undefined);form(false);onDirty(false);};
+  const offline=()=>{warn('网络中断，房态暂时无法确认。未提交内容已关闭，已发出的操作请先查原操作号。');setBoard(undefined);showApproval('');target(undefined);form(false);onDirty(false);};
   addEventListener('focus',refresh);addEventListener('online',reload);addEventListener('offline',offline);
   const timer=setInterval(refresh,60000);
   return()=>{ac.abort();clearInterval(timer);removeEventListener('focus',refresh);removeEventListener('online',reload);removeEventListener('offline',offline);};
@@ -112,7 +127,7 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
     .then(data=>{if(!ac.signal.aborted&&navigator.onLine){const next=validate(data,view,days);setBoard(next);warn('');}})
     .catch(e=>{
       if(ac.signal.aborted)return;
-      setBoard(undefined);target(undefined);form(false);onDirty(false);
+      setBoard(undefined);showApproval('');target(undefined);form(false);onDirty(false);
       if(e instanceof ClientIdentityError&&[401,403,409].includes(e.status)&&e.code!=='BUSINESS_DAY_UNSET'){reset();return;}
       warn(e instanceof ClientIdentityError&&e.code==='BUSINESS_DAY_UNSET'?'unset':'房态未确认，暂时不能办理业务。'+(e instanceof ClientIdentityError?operationMessage(e):'请检查连接并重试。'));
     }).finally(()=>{if(!ac.signal.aborted)wait(false);});
@@ -125,15 +140,15 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
  function route(next:string,calendarDays?:number){
    if(!leave())return;
    if(calendarDays!==undefined)span(calendarDays);
-   onDirty(false);form(false);target(undefined);setPage(next);say('');}
- function open(x:Target){if(!leave())return;onDirty(false);form(false);target(x);}
+   onDirty(false);form(false);target(undefined);setPage(next);say('');showApproval('');}
+ function open(x:Target){if(!leave())return;onDirty(false);form(false);showApproval('');target(x);}
  function close(){if(!leave())return;form(false);target(undefined);}
  useEffect(()=>{const check=(e:BeforeUnloadEvent)=>{if(dirty||formDirty){e.preventDefault();e.returnValue=true;}};addEventListener('beforeunload',check);return()=>removeEventListener('beforeunload',check);},[dirty,formDirty]);
  const manage=[...(admin?['门店档案','房价设置','员工权限']:[]),...(lead?['数据恢复']:[])];
  const services=['服务状态',...(!clean?['断网指引',...(b?.s04?['门店助手']:[])]:[]),...(admin?['支持授权','应用授权']:[])];
  const nav=clean?[home]:['今日房态','排房日历','有效订单','历史订单','房务中心','未结与待退','交接班',...(lead?['夜审']:[]),'业务审批',...(lead?['经营报表','门店管理']:[])];
  const base=manage.includes(page)?'门店管理':services.includes(page)?'更多服务':page;
- const p=b?{b,view,m:project(b),open,summary,retry:reload,onChange:changed,onDirty,version:epoch,reset,back:()=>route(home)}:null;
+ const p=b?{b,view,approval,m:project(b),open,summary,retry:reload,onChange:changed,onDirty,version:epoch,reset,back:()=>route(home)}:null;
  return <div className="shell"><nav><Logo/>{[...nav,'更多服务','问题反馈'].map(name=><button key={name} aria-current={name===base?'page':undefined} onClick={()=>route(name==='门店管理'?manage[0]:name==='更多服务'?services[0]:name)}><Icon name={name}/>{name}</button>)}<small>门店工作台</small></nav>
  <main><header className="top"><button disabled={!!pending.pending} onClick={()=>{if(leave())pick();}}>{property.display_name}　⌄</button>
  <span>营业日 <strong>{b?.businessDay??'待核对'}</strong></span><div className="grow"/>
@@ -145,6 +160,7 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
  {['今日房态','排房日历'].includes(page)&&<div className="tabs">{[1,7,30].map(n=><button key={n} aria-pressed={n===days} onClick={()=>route(n===1?home:'排房日历',n)}>{n===1?'今日':n+' 天'}</button>)}</div>}
  <div className="grow"/>{!clean&&b&&['今日房态','排房日历','有效订单'].includes(page)&&<button className="primary" onClick={()=>open({mode:'book'})}>＋ 新建预订</button>}</div>
  {['门店管理','更多服务'].includes(base)&&<div className="chips">{(base==='门店管理'?manage:services).map(x=><button key={x} aria-pressed={page===x} onClick={()=>route(x)}>{x}</button>)}</div>}
+ {!t&&approval&&<p className="toast approvalNotice" role="status">{approval}</p>}
  {!t&&<C09PendingRecovery view={view} onChange={reload}/>}
  {sum.error&&<p role="alert">账务概览未确认，请勿依据房卡收款。<button onClick={reload}>重试</button></p>}
  {error==='unset'?<Setup view={view} reload={reload}/>:error?<section className="sheet" role="alert">{error} <button onClick={reload}>重试</button>
@@ -157,7 +173,7 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
  </section>:!p?<p>正在读取本店房态…</p>:
  <>{page==='今日房态'||page==='房务中心'?<Rooms key={page} {...p} service={page==='房务中心'}/>:page==='排房日历'?<Calendar {...p}/>:page==='有效订单'||page==='历史订单'?<Orders key={page} {...p} history={page==='历史订单'}/>:<div className="sheet modules"><Tasks key={page} {...p} page={page}/></div>}
  {t&&<Drawer key={JSON.stringify(t)+recovery} p={{...p,onDirty:form}} recovered={()=>{form(false);renew(i=>i+1);target(undefined);say('已查回原操作成功回执，请核对最新记录。');reload();}} t={t} close={close} done={x=>{target(x);changed();}}/>}</>}
- {notice&&!t&&<div role="status" className="toast">{notice}</div>}
+ {notice&&!approval&&!t&&<div role="status" className="toast">{notice}</div>}
  </div></main></div>
 }
 class SafetyBoundary extends React.Component<React.PropsWithChildren,{failed:boolean}>{
