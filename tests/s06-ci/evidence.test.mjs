@@ -49,3 +49,11 @@ test('capacity topic projection rejects unknown topics and inconsistent counts',
  assert.throws(()=>project(counts(true),JSON.stringify(bad),sha));
  assert.throws(()=>project(counts(true),JSON.stringify({...data,workerAfter:triple({...state,receipts:1,byTopic:{other:{...state,total:1}}})}),sha));
 });
+
+test('rotation failures record only enumerated stage and schema, not arbitrary detail',()=>{
+ const x=project(['# rotation failure schema=0031 stage=password-change',
+ '# rotation failure schema=0031 stage=old-ready private-failure',
+ '# rotation failure schema=0030 stage=private-failure',counts(false)].join('\n'),null,sha);
+ assert.deepEqual(x.rotationFailures,[{schema:'0031',stage:'password-change'}]);
+ assert.ok(!JSON.stringify(x).includes('private-failure'));
+});

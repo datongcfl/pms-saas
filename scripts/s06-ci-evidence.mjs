@@ -61,7 +61,7 @@ function browserMetrics(o){
 }
 export function project(tap,rawCapacity,sha){
  if(typeof sha!=='string'||!/^[a-f\d]{40}$/.test(sha)||typeof tap!=='string'||forbidden.test(tap)||(rawCapacity!=null&&forbidden.test(rawCapacity)))reject();
- const totals={},failed=[],locations=[],runtime=[],recovery=[],sharedReads=[],maintenance=[],maintenanceControls=[];let browserCapacity=null;
+ const totals={},failed=[],locations=[],runtime=[],recovery=[],rotationFailures=[],sharedReads=[],maintenance=[],maintenanceControls=[];let browserCapacity=null;
  for(const line of tap.replace(/^\uFEFF/,'').split(/\r?\n/)){
   const t=/^# (tests|suites|pass|fail|cancelled|skipped|todo) (\d+)$/.exec(line);
   if(t){if(Object.hasOwn(totals,t[1]))reject();totals[t[1]]=integer(Number(t[2]));}
@@ -85,6 +85,8 @@ export function project(tap,rawCapacity,sha){
   if(full)recovery.push({type:'fullRestore',schema:full[5],ms:integer(+full[1]),bytes:integer(+full[2]),tables:integer(+full[3]),rows:integer(+full[4])});
   const property= /^# source schema=(0030|0031); (maintained store stays paused on failure and successful rehearsal, explicit admin resumes; 49 unchanged inert facts \+ attachment bytes; )?inert retry restore \+ ledger check ms=(\d+); two other stores committed exactly 101 and 202 cents during interrupted restore; scoped exit pending and 12050-cent stay closed independently$/.exec(line);
   if(property){if((property[1]==='0031')!==Boolean(property[2]))reject();recovery.push({type:'propertyRestore',schema:property[1],ms:integer(+property[3]),maintainedAndExplicitResume:!!property[2],peerCommittedCents:[101,202]});}
+  const rf=/^# rotation failure schema=(0030|0031) stage=(fixture|upgrade|lab|reject-wrong|old-login|old-ready|password-change|reject-old|new-login|old-stop|old-drain|new-ready|new-stop|new-drain)$/.exec(line);
+  if(rf)rotationFailures.push({schema:rf[1],stage:rf[2]});
   const rotation=/^# schema=(0030|0031); worker old auth denied on new connection, both workers drained naturally, replacement readiness and final zero sessions verified; rotation rehearsal ms=(\d+)$/.exec(line);
   if(rotation)recovery.push({type:'rotateWorker',schema:rotation[1],ms:integer(+rotation[2])});
 
@@ -92,7 +94,7 @@ export function project(tap,rawCapacity,sha){
  if(!Object.hasOwn(totals,'tests')||Object.keys(totals).length!==7)reject();
  const complete=totals.tests>0&&totals.tests===totals.pass&&['fail','cancelled','skipped','todo'].every(k=>totals[k]===0);
  if(complete&&rawCapacity==null)reject();
- return {candidate:sha,complete,totals,failedTestOrdinals:failed,locations,runtime,recovery,sharedReads,maintenance,maintenanceControls,browserCapacity,capacity:rawCapacity==null?null:capacity(JSON.parse(rawCapacity),sha)};
+ return {candidate:sha,complete,totals,failedTestOrdinals:failed,locations,runtime,recovery,rotationFailures,sharedReads,maintenance,maintenanceControls,browserCapacity,capacity:rawCapacity==null?null:capacity(JSON.parse(rawCapacity),sha)};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{

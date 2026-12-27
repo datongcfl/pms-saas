@@ -82,7 +82,7 @@ export function OrderInvoice({view,id,refreshEpoch,onDirty}:{view:IdentityView,i
     {read.data.status==='issued'?<dl><dt>发票抬头</dt><dd>{read.data.title||'未填'}</dd><dt>税号</dt><dd>{read.data.taxNumber||'未填'}</dd><dt>备注</dt><dd>{read.data.note||'未填'}</dd></dl>:
     <InvoiceEditor key={id+':'+read.data.revision+':'+editorEpoch} data={read.data} path={path} view={view} onDirty={markDirty} checking={checking} started={started}
       refresh={reload} saved={()=>saved('已保存本单人工记录。')}/>}
-    {read.data.status==='issued'&&read.data.canCorrect&&<CorrectionEditor permissionRevoked={permissionRevoked} key={id+':'+read.data.revision+':'+editorEpoch} data={read.data} path={path} view={view} onDirty={markDirty} checking={checking} started={started} saved={()=>saved('已更正为未开票；原标记保留。')} refresh={reload}/>}
+    {read.data.status==='issued'&&read.data.canCorrect&&<CorrectionEditor readBlocked={read.pending||!!read.error||!!stale} permissionRevoked={permissionRevoked} key={id+':'+read.data.revision+':'+editorEpoch} data={read.data} path={path} view={view} onDirty={markDirty} checking={checking} started={started} saved={()=>saved('已更正为未开票；原标记保留。')} refresh={reload}/>}
   </section>;
 }
 type EditorProps={data:RecordView,path:string,view:IdentityView,onDirty:(v:boolean)=>void,saved:()=>void,refresh:()=>void,checking:boolean,started:(id:string,command:C09CommandName)=>void};
@@ -99,11 +99,16 @@ function InvoiceEditor({data,path,view,onDirty,saved,refresh,checking,started}:E
   </form>;
 }
 
-function CorrectionEditor({data,path,view,onDirty,saved,refresh,checking,started,permissionRevoked}:EditorProps&{permissionRevoked:boolean}){
+function CorrectionEditor({data,path,view,onDirty,saved,refresh,checking,started,permissionRevoked,readBlocked}:EditorProps&{permissionRevoked:boolean;readBlocked:boolean}){
   const [reason,setReason]=useState('');
-  const command=useC09Command(view,saved),locked=checking||command.busy||!!command.pending;
+  // A background projection check gates the POST, not keystrokes in the
+  // unsent local draft. Disabling a focused textarea blurs it in Chromium,
+  // losing input between the focus and input events. Revocation is read-only
+  // (so the reason can still be copied); a submitted operation freezes edits.
+  const command=useC09Command(view,saved),submitted=command.busy||!!command.pending;
+  const locked=checking||permissionRevoked||submitted;
   return <form onChange={()=>onDirty(true)} onSubmit={e=>{e.preventDefault();if(locked)return;if(window.confirm('确认此前为误标？仅更正本地记录，不作废任何真实发票。'))void command.submit(path+'/correct','invoice.correct',{role:view.selected?.roles[0],revision:data.revision,reason},id=>started(id,'invoice.correct'));}}>
-    <label>误标更正理由<textarea aria-label="误标更正理由" disabled={command.busy||!!command.pending||(locked&&!permissionRevoked)} readOnly={permissionRevoked} required maxLength={300} value={reason} onChange={e=>setReason(e.target.value)}/></label>
+    <label>误标更正理由<textarea aria-label="误标更正理由" disabled={submitted||(readBlocked&&!permissionRevoked)} readOnly={permissionRevoked} required maxLength={300} value={reason} onChange={e=>setReason(e.target.value)}/></label>
     <button disabled={!reason.trim()||locked}>更正为未开票</button>
     <p role="status">{command.message}</p>
     {!!command.message&&!command.busy&&!command.pending&&<button type="button" onClick={()=>{if(window.confirm('放弃当前更正并重读原单？')){onDirty(false);refresh();}}}>重读原单记录</button>}

@@ -47,7 +47,11 @@ export async function lab(f){
  // not send ALTER ROLE ... PASSWORD <plaintext> to the server's statement log.
  async function rotateWorker(role,pass){
   assert.equal(role,'test_2a_worker_'+db.slice(7));assert.match(pass,/^[a-f0-9]{64}$/);
-  const task=exec('psql',['-X','-w','-v','ON_ERROR_STOP=1','-d',db,'-c','\\password '+role],{env:nativeEnv(),timeout:10000,maxBuffer:8192});
+  // PG17 src/common/sprompt.c prefers CONIN$ even when stdin is piped.
+  // Its Windows MSYS compatibility branch explicitly selects stdin/stderr.
+  // Scope that input mode to this one disposable psql; authentication is unchanged.
+  const env=nativeEnv();if(process.platform==='win32')env.OSTYPE='msys';
+  const task=exec('psql',['-X','-w','-v','ON_ERROR_STOP=1','-d',db,'-c','\\password '+role],{env,windowsHide:true,timeout:10000,maxBuffer:8192});
   task.child.stdin.on('error',()=>{});task.child.stdin.end(pass+'\n'+pass+'\n');
   try{const r=await task;return !r.stdout.includes(pass)&&!r.stderr.includes(pass);}catch{return false;}
  }

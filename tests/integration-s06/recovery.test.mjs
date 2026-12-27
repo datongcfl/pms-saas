@@ -152,26 +152,29 @@ test('S06 A14/A15 scoped restore while other properties post, rollback of interr
 test('S06 current 0031 A14/A15 maintained store export + rollback; only inert 0030 facts, other stores receive funds, pause remains until explicit release',{timeout:180000},t=>scopedRestore(t,'0031',true));
 
 async function rotateWorker(t,schema){
- const f=await makeFixture(t,{transport:'http'});await f.upgrade(schema);assert.equal(await version(f.root),schema);
- const l=await lab(f);try{
+ // On a hosted failure, emit a fixed stage only, never subprocess/SQL diagnostics.
+ const check=async(label,fn)=>{try{return await fn();}catch{t.diagnostic('rotation failure schema='+schema+' stage='+label);throw new Error('rotation check failed: '+label);}};
+ const f=await check('fixture',()=>makeFixture(t,{transport:'http'}));await check('upgrade',async()=>{await f.upgrade(schema);assert.equal(await version(f.root),schema);});
+ const l=await check('lab',()=>lab(f));try{
   const role='test_2a_worker_'+l.db.slice(7);assert.match(role,/^test_2a_worker_[0-9]+_[0-9]+$/);
   const old='synthetic_2a',fresh=randomBytes(32).toString('hex'),cwd=await sandbox(t);
   const connected=async()=>Number((await f.root.query('SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND usename=$1',[role])).rows[0].n);
   const authenticate=async pass=>{const c=new pg.Client({connectionString:l.urlFor(l.db,role,pass).href,connectionTimeoutMillis:3000});try{await c.connect();return (await c.query('SELECT current_user AS u')).rows[0].u;}finally{await c.end().catch(()=>{});}};
   const start=pass=>gracefulWorker(worker,{cwd,env:{DATABASE_URL:l.urlFor(l.db,role,pass).href,PMS_WORKER_PROPERTY_SCOPES:''}});
   // Refuse a trust-authenticated test that could never exercise password revocation.
-  await assert.rejects(authenticate(randomBytes(24).toString('hex')),e=>e.code==='28P01');
-  assert.equal(await authenticate(old),role);
+  await check('reject-wrong',()=>assert.rejects(authenticate(randomBytes(24).toString('hex')),e=>e.code==='28P01'));
+  await check('old-login',async()=>assert.equal(await authenticate(old),role));
   const w=start(old);const begin=performance.now();
-  try{await w.waitFor('PMS_WORKER_READY');assert.ok(await connected()>0);
+  try{await check('old-ready',async()=>{await w.waitFor('PMS_WORKER_READY');assert.ok(await connected()>0);});
    // Only this disposable test role. No secrets in argv, TAP, command output or file.
-   assert.equal(await l.rotateWorker(role,fresh),true,'disposable worker credential change failed');
-   await assert.rejects(authenticate(old),e=>e.code==='28P01');assert.equal(await authenticate(fresh),role);
-  }finally{const stopped=await w.stop();assert.ok(![old,fresh].some(secret=>(stopped.stdout+stopped.stderr).includes(secret)));}
-  assert.equal(await connected(),0,'old worker connections not drained');
-  const w2=start(fresh);try{await w2.waitFor('PMS_WORKER_READY');assert.ok(await connected()>0);}
-  finally{const result=await w2.stop();assert.equal(result.code,0);assert.ok(![old,fresh].some(secret=>(result.stdout+result.stderr).includes(secret)));}
-  assert.equal(await connected(),0);t.diagnostic('schema='+schema+'; worker old auth denied on new connection, both workers drained naturally, replacement readiness and final zero sessions verified; rotation rehearsal ms='+elapsed(begin));
+   await check('password-change',async()=>assert.equal(await l.rotateWorker(role,fresh),true));
+   await check('reject-old',()=>assert.rejects(authenticate(old),e=>e.code==='28P01'));
+   await check('new-login',async()=>assert.equal(await authenticate(fresh),role));
+  }finally{await check('old-stop',async()=>{const stopped=await w.stop();assert.ok(![old,fresh].some(secret=>(stopped.stdout+stopped.stderr).includes(secret)));});}
+  await check('old-drain',async()=>assert.equal(await connected(),0));
+  const w2=start(fresh);try{await check('new-ready',async()=>{await w2.waitFor('PMS_WORKER_READY');assert.ok(await connected()>0);});}
+  finally{await check('new-stop',async()=>{const result=await w2.stop();assert.equal(result.code,0);assert.ok(![old,fresh].some(secret=>(result.stdout+result.stderr).includes(secret)));});}
+  await check('new-drain',async()=>assert.equal(await connected(),0));t.diagnostic('schema='+schema+'; worker old auth denied on new connection, both workers drained naturally, replacement readiness and final zero sessions verified; rotation rehearsal ms='+elapsed(begin));
  }finally{await l.dispose();}
 }
 test('S06 rotate the isolated worker DB login, drain old worker, refuse old password and start real replacement worker',{timeout:180000},t=>rotateWorker(t,'0030'));
