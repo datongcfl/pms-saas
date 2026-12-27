@@ -152,6 +152,44 @@ test('paired GET fixture keeps both matchers until their real responses complete
  assert.equal(pending.size,0);assert.equal(matchers.size,0);
 });
 
+// Read the real browser request through route.fetch(), whose APIResponse owns
+// its body independently of Chromium's Network.getResponseBody cache. The
+// actual response is still delivered to the original browser request.
+async function assertInitialInvoiceProjection(page,match,open,expected){
+ const read=holdGet(page,match);
+ await read.install();
+ try{
+  await open();
+  const response=await read.wait();
+  assert.equal(response.status(),200,'original order invoice GET status');
+  assert.deepEqual(await response.json(),expected,'unrecorded original order projection');
+ }finally{await read.finish();}
+}
+
+test('initial invoice projection verifies the fetched body before delivering the response',async()=>{
+ const expected={revision:0,status:null};
+ for(const [status,body,pass] of [[200,expected,true],[200,{revision:1,status:'issued'},false],[503,expected,false]]){
+  let handler,requestComplete=false,fetches=0,bodyReads=0,fulfills=0,removed=false;
+  const response={status:()=>status,json:async()=>{
+   assert.equal(requestComplete,false,'real body must be captured before browser completion');
+   bodyReads++;return body;
+  }};
+  const page={
+   route:async(_match,callback)=>{handler=callback;},
+   unroute:async(_match,callback)=>{assert.equal(callback,handler);assert.equal(requestComplete,true);removed=true;},
+   waitForResponse:async()=>{throw Error('browser Network.getResponseBody is unavailable');},
+  };
+  const open=async()=>{void handler({
+   request:()=>({method:()=> 'GET'}),
+   fetch:async()=>{fetches++;return response;},
+   fulfill:async options=>{assert.equal(options.response,response,'browser must get the actual fetched response');fulfills++;requestComplete=true;},
+  });};
+  const read=assertInitialInvoiceProjection(page,'invoice',open,expected);
+  if(pass)await read;else await assert.rejects(read,{name:'AssertionError'});
+  assert.equal(fetches,1);assert.equal(bodyReads,status===200?1:0);assert.equal(fulfills,1);assert.ok(removed);
+ }
+});
+
 async function assertStableInvoiceLabel(page,label,role='textbox'){
  const control=page.getByLabel(label,{exact:true});
  assert.equal(await page.getByRole(role,{name:label,exact:true}).count(),1,'unique accessible control: '+label);
@@ -205,12 +243,8 @@ test('manual invoice: original order, roles, two APIs, idempotence, privacy and 
  await page.getByTestId('c09-room-102').click();
  await page.getByText('订单号 '+secondOrder,{exact:true}).waitFor();
  try{
-  const [initialRead]=await Promise.all([
-   page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname===ownProjection),
-   page.getByRole('button',{name:'开票记录',exact:true}).click(),
-  ]);
-  assert.equal(initialRead.status(),200,'original order invoice GET status');
-  assert.deepEqual(await initialRead.json(),unrecorded,'unrecorded original order projection');
+  await assertInitialInvoiceProjection(page,url=>url.pathname===ownProjection,
+   ()=>page.getByRole('button',{name:'开票记录',exact:true}).click(),unrecorded);
   await page.getByRole('region',{name:'原单开票记录'}).getByText('尚未记录，不能据此判断是否已开票。',{exact:true}).waitFor();
  }catch(e){t.diagnostic('Initial invoice browser error classes: '+(pageErrors.join(',')||'none'));throw e;}
  assert.deepEqual(pageErrors,[],'no error rendering original-order invoice component');
