@@ -2062,19 +2062,6 @@ jobs:
   linux-s05:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: pms_s05_ci
-          POSTGRES_PASSWORD: s05_synthetic_only
-          POSTGRES_DB: pms_c01_s05_linux
-        ports: ['5432/tcp']
-        options: >-
-          --health-cmd "pg_isready -U pms_s05_ci -d pms_c01_s05_linux"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -2098,16 +2085,52 @@ jobs:
       - name: Build fixed 0029 API baseline
         run: npm ci && npm run build
         working-directory: .tmp/s05-old
-      - name: S05 on Linux PostgreSQL 17
+      - name: Ensure native PostgreSQL 17 on the disposable runner
         shell: bash
         run: |
-          set -o pipefail
-          mkdir -p "$RUNNER_TEMP/pms-s05-text"
-          node --test --test-reporter=tap --test-concurrency=1 tests/integration-s05/*.test.mjs > "$RUNNER_TEMP/pms-s05-text/S05.tap" 2>&1
+          set -euo pipefail
+          if [[ ! -x /usr/lib/postgresql/17/bin/initdb ]]; then
+            sudo apt-get update -qq
+            if ! apt-cache show postgresql-17 >/dev/null 2>&1; then
+              sudo apt-get install -y --no-install-recommends postgresql-common
+              sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+              sudo apt-get update -qq
+            fi
+            sudo apt-get install -y --no-install-recommends postgresql-17 postgresql-client-17
+          fi
+          /usr/lib/postgresql/17/bin/postgres --version
+      - name: S05 on disposable loopback Linux PostgreSQL 17
+        shell: bash
         env:
-          PMS_C02_TEST_ADMIN_URL: postgresql://pms_s05_ci:s05_synthetic_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/pms_c01_s05_linux
           PMS_S05_0029_API: ${{ github.workspace }}/.tmp/s05-old/dist/server/apps/api/src/main.js
           PMS_S05_EVIDENCE_DIR: ${{ runner.temp }}/pms-s05-private-media
+        run: |
+          set -euo pipefail
+          umask 077
+          pg=/usr/lib/postgresql/17/bin
+          work=$(mktemp -d "$RUNNER_TEMP/pms-s05-pg.XXXXXX")
+          data="$work/data"
+          started=false
+          cleanup() {
+            if [[ "$started" == true ]]; then "$pg/pg_ctl" -D "$data" -m fast -w stop; fi
+            rm -rf -- "$work"
+          }
+          trap cleanup EXIT
+          port=$(node -e 'const s=require("node:net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+          export PGPASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$PGPASSWORD"
+          printf '%s\n' "$PGPASSWORD" > "$work/password"
+          "$pg/initdb" -D "$data" -U pms_s05_ci --pwfile="$work/password" --auth=scram-sha-256 --no-locale -E UTF8
+          "$pg/pg_ctl" -D "$data" -l "$work/postgres.log" -o "-h 127.0.0.1 -p $port -c unix_socket_directories=''" -w start
+          started=true
+          "$pg/createdb" -h 127.0.0.1 -p "$port" -U pms_s05_ci pms_c01_s05_linux
+          export PMS_C02_TEST_ADMIN_URL="postgresql://pms_s05_ci:$PGPASSWORD@127.0.0.1:$port/pms_c01_s05_linux"
+          # The recovery guard checks PostgreSQL's server-side address, not the client's URL.
+          actual=$("$pg/psql" -XAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U pms_s05_ci -d pms_c01_s05_linux -c "select current_setting('server_version_num')::int / 10000, host(inet_server_addr())")
+          printf 'Synthetic PostgreSQL major|server address: %s\n' "$actual"
+          [[ "$actual" == '17|127.0.0.1' ]]
+          mkdir -p "$RUNNER_TEMP/pms-s05-text"
+          node --test --test-reporter=tap --test-concurrency=1 tests/integration-s05/*.test.mjs > "$RUNNER_TEMP/pms-s05-text/S05.tap" 2>&1
       - name: Check S05 text evidence before upload
         id: evidence-scan
         if: always()
