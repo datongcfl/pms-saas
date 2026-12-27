@@ -59,7 +59,14 @@ export function Drawer({p,t,close,done,recovered}:{recovered:()=>void;p:TaskProp
  const o=t.id?m.byId.get(t.id):undefined;
  const r=m.cards.find(c=>c.r.id===(o?o.assigned_room_id:t.room));
  const a=p.summary?.unsettled.find(x=>x.reservationId===t.id);
- return <dialog className="drawer" aria-label="办理业务" ref={ref} onCancel={e=>{e.preventDefault();close();}}>
+ return <dialog className="drawer" aria-label="办理业务" ref={ref}
+   onKeyDown={e=>{
+     if(e.key==='Escape'&&!e.defaultPrevented&&!e.nativeEvent.isComposing){
+       e.preventDefault();
+       if(!e.repeat)close();
+     }
+   }}
+   onCancel={e=>{e.preventDefault();close();}}>
  <div className="drawerTitle"><h2>{t.mode==='book'?'新建预订':t.mode==='service'?'客房服务':'订单办理'} {r?' / '+r.r.room_no:o&&!o.assigned_room_id?' / 待排房':''}</h2>
  <button aria-label="关闭" onClick={close}>×</button></div>
  <div className="drawerBody" data-step={o?.status==='confirmed'?(o.assigned_room_id?'arrive':'assign'):o?.status==='checked_in'?'stay':undefined}>

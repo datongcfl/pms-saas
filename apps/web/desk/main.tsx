@@ -4,6 +4,7 @@ import {identityRequest,identityMessage,roleLabel,ClientIdentityError,type Ident
 import {boundary,beginLogout,publishIdentity,watchBoundary} from '../src/session-boundary';
 import {c09Request,useC09Pending,operationMessage} from '../src/c09-finance';
 import {C09PendingRecovery,useC09Read} from '../src/c09-operations';
+import {OfflineGuide} from '../src/c09-offline-guide';
 import {followProperty} from '../src/b07-live';
 import {Rooms,Orders,Calendar} from './Board';
 import {Tasks,Drawer,Setup} from './Tasks';
@@ -121,7 +122,10 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
  const sum=useC09Read<Summary>(view,b&&!clean&&(page===home||t?.mode==='order')?'/shifts/overview?role='+role+'&day='+b.businessDay:null,epoch);
  const summary=sum.data&&sum.data.businessDay===b?.businessDay?sum.data:undefined;
  const leave=()=>!(dirty||formDirty)||confirm('还有未提交的内容，确认放弃？');
- function route(next:string){if(!leave())return;onDirty(false);form(false);target(undefined);setPage(next);say('');}
+ function route(next:string,calendarDays?:number){
+   if(!leave())return;
+   if(calendarDays!==undefined)span(calendarDays);
+   onDirty(false);form(false);target(undefined);setPage(next);say('');}
  function open(x:Target){if(!leave())return;onDirty(false);form(false);target(x);}
  function close(){if(!leave())return;form(false);target(undefined);}
  useEffect(()=>{const check=(e:BeforeUnloadEvent)=>{if(dirty||formDirty){e.preventDefault();e.returnValue=true;}};addEventListener('beforeunload',check);return()=>removeEventListener('beforeunload',check);},[dirty,formDirty]);
@@ -138,12 +142,19 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
  <span className="profile">{roleLabel[role]} · {view.account}</span><button onClick={()=>{if(leave())logout();}}>退出</button></header>
  <div className="content">
  <div className="title"><h1>{page}</h1>
- {['今日房态','排房日历'].includes(page)&&<div className="tabs">{[1,7,30].map(n=><button key={n} aria-pressed={n===days} onClick={()=>{span(n);route(n===1?home:'排房日历');}}>{n===1?'今日':n+' 天'}</button>)}</div>}
+ {['今日房态','排房日历'].includes(page)&&<div className="tabs">{[1,7,30].map(n=><button key={n} aria-pressed={n===days} onClick={()=>route(n===1?home:'排房日历',n)}>{n===1?'今日':n+' 天'}</button>)}</div>}
  <div className="grow"/>{!clean&&b&&['今日房态','排房日历','有效订单'].includes(page)&&<button className="primary" onClick={()=>open({mode:'book'})}>＋ 新建预订</button>}</div>
  {['门店管理','更多服务'].includes(base)&&<div className="chips">{(base==='门店管理'?manage:services).map(x=><button key={x} aria-pressed={page===x} onClick={()=>route(x)}>{x}</button>)}</div>}
  {!t&&<C09PendingRecovery view={view} onChange={reload}/>}
  {sum.error&&<p role="alert">账务概览未确认，请勿依据房卡收款。<button onClick={reload}>重试</button></p>}
- {error==='unset'?<Setup view={view} reload={reload}/>:error?<section className="sheet" role="alert">{error} <button onClick={reload}>重试</button></section>:!p?<p>正在读取本店房态…</p>:
+ {error==='unset'?<Setup view={view} reload={reload}/>:error?<section className="sheet" role="alert">{error} <button onClick={reload}>重试</button>
+   {!clean&&<div>
+     <h2>断网指引</h2>
+     <p>若刚提交过业务，请勿重复收款或重新建单。恢复连接后，先用原操作号核对结果。</p>
+     <p>需要临时登记时，请使用空表。恢复后由两人核对原单，再按表内指引处理。</p>
+     <OfflineGuide/>
+   </div>}
+ </section>:!p?<p>正在读取本店房态…</p>:
  <>{page==='今日房态'||page==='房务中心'?<Rooms key={page} {...p} service={page==='房务中心'}/>:page==='排房日历'?<Calendar {...p}/>:page==='有效订单'||page==='历史订单'?<Orders key={page} {...p} history={page==='历史订单'}/>:<div className="sheet modules"><Tasks key={page} {...p} page={page}/></div>}
  {t&&<Drawer key={JSON.stringify(t)+recovery} p={{...p,onDirty:form}} recovered={()=>{form(false);renew(i=>i+1);target(undefined);say('已查回原操作成功回执，请核对最新记录。');reload();}} t={t} close={close} done={x=>{target(x);changed();}}/>}</>}
  {notice&&!t&&<div role="status" className="toast">{notice}</div>}
