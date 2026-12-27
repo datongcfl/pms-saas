@@ -34,7 +34,7 @@ test('0024 B07 actual in-flight requester room read: fixed old API returns busy,
    return decision;
  };
  try{
-   await oldProcess.waitFor('PMS_API_LISTENING');await oldProcess.waitForPage(origin,'栖云智宿 PMS');oldDesk=await f.client(origin,s.scope,s.desk);
+   await oldProcess.waitFor('PMS_API_LISTENING');await oldProcess.waitForPage(origin,'栖云智宿 PMS · 工程底座');oldDesk=await f.client(origin,s.scope,s.desk);
    const oldRoom=await s.makeRoom('102'),oldId=await s.book(oldRoom),oldBefore=await amounts(oldId);
    const oldRequest=await request(oldDesk,'frontdesk',{kind:'price-adjust',reservationId:oldId,deltaCents:1}),oldOp=randomUUID();
    const oldResult=await overlap(oldDesk,oldRequest,oldOp,409);

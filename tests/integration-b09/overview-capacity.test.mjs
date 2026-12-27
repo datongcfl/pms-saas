@@ -86,7 +86,7 @@ test('0024 B09 bounded actual 0/1/10/100/102 unsettled orders; historical refund
  }
  const history=[];
  try{
-   await oldProcess.waitFor('PMS_API_LISTENING');await oldProcess.waitForPage(oldOrigin,'栖云智宿 PMS');baseline=await f.client(oldOrigin,s.scope,s.owner);
+   await oldProcess.waitFor('PMS_API_LISTENING');await oldProcess.waitForPage(oldOrigin,'栖云智宿 PMS · 工程底座');baseline=await f.client(oldOrigin,s.scope,s.owner);
    const day=s.day,d2=plus(day,2),today=plus(day,3),end=plus(day,4);
    await stage('0',day,[0,0,0,0]);
    const rooms=[];
