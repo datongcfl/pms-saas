@@ -54,6 +54,12 @@ export function previewReport(log,sha){
  if(x.candidate!==sha||!/^([a-f0-9]{40})$/.test(x.tree)||x.synthetic!==true||x.apis!==2||x.workers!==1||x.tenants!==2||x.platformCustomers!==2||!/^\d+(?:\.\d+){0,3}$/.test(x.browser))reject();
  return {tree:x.tree,synthetic:true,apis:2,workers:1,customers:2,browser:x.browser,stores:array(x.stores,3,r=>fields(r,'rooms reservations',integer))};
 }
+export function previewStages(log){
+ if(!log)return [];
+ if(forbidden.test(log))reject();
+ const allowed=/^PREVIEW_STAGE (archive|dependencies|build|initdb|pg-start|lab|bootstrap-db|migrate|provision|api-ready|worker-ready|employee-api|platform-api|browser-login|ready|lab-timeout|service-stop|service-stopped|pg-stop|cleanup|cleanup-done)$/;
+ return log.split(/\r?\n/).flatMap(line=>{const m=allowed.exec(line);return m?[m[1]]:[];});
+}
 function browserMetrics(o){
  if(!/^\d+(?:\.\d+){0,3}$/.test(o.chromium)||o.currentSchema!=='0031')reject();
  const samples=x=>array(x,3,r=>fields(r,'firstCardMs bytes queries'));
@@ -98,14 +104,15 @@ export function project(tap,rawCapacity,sha){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
-  const [tap,cap,out,sha,preview,browser]=process.argv.slice(2);
+  const [tap,cap,out,sha,preview,browser,stages]=process.argv.slice(2);
   let raw=null;try{raw=source(cap);}catch(e){if(e.code!=='ENOENT')throw e;}
   const result=project(source(tap),raw,sha);
   let log=null;try{log=source(preview);}catch(e){if(e.code!=='ENOENT')throw e;}
   result.preview=previewReport(log,sha);
+  if(stages){let trace=null;try{trace=source(stages);}catch(e){if(e.code!=='ENOENT')throw e;}result.previewStages=previewStages(trace);}
   let b=null;try{b=source(browser);}catch(e){if(e.code!=='ENOENT')throw e;}
   if(b!=null){if(forbidden.test(b))reject();const metrics=browserMetrics(JSON.parse(b));if(JSON.stringify(metrics)!==JSON.stringify(result.browserCapacity))reject();}
-  result.complete=result.complete&&result.preview!==null&&b!=null&&result.maintenance.length===2&&result.maintenanceControls.length===2
+  result.complete=result.complete&&result.preview!==null&&(!stages||result.previewStages.at(-1)==='cleanup-done'&&result.previewStages.includes('service-stopped')&&!result.previewStages.includes('lab-timeout'))&&b!=null&&result.maintenance.length===2&&result.maintenanceControls.length===2
     &&result.recovery.length===6&&['0030','0031'].every(schema=>['fullRestore','propertyRestore','rotateWorker'].every(type=>result.recovery.some(x=>x.schema===schema&&x.type===type)));
   mkdirSync(out,{mode:0o700});writeFileSync(join(out,'summary.json'),JSON.stringify(result,null,2)+'\n',{flag:'wx',mode:0o600});
   if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,'safe=1\n');

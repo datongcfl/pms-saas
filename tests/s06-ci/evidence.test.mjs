@@ -57,3 +57,9 @@ test('rotation failures record only enumerated stage and schema, not arbitrary d
  assert.deepEqual(x.rotationFailures,[{schema:'0031',stage:'password-change'}]);
  assert.ok(!JSON.stringify(x).includes('private-failure'));
 });
+
+test('Windows preview diagnostics project only exact fixed stages, no arbitrary output',async()=>{
+ const {previewStages}=await import('../../scripts/s06-ci-evidence.mjs');
+ assert.deepEqual(previewStages('PREVIEW_STAGE pg-start\nPREVIEW_STAGE browser-login\nPREVIEW_STAGE unsafe-data\nPREVIEW_STAGE ready arbitrary-user-text\nPREVIEW_STAGE lab-timeout\n'),['pg-start','browser-login','lab-timeout']);
+ assert.throws(()=>previewStages('postgres://agent:dummy@localhost'));
+});

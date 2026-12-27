@@ -80,6 +80,78 @@ test('invoice fixture waits for route completion before removal and propagates e
  }
 });
 
+// Keep each matcher installed until its response and active callbacks are
+// complete. Playwright's {times:1} removes the matcher *before* executing the
+// callback. With two held requests, completing either can disable interception
+// while the other is still paused; it is not safe to fulfill that route later.
+function holdGet(page,match){
+ const waiting=Promise.withResolvers(),release=Promise.withResolvers();
+ void waiting.promise.catch(()=>{});
+ const handlers=[],errors=[];
+ let finishing;
+ const handler=route=>{
+  const operation=(async()=>{
+   try{
+    if(finishing||route.request().method()!=='GET'){await route.continue();return;}
+    // Every matching GET while paused gets its real response and waits for
+    // the same gate; a second refresh cannot bypass the pending-read check.
+    const response=await route.fetch();
+    waiting.resolve(response);await release.promise;await route.fulfill({response});
+   }catch(error){
+    errors.push(error);waiting.reject(error);
+    try{await route.abort();}catch(cleanup){errors.push(cleanup);}
+   }
+  })();handlers.push(operation);return operation;
+ };
+ return {
+  install:()=>page.route(match,handler),
+  wait:async()=>{let timer;try{return await Promise.race([waiting.promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('expected projection GET')),8000);})]);}finally{clearTimeout(timer);}},
+  finish:()=>finishing??=(async()=>{
+   release.resolve();
+   let complete=0;
+   for(;complete<handlers.length;complete++)await handlers[complete];
+   try{await page.unroute(match,handler);}catch(error){errors.push(error);}
+   for(;complete<handlers.length;complete++)await handlers[complete];
+   const failures=[...new Set(errors)];
+   if(failures.length===1)throw failures[0];
+   if(failures.length>1)throw new AggregateError(failures,'projection GET or interception cleanup failed');
+  })(),
+ };
+}
+
+test('paired GET fixture keeps both matchers until their real responses complete',async()=>{
+ const matchers=new Map(),pending=new Set(),response={status:()=>200};
+ const page={
+  route:async(match,handler,options)=>{assert.equal(options?.times,undefined,'one-shot matcher can disable a held route');matchers.set(match,handler);},
+  unroute:async(match,handler)=>{
+   assert.equal(matchers.get(match),handler);assert.equal(pending.has(match),false,'unregistered a paused response');
+   matchers.delete(match);
+   if(pending.size)assert.ok(matchers.size,'disabled interception with outstanding routes');
+  },
+ };
+ const trigger=(match,{failure}={})=>{
+  pending.add(match);
+  return matchers.get(match)({
+   request:()=>({method:()=> 'GET'}),
+   fetch:async()=>response,
+   fulfill:async()=>{await new Promise(setImmediate);assert.ok(matchers.has(match));if(failure)throw failure;pending.delete(match);},
+   abort:async()=>{pending.delete(match);},
+  });
+ };
+ const invoice=holdGet(page,'invoice'),order=holdGet(page,'order');
+ await invoice.install();await order.install();
+ const invoiceJob=trigger('invoice'),orderJob=trigger('order');
+ assert.equal(await invoice.wait(),response);assert.equal(await order.wait(),response);
+ await invoice.finish();await invoiceJob;
+ assert.deepEqual([...pending],['order']);assert.ok(matchers.has('order'));
+ await order.finish();await orderJob;
+ assert.equal(pending.size,0);assert.equal(matchers.size,0);
+ const broken=holdGet(page,'broken'),failure=new Error('synthetic GET completion failure');
+ await broken.install();const job=trigger('broken',{failure});assert.equal(await broken.wait(),response);
+ await assert.rejects(broken.finish(),{message:failure.message});await job;
+ assert.equal(pending.size,0);assert.equal(matchers.size,0);
+});
+
 async function assertStableInvoiceLabel(page,label,role='textbox'){
  const control=page.getByLabel(label,{exact:true});
  assert.equal(await page.getByRole(role,{name:label,exact:true}).count(),1,'unique accessible control: '+label);
@@ -205,22 +277,9 @@ test('manual invoice: original order, roles, two APIs, idempotence, privacy and 
  const originalDraft=await correctionReason.elementHandle();
  // This notification independently reloads both the invoice and original-order
  // projections. Hold both, to catch an inert ancestor around an editable input.
- function holdGet(match){
-  const waiting=Promise.withResolvers(),release=Promise.withResolvers(),done=Promise.withResolvers();
-  void waiting.promise.catch(()=>{});void done.promise.catch(()=>{});
-  let active=false,finished=false;
-  const handler=async route=>{
-   active=true;
-   try{const response=await route.fetch();waiting.resolve(response);await release.promise;await route.fulfill({response});done.resolve();}
-   catch(e){waiting.reject(e);done.reject(e);}
-  };
-  return {install:()=>page.route(match,handler,{times:1}),
-   wait:async()=>{let timer;try{return await Promise.race([waiting.promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('expected projection GET')),8000);})]);}finally{clearTimeout(timer);}},
-   finish:async()=>{if(finished)return;finished=true;release.resolve();try{if(active)await done.promise;}finally{await page.unroute(match,handler);}}};
- }
  const scopeKey=[s.deskId,s.scope.tenantId,s.scope.propertyId].join('.');
- const invoiceRead=holdGet(url=>url.pathname===ownProjection);
- const orderRead=holdGet(url=>url.pathname===ownProjection.replace(/\/invoice-note$/,''));
+ const invoiceRead=holdGet(page,url=>url.pathname===ownProjection);
+ const orderRead=holdGet(page,url=>url.pathname===ownProjection.replace(/\/invoice-note$/,''));
  await invoiceRead.install();await orderRead.install();
  try{
   await page.evaluate(detail=>window.dispatchEvent(new CustomEvent('pms:c09:committed',{detail})),scopeKey);

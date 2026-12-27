@@ -2423,8 +2423,10 @@ jobs:
             Remove-Item -LiteralPath $data -Recurse -Force
           }
       - name: Login to actual PMS and platform at one fixed origin (synthetic Chromium)
+        timeout-minutes: 6
         shell: pwsh
         env:
+          PMS_PREVIEW_STAGE_FILE: ${{ runner.temp }}/s06-preview-stage-private.log
           PMS_PREVIEW_BROWSER: '1'
           PMS_PREVIEW_SMOKE_ONLY: '1'
           PMS_PREVIEW_REUSE_DEPS: '1'
@@ -2440,10 +2442,11 @@ jobs:
           S06_TAP: ${{ runner.temp }}/pms-s06-win-text/S06.tap
           S06_BROWSER: ${{ runner.temp }}/s06-capacity-browser-private.json
           S06_PREVIEW: ${{ runner.temp }}/s06-preview-private.log
+          PMS_PREVIEW_STAGE: ${{ runner.temp }}/s06-preview-stage-private.log
           S06_CAP: ${{ runner.temp }}/s06-capacity-private.json
           S06_OUT: ${{ runner.temp }}/s06-safe
         run: |
-          node scripts/s06-ci-evidence.mjs "$S06_TAP" "$S06_CAP" "$S06_OUT" "$(git rev-parse HEAD)" "$S06_PREVIEW" "$S06_BROWSER"
+          node scripts/s06-ci-evidence.mjs "$S06_TAP" "$S06_CAP" "$S06_OUT" "$(git rev-parse HEAD)" "$S06_PREVIEW" "$S06_BROWSER" "$S06_PREVIEW_STAGE"
       - name: Attach S06 allowlisted measurements, never raw assets
         if: always() && steps.evidence.outputs.safe == '1'
         uses: actions/upload-artifact@v4

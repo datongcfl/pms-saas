@@ -3,6 +3,14 @@
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 if (-not $IsWindows -or $PSVersionTable.PSVersion -lt [version]'7.4') { throw 'Use PowerShell 7.4+ on Windows; use run.sh on Linux.' }
+function Write-PreviewStage([string]$Stage) {
+  # Fixed labels only; append synchronously to a separate runner-private file so a blocked
+  # subprocess cannot hide its last stage behind PowerShell's native-output redirection.
+  if ($env:PMS_PREVIEW_STAGE_FILE) {
+    [IO.File]::AppendAllText($env:PMS_PREVIEW_STAGE_FILE,"PREVIEW_STAGE $Stage`n")
+  }
+}
+Write-PreviewStage 'archive'
 $repo=(& git -C $PSScriptRoot rev-parse --show-toplevel)
 Push-Location $repo
 try {
@@ -30,23 +38,31 @@ try {
     }
     Push-Location $src
     try {
+      Write-PreviewStage 'dependencies'
       if (-not $junction) {& npm.cmd ci --no-audit --no-fund}
+      Write-PreviewStage 'build'
       & npm.cmd run build
       $file=Join-Path $dir 'bootstrap-password'
       [IO.File]::WriteAllText($file,[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant())
+      Write-PreviewStage 'initdb'
       & initdb -D $data -U preview_bootstrap -A scram-sha-256 --no-locale -E UTF8 "--pwfile=$file" | Out-Null
       $listener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,0)
       $listener.Start(); try {$port=$listener.LocalEndpoint.Port} finally {$listener.Stop()}
-      & pg_ctl -w -D $data -l (Join-Path $dir 'postgres.log') -o "-h 127.0.0.1 -p $port" start | Out-Null
+      Write-PreviewStage 'pg-start'
+      & pg_ctl -w -t 60 -D $data -l (Join-Path $dir 'postgres.log') -o "-h 127.0.0.1 -p $port" start | Out-Null
       $started=$true
+      Write-PreviewStage 'lab'
       & node ops/staging/lab.mjs $dir "$port" $sha $tree
     } finally {Pop-Location}
   } finally {
     if ($started -or (Test-Path (Join-Path $data 'postmaster.pid'))) {
-      & pg_ctl -w -D $data -m fast stop | Out-Null
+      Write-PreviewStage 'pg-stop'
+      & pg_ctl -w -t 60 -D $data -m fast stop | Out-Null
     }
+    Write-PreviewStage 'cleanup'
     # Unlink the junction itself, never recurse into the trusted checkout's dependencies.
     if ($junction -and (Test-Path -LiteralPath $junction)) {[IO.Directory]::Delete($junction)}
     if (Test-Path -LiteralPath $dir) {Remove-Item -LiteralPath $dir -Recurse -Force}
+    Write-PreviewStage 'cleanup-done'
   }
 } finally {Pop-Location}

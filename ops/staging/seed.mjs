@@ -56,10 +56,11 @@ export async function seedAndReadBack(origins,stores,credentials) {
 
 export async function platformReadBack(origin,account,stores) {
   const root=origin+'/api/saas/v1';
-  const login=await fetch(root+'/auth/login',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(account)});
+  const request=(url,options)=>fetch(url,{...options,signal:AbortSignal.timeout(15000)});
+  const login=await request(root+'/auth/login',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(account)});
   assert.equal(login.status,204);const cookie=login.headers.getSetCookie()[0].split(';',1)[0];
-  const list=await fetch(root+'/platform/subscriptions',{headers:{origin,cookie}});assert.equal(list.status,200);
+  const list=await request(root+'/platform/subscriptions',{headers:{origin,cookie}});assert.equal(list.status,200);
   const {items}=await list.json();assert.equal(items.length,2);
   assert.deepEqual(items.map(t=>t.tenantId).sort(),[...new Set(stores.map(s=>s.tenantId))].sort());
-  assert.equal((await fetch(root+'/auth/logout',{method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:'{}'})).status,204);
+  assert.equal((await request(root+'/auth/logout',{method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:'{}'})).status,204);
 }
