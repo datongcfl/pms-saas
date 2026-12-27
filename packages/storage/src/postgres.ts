@@ -1,8 +1,16 @@
-import pg from 'pg';
+import pg, {type PoolClient} from 'pg';
 import { runtimeRoleEligible, type RuntimeGroup } from './scope-role.js';
 
 const { Pool } = pg;
 export type Database = InstanceType<typeof Pool>;
+// Capability is fixed at process startup. A readiness poll after a migration
+// must never silently upgrade an already-running old writer.
+const maintenancePools=new WeakSet<Database>();
+export function enableMaintenanceWrites(database:Database){maintenancePools.add(database);}
+export function maintenanceReady(database:Database){return maintenancePools.has(database);}
+export async function markMaintenanceVersion(database:Database,tx:PoolClient){
+ if(maintenanceReady(database))await tx.query("SELECT set_config('pms.maintenance_write_version','0031',true)");
+}
 
 export function openDatabase(databaseUrl: string): Database {
   const pool = new Pool({
@@ -18,7 +26,7 @@ export function openDatabase(databaseUrl: string): Database {
   return pool;
 }
 
-export async function databaseVersion(database: Database, group: RuntimeGroup = 'pms_web_runtime'): Promise<'0001' | '0002' | '0003' | '0004' | '0005' | '0006' | '0007' | '0008' | '0009' | '0010' | '0011' | '0012' | '0013' | '0014' | '0015' | '0016' | '0017' | '0018' | '0019' | '0020' | '0021' | '0022' | '0023' | '0024' | '0025' | '0026' | '0027' | '0028' | '0029' | '0030' | null> {
+export async function databaseVersion(database: Database, group: RuntimeGroup = 'pms_web_runtime'): Promise<'0001' | '0002' | '0003' | '0004' | '0005' | '0006' | '0007' | '0008' | '0009' | '0010' | '0011' | '0012' | '0013' | '0014' | '0015' | '0016' | '0017' | '0018' | '0019' | '0020' | '0021' | '0022' | '0023' | '0024' | '0025' | '0026' | '0027' | '0028' | '0029' | '0030' | '0031' | null> {
   try {
     const result = await database.query<{ version: string }>(
       'SELECT version FROM pms_meta.schema_migrations ORDER BY version',
@@ -81,7 +89,9 @@ export async function databaseVersion(database: Database, group: RuntimeGroup = 
     if(result.rowCount===28)return '0028';
     if(result.rows[28]?.version!=='0029')return null;
     if(result.rowCount===29)return '0029';
-    return result.rowCount===30 && result.rows[29]?.version==='0030'?'0030':null;
+    if(result.rows[29]?.version!=='0030')return null;
+    if(result.rowCount===30)return '0030';
+    return result.rowCount===31 && result.rows[30]?.version==='0031'?'0031':null;
   } catch {
     return null;
   }

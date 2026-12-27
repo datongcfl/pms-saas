@@ -1,3 +1,4 @@
+import {registerMaintenance} from './maintenance-routes.js';
 import {registerB07Realtime} from './b07-realtime-routes.js';
 import {invoiceAuthorization} from '../../../packages/storage/src/order-invoice.js';
 import {registerRecoveryRoutes} from './recovery-routes.js';
@@ -44,7 +45,7 @@ import { choiceVersion, IdentityError, uid, type Role } from '../../../packages/
 
 type Endpoint = (req: Request, res: Response) => Promise<void>;
 
-export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false,b06Ready=false,b07Ready=false,b05ShiftReadReady=false,b08Ready=false,paymentChannelsReady=false,invoiceReady=false,subscriptionReady=false,supportReady=false,integrationReady=false,aiReady=false,recoveryReady=false) {
+export function identityRoutes(db: Database, origin: string, catalogDb?: Database, inventoryReady=false, inventoryWriteFence=false, stateReady=false, pricingReady=false,folioReady=false,settlementReady=false,linkedReady=false,businessReady=false,workbenchReady=false,b01Ready=false,b02Ready=false,b03Ready=false,b04Ready=false,b05Ready=false,b06Ready=false,b07Ready=false,b05ShiftReadReady=false,b08Ready=false,paymentChannelsReady=false,invoiceReady=false,subscriptionReady=false,supportReady=false,integrationReady=false,aiReady=false,recoveryReady=false,maintenanceReady=false) {
   const router = express.Router();
   const local = new URL(origin).protocol === 'http:';
   const cookieName = local ? 'pms_c03_local_session_' + (new URL(origin).port || '80') : '__Host-pms_session';
@@ -160,6 +161,14 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
       '/properties/:p/linked-groups/:g','/properties/:p/linked-groups/:g/checkout-preview',
       '/properties/:p/reservations/:r/account','/properties/:p/day-reconciliation','/properties/:p/night-audit/preview','/properties/:p/reservations/:r/checkout-preview','/properties/:p/operations/:op','/properties/:p/reservations/:r/folio',
       '/properties/:p/approvals','/properties/:p/approvals/preview',
+      // These specific employee-facing list/status implementations are read-only; platform support reads
+      // that create an audit record, model use and application executions are separate routes.
+      '/properties/:p/subscription',
+      '/properties/:p/support/operators/:o','/properties/:p/support/grants','/properties/:p/support/audit',
+      '/properties/:p/integrations/grants','/properties/:p/integrations/approvals',
+      '/properties/:p/ai/status','/properties/:p/ai/config','/properties/:p/ai/usage',
+      // S05 metadata/grant poll SQL reads only. Commands and authorization changes remain exclusive.
+      '/properties/:p/recovery/status','/properties/:p/recovery/grants','/properties/:p/store-maintenance',
       '/properties/:p/housekeeping/staff','/properties/:p/rooms/:id/maintenance',
       '/properties/:p/shifts/preview','/properties/:p/shifts/history','/properties/:p/shifts/overview','/properties/:p/shifts/:id','/properties/:p/shifts/:id/export',
       '/properties/:p/reports/operating','/me/reports/operating','/properties/:p/reports/channel',
@@ -190,6 +199,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
         registerApprovalRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
       }
       if(b06Ready)registerB06(router,catalogDb,wrap,body,selectedVersion,withWorkingRole);
+      if(maintenanceReady)registerMaintenance(router,catalogDb,wrap,body,selectedVersion,withWorkingRole);
       if(recoveryReady)registerRecoveryRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole);
       if(aiReady)registerAIRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,cookie);
       if(integrationReady)registerIntegrationRoutes(router,catalogDb,wrap,body,selectedVersion,withWorkingRole,readyScope);
@@ -449,7 +459,9 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
     if (kind.code === 'P7512') { res.status(409).json({code:'POSTED_NIGHT_IMMUTABLE',request_id:res.locals.requestId}); return; }
     if (kind.code === 'P7511') { res.status(409).json({code:'HOURLY_RATE_NOT_CONFIGURED',request_id:res.locals.requestId}); return; }
     if (kind.code === 'P7510') { res.status(409).json({code:'BUSINESS_DAY_UNSET',request_id:res.locals.requestId}); return; }
+    if(kind.code==='P7530'||kind.code==='P7531'||kind.code==='P7532'||kind.code==='P7533'){res.status(409).json({code:kind.code==='P7530'?'STORE_MAINTENANCE_ACTIVE':kind.code==='P7531'?'MAINTENANCE_VERSION_CONFLICT':kind.code==='P7532'?'MAINTENANCE_BUSY':'OPERATION_CONFLICT',request_id:res.locals.requestId});return;}
     if (kind.code === 'P7507') { res.status(503).json({code:'DATABASE_WRITE_VERSION_MISMATCH',request_id:res.locals.requestId}); return; }
+    if(kind.code==='57014'&&_req.method==='POST'&&/^\/properties\/[^/]+\/store-maintenance\/?$/.test(_req.path)){res.status(409).json({code:'MAINTENANCE_BUSY',request_id:res.locals.requestId});return;}
     if (kind.code === '57014') { res.status(503).json({code:'REQUEST_TIMEOUT',request_id:res.locals.requestId}); return; }
     if (kind.type === 'entity.parse.failed') { res.status(400).json({ code: 'INVALID_JSON', request_id: res.locals.requestId }); return; }
     if (kind.type === 'entity.too.large') { res.status(413).json({ code: 'BODY_TOO_LARGE', request_id: res.locals.requestId }); return; }

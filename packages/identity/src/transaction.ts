@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import type { Database } from '../../storage/src/postgres.js';
+import {markMaintenanceVersion,type Database} from '../../storage/src/postgres.js';
 
 export async function identityTransaction<T>(pool: Database, run: (db: PoolClient) => Promise<T>): Promise<T> {
   const db = await pool.connect();
@@ -8,6 +8,7 @@ export async function identityTransaction<T>(pool: Database, run: (db: PoolClien
   try {
     await db.query('BEGIN');
     active = true;
+    await markMaintenanceVersion(pool,db);
     const result = await run(db);
     const outcome = await db.query('COMMIT');
     active = false;

@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import type { Database } from './postgres.js';
+import {maintenanceReady,type Database} from './postgres.js';
 import { withWorkerScope } from './scope.js';
 
 type Scope = Parameters<typeof withWorkerScope>[1];
@@ -9,6 +9,7 @@ type Job = { id: string; topic: string; subject_id: string; attempts: number };
 type Handler = (tx: PoolClient, job: Readonly<Job>) => Promise<void>;
 export function consumeNext(database: Database, scope: Scope, handlers: ReadonlyMap<string, Handler>) {
   return withWorkerScope(database, scope, async tx => {
+    if(maintenanceReady(database)&&(await tx.query('SELECT pms_maintenance.worker_permitted($1,$2) permitted',[scope.tenantId,scope.propertyId])).rows[0]?.permitted!==true)return 'idle';
     const { rows: [job] } = await tx.query<Job>(`SELECT id,topic,subject_id,attempts FROM pms_app.outbox
       WHERE status='pending' AND available_at <= clock_timestamp()
       ORDER BY available_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`);

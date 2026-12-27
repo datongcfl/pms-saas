@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import type { Database } from './postgres.js';
+import {markMaintenanceVersion,type Database} from './postgres.js';
 import { runtimeRoleEligible, type RuntimeGroup } from './scope-role.js';
 
 type PropertyScope = { tenantId: string; propertyId: string };
@@ -32,7 +32,7 @@ async function clean(connection: PoolClient): Promise<void> {
         AND coalesce(current_setting('pms.property_version', true), '') = ''
         AND coalesce(current_setting('pms.inventory_write_version', true), '') = ''
         AND coalesce(current_setting('pms.linked_write_version', true), '') = '' AND coalesce(current_setting('pms.business_write_version', true), '') = ''
-        AND coalesce(current_setting('pms.b01_write_version', true), '') = '' AND coalesce(current_setting('pms.b02_write_version', true), '') = '' AND coalesce(current_setting('pms.b03_write_version', true), '') = '' AND coalesce(current_setting('pms.b04_write_version', true), '') = '' AND coalesce(current_setting('pms.b05_write_version', true), '') = '' AND coalesce(current_setting('pms.b06_write_version', true), '') = '' AND coalesce(current_setting('pms.b07_write_version', true), '') = '' AND coalesce(current_setting('pms.b08_write_version', true), '') = '' AND coalesce(current_setting('pms.integration_execution',true),'')='' AND coalesce(current_setting('pms.integration_approver',true),'')='' AND coalesce(current_setting('pms.integration_request',true),'')='' AND coalesce(current_setting('pms.integration_digest',true),'')='' AND coalesce(current_setting('pms.integration_write_version',true),'')='' AND coalesce(current_setting('pms.recovery_write_version',true),'')='' AND coalesce(current_setting('pms.ai_write_version',true),'')='' AND coalesce(current_setting('pms.support_write_version',true),'')='' AND coalesce(current_setting('pms.subscription_write_version',true),'')='' AND coalesce(current_setting('pms.invoice_write_version',true),'')='' AND coalesce(current_setting('pms.payment_channels_write_version', true), '') = '' AND coalesce(current_setting('pms.active_role', true), '') = '' AS clean`,
+        AND coalesce(current_setting('pms.b01_write_version', true), '') = '' AND coalesce(current_setting('pms.b02_write_version', true), '') = '' AND coalesce(current_setting('pms.b03_write_version', true), '') = '' AND coalesce(current_setting('pms.b04_write_version', true), '') = '' AND coalesce(current_setting('pms.b05_write_version', true), '') = '' AND coalesce(current_setting('pms.b06_write_version', true), '') = '' AND coalesce(current_setting('pms.b07_write_version', true), '') = '' AND coalesce(current_setting('pms.b08_write_version', true), '') = '' AND coalesce(current_setting('pms.integration_execution',true),'')='' AND coalesce(current_setting('pms.integration_approver',true),'')='' AND coalesce(current_setting('pms.integration_request',true),'')='' AND coalesce(current_setting('pms.integration_digest',true),'')='' AND coalesce(current_setting('pms.integration_write_version',true),'')='' AND coalesce(current_setting('pms.recovery_write_version',true),'')='' AND coalesce(current_setting('pms.ai_write_version',true),'')='' AND coalesce(current_setting('pms.support_write_version',true),'')='' AND coalesce(current_setting('pms.subscription_write_version',true),'')='' AND coalesce(current_setting('pms.invoice_write_version',true),'')='' AND coalesce(current_setting('pms.payment_channels_write_version', true), '') = '' AND coalesce(current_setting('pms.active_role', true), '') = '' AND coalesce(current_setting('pms.maintenance_write_version',true),'')='' AND coalesce(current_setting('pms.maintenance_revoke',true),'')='' AS clean`,
   );
   if (result.rows[0]?.clean !== true) throw new PropertyScopeError('UNCLEAN_CONNECTION');
 }
@@ -58,6 +58,7 @@ async function inTransaction<T>(
         set_config('pms.actor_id', $3, true), set_config('pms.authorization_version', $4, true), set_config('pms.property_version', $5, true)`,
       [tenant, property, actor, version, storeVersion],
     );
+    await markMaintenanceVersion(database,connection);
     const result = await work(connection);
     const completion = await connection.query('COMMIT');
     active = false;

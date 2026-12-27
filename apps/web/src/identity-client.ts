@@ -34,6 +34,7 @@ export const roleLabel: Record<string, string> = { admin: '店长', manager: '�
 export function identityMessage(error: unknown): string {
   if (!(error instanceof ClientIdentityError)) return '连接未确认，请重试。';
   switch (error.code) {
+    case 'STORE_MAINTENANCE_ACTIVE': return '本店维护中，新增营业写入已暂停，本次操作未办理。';
     case 'INVALID_CREDENTIALS': return '账号或密码不正确。';
     case 'INVALID_PASSWORD_LENGTH': return '请填写至少 12 字符的新密码。';
     case 'INVITATION_NOT_USABLE': return '邀请码已过期、已使用或已撤销。';

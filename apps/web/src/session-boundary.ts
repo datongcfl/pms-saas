@@ -86,7 +86,7 @@ export function beginLogout(): string {
     const keys: string[] = [];
     for (let i = 0; i < sessionStorage.length; i++) {
       const key = sessionStorage.key(i);
-      if (key?.startsWith('pms.b08.feedback.pending.v1:')) keys.push(key);
+      if (key?.startsWith('pms.b08.feedback.pending.v1:') || key?.startsWith('pms.s06.maintenance.pending.v1:')) keys.push(key);
     }
     for (const key of keys) sessionStorage.removeItem(key);
   } catch { /* storage unavailable: nothing can be read or retained */ }

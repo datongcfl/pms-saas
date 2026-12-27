@@ -122,6 +122,9 @@ export function operationMessage(error: unknown): string {
     INVALID_REPORT_RANGE: '报表日期区间无效，请核对起止日期（最多 366 天）。',
     INVALID_REPORT_DATE: '报表日期无效，请重新选择。',
     CHANNEL_EXPORT_TOO_LARGE: '渠道核账明细过多，请缩小日期范围。',
+    STORE_MAINTENANCE_ACTIVE: '本店维护中，新增营业写入已暂停。本次操作未办理；可按原操作号核对历史回执。',
+    MAINTENANCE_VERSION_CONFLICT: '本店维护状态版本已变化，请刷新核对后再确认。',
+    MAINTENANCE_BUSY: '本店正在处理其他业务，请稍候刷新维护状态，重新确认。',
     REQUEST_TIMEOUT: '本次请求处理超时，结果尚未确认。若为收款、退款或其他写操作，请先用原操作号查回；不要换号重做。',
 
     BODY_TOO_LARGE: oversize, INVALID_COMMAND: '命令参数不正确，请核对后重新预览。',
