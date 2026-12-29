@@ -3,6 +3,9 @@ description: 提出一个新功能或改进建议
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: 请描述岗位、业务步骤及完成条件。只用合成案例，不附营业资料。需求提交后需评估，不能据此修改生产环境。
   - type: textarea
     id: problem
     attributes:

@@ -6,7 +6,7 @@ import {defineBuild} from '../../scripts/build-version.mjs';
 
 const read = path => readFileSync(new URL('../../'+path, import.meta.url), 'utf8');
 const pkg = JSON.parse(read('package.json'));
-const workflow = read('.github/workflows/c01-ci.yml');
+const workflow = read('.github/workflows/c01-ci.yml').replaceAll('\r\n','\n');
 test('default start, preview and build include the desk and keep the compatibility target explicit', ()=>{
   const {scripts} = pkg;
   assert.equal(scripts.start, scripts['start:desk']);

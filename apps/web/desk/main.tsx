@@ -188,4 +188,19 @@ class SafetyBoundary extends React.Component<React.PropsWithChildren,{failed:boo
    <button className="primary" onClick={()=>location.reload()}>重新载入</button></section></div>;
  }
 }
-createRoot(document.getElementById('root')!).render(<SafetyBoundary><Root/></SafetyBoundary>);
+// Keep the existing, separately authorized platform deep links when the store entry changes.
+const Platform=React.lazy(()=>import('../src/s01-platform').then(m=>({default:m.PlatformDesk})));
+const Support=React.lazy(()=>import('../src/s02-platform').then(m=>({default:m.SupportDesk})));
+function Entry(){
+ const [hash,setHash]=useState(location.hash);
+ useEffect(()=>{
+   const update=()=>setHash(location.hash);
+   addEventListener('hashchange',update);
+   update();
+   return ()=>removeEventListener('hashchange',update);
+ },[]);
+ return <React.Suspense fallback={<p role="status">正在载入工作台…</p>}>
+   {hash==='#/platform'?<Platform/>:hash==='#/support'?<Support/>:<Root/>}
+ </React.Suspense>;
+}
+createRoot(document.getElementById('root')!).render(<SafetyBoundary><Entry/></SafetyBoundary>);

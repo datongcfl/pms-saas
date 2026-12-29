@@ -20,7 +20,12 @@ test('desk feedback identifies the source page and build, replays the original v
   const page=await browser.newPage({viewport:{width:390,height:844}});
   page.setDefaultTimeout(12000);
   const button=name=>page.getByRole('button',{name,exact:true});
-  await page.goto(first);
+  await page.goto(first+'/#/platform');
+  await page.getByRole('form',{name:'平台运营登录'}).waitFor();
+  assert.equal(await button('登录').count(),0);
+  await page.goto(first+'/#/support');
+  await page.getByRole('form',{name:'客服登录'}).waitFor();
+  await page.goto(first+'/');
   await page.locator('input[name=account]').fill('linked-fixture');
   await page.locator('input[name=password]').fill(clerkPass);
   await button('登录').click();
