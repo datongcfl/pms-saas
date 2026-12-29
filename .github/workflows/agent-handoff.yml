@@ -21,6 +21,7 @@ jobs:
       (
         github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.base.ref == 'main' &&
         github.actor == 'datongcfl'
       ) || (
         github.event_name == 'issue_comment' &&
@@ -68,7 +69,10 @@ jobs:
             }
 
             if (context.eventName === 'pull_request') {
-              const pr = context.payload.pull_request;
+              const eventPr = context.payload.pull_request;
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: eventPr.number });
+              if (pr.state !== 'open' || pr.head.repo?.full_name !== context.payload.repository.full_name ||
+                  pr.base.ref !== 'main' || pr.head.sha !== eventPr.head.sha || pr.draft !== eventPr.draft) return;
               const action = context.payload.action;
               if (action === 'converted_to_draft' || pr.draft) {
                 await setOnly(pr.number, null);
@@ -85,8 +89,10 @@ jobs:
             if (context.eventName === 'issue_comment') {
               const issue_number = context.payload.issue.number;
               const firstLine = (context.payload.comment.body || '').trim().split(/\r?\n/)[0].trim();
+              if (firstLine !== '/ready' && firstLine !== '/pause-review') return;
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
+              if (pr.head.repo?.full_name !== context.payload.repository.full_name || pr.base.ref !== 'main') return;
               if (firstLine === '/ready') {
-                const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
                 if (pr.state !== 'open' || pr.draft) {
                   core.info(`PR #${issue_number} is closed or draft; ignoring /ready.`);
                   return;
