@@ -84,11 +84,11 @@ export function Drawer({p,t,close,done,recovered}:{recovered:()=>void;p:TaskProp
  </div></dialog>
 }
 
-export function Tasks(p:TaskProps&{page:string}){
+export function Tasks(p:TaskProps&{page:string;feedbackSource:string}){
  const {view,b,page,onChange,onDirty,version,open,reset,back}=p;
  const property=view.selected!,selectionVersion=view.selectionVersion,role=b.role;
  const shared={view,onChange,onDirty},scope={property,selectionVersion};
- if(page==='问题反馈')return <B08Feedback view={view} role={role}/>;
+ if(page==='问题反馈')return <B08Feedback view={view} role={role} sourcePage={p.feedbackSource}/>;
  if(page==='服务状态')return <PropertyService tenantId={b.tenantId} propertyId={b.propertyId} selectionVersion={selectionVersion} role={role}/>;
  if(role==='housekeeping')return null;
  switch(page){

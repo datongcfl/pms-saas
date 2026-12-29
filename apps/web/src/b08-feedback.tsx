@@ -3,8 +3,9 @@ import { ClientIdentityError, type IdentityView } from './identity-client.js';
 import { c09Request, operationMessage } from './c09-finance.js';
 import { downloadArchive, downloadAttachment, readFileBase64, type Attachment, type FeedbackItem, type FeedbackPage } from './b08-client.js';
 
-type Props = { view: IdentityView; role: string };
-type PendingFeedback = { op: string; description: string; pageName: string; relatedRef: string; lastError: string; attachmentIds: string[] };
+declare const __PMS_BUILD__: string;
+type Props = { view: IdentityView; role: string; sourcePage?: string };
+type PendingFeedback = { op: string; appVersion?: string; description: string; pageName: string; relatedRef: string; lastError: string; attachmentIds: string[] };
 const statuses: Record<string, string> = { pending: '待处理', in_progress: '处理中', resolved: '已解决' };
 const message = (value: unknown) => operationMessage(value);
 const definiteRejection = (value: unknown) => value instanceof ClientIdentityError
@@ -31,7 +32,7 @@ function FeedbackRow({ item, view, role, onChanged, onMessage }: { item: Feedbac
     catch (error) { onMessage(message(error)); } finally { setBusy(false); }
   }
   return <li data-testid={'b08-feedback-' + item.id}>
-    <p><b>{statuses[item.status] ?? item.status}</b> · {item.pageName} · {item.createdAt.slice(0, 16).replace('T', ' ')}</p>
+    <p><b>{statuses[item.status] ?? item.status}</b> · {item.pageName} · {item.appVersion} · {item.createdAt.slice(0, 16).replace('T', ' ')}</p>
     <p>{item.description}</p>
     {item.relatedRef && <small>关联：{item.relatedRef}</small>}
     {item.lastError && <small>页面错误：{item.lastError}</small>}
@@ -54,12 +55,12 @@ function FeedbackRow({ item, view, role, onChanged, onMessage }: { item: Feedbac
   </li>;
 }
 
-export function B08Feedback({ view, role }: Props) {
+export function B08Feedback({ view, role, sourcePage = '前台工作台' }: Props) {
   const admin = role === 'admin';
   const [revision, setRevision] = useState(0), [cursor, setCursor] = useState<string | null>(null);
   const [page, setPage] = useState<{ key: string; data?: FeedbackPage; error?: string }>({ key: '' });
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
-  const [description, setDescription] = useState(''), [pageName, setPageName] = useState('前台工作台');
+  const [description, setDescription] = useState(''), [pageName, setPageName] = useState(sourcePage);
   const [relatedRef, setRelatedRef] = useState(''), [lastError, setLastError] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const op = useRef<{ signature: string; value: string } | null>(null);
@@ -80,20 +81,21 @@ export function B08Feedback({ view, role }: Props) {
   }, [key]);
   useEffect(() => {
     setCursor(null);
-    setBusy(false); setNotice(''); setDescription(''); setPageName('前台工作台'); setRelatedRef(''); setLastError(''); setFiles([]);
+    setBusy(false); setNotice(''); setDescription(''); setPageName(sourcePage); setRelatedRef(''); setLastError(''); setFiles([]);
     op.current = null; uploaded.current = null;
     try { const raw = sessionStorage.getItem(pendingKey); const parsed = raw ? JSON.parse(raw) as PendingFeedback : null;
       if (parsed && typeof parsed.op === 'string' && Array.isArray(parsed.attachmentIds)) setPending(parsed); else setPending(null);
     } catch { setPending(null); }
-  }, [scopeKey]);
+  }, [scopeKey, sourcePage]);
   function clearPending() { try { sessionStorage.removeItem(pendingKey); } catch { /* storage unavailable */ } setPending(null); }
   async function retryPending() {
     if (!pending || busy) return;
     const startScope = scopeKey;
     setBusy(true); setNotice('');
     try {
+      // The original version is part of the operation fingerprint, including pre-upgrade receipts.
       await c09Request(view, '/feedback', { body: { role, description: pending.description, pageName: pending.pageName,
-        relatedRef: pending.relatedRef, lastError: pending.lastError, appVersion: 'web-b09', attachmentIds: pending.attachmentIds }, op: pending.op });
+        relatedRef: pending.relatedRef, lastError: pending.lastError, appVersion: pending.appVersion ?? 'web-b09', attachmentIds: pending.attachmentIds }, op: pending.op });
       if (scopeRef.current !== startScope) return;
       clearPending(); op.current = null; uploaded.current = null; setRevision(value => value + 1);
       setDescription(''); setRelatedRef(''); setLastError(''); setFiles([]); formRef.current?.reset();
@@ -127,10 +129,10 @@ export function B08Feedback({ view, role }: Props) {
         attachmentIds[index] = attachment.id;
       }
       if (scopeRef.current !== startScope) return;
-      const record: PendingFeedback = { op: op.current.value, description, pageName, relatedRef, lastError, attachmentIds: [...attachmentIds] };
+      const record: PendingFeedback = { op: op.current.value, appVersion: __PMS_BUILD__, description, pageName, relatedRef, lastError, attachmentIds: [...attachmentIds] };
       try { sessionStorage.setItem(pendingKey, JSON.stringify(record)); } catch { /* in-memory pending only if storage is unavailable */ }
       setPending(record);
-      await c09Request(view, '/feedback', { body: { role, description, pageName, relatedRef, lastError, appVersion: 'web-b09', attachmentIds }, op: record.op });
+      await c09Request(view, '/feedback', { body: { role, description, pageName, relatedRef, lastError, appVersion: record.appVersion, attachmentIds }, op: record.op });
       if (scopeRef.current !== startScope) return;
       clearPending();
       op.current = null; uploaded.current = null; setDescription(''); setRelatedRef(''); setLastError(''); setFiles([]);
@@ -145,7 +147,8 @@ export function B08Feedback({ view, role }: Props) {
   return <section data-testid="b08-feedback" aria-label="问题反馈">
     <div className="c09-op-card">
       <h3>提交问题反馈</h3>
-      <p><small>截图只供本店提交人或店长查看；页面错误信息请勿填写住客电话、证件等隐私。</small></p>
+      <p>当前版本 <code data-testid="feedback-version">{__PMS_BUILD__}</code></p>
+      <p><small>反馈仅供本店提交人或店长查看。请先遮挡截图上的住客信息，文字中不要填写电话、证件或支付凭据。</small></p>
       {pending && <div className="c09-note" data-testid="b08-feedback-pending" role="alert">
         <p>有一笔反馈提交结果未确认。为避免重复提交，请先重试查回；也可明确放弃后重新填写。</p>
         <button type="button" data-testid="b08-feedback-retry" disabled={busy} onClick={() => void retryPending()}>重试提交 / 查回</button>

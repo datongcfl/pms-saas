@@ -85,6 +85,7 @@ function Root(){
 function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()=>void;logout:()=>void}){
  const property=view.selected!,role=property.roles[0],clean=role==='housekeeping',admin=role==='admin',lead=admin||role==='manager';
  const home=clean?'房务中心':'今日房态';
+ const [feedbackSource,setFeedbackSource]=useState(home);
  const [page,setPage]=useState(home),[range,span]=useState(7),[t,target]=useState<Target>();
  const [recovery,renew]=useState(0);
  const [epoch,bump]=useState(0),[snapshot,setBoard]=useState<Board>(),[error,warn]=useState('');
@@ -139,6 +140,7 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
  const leave=()=>!(dirty||formDirty)||confirm('还有未提交的内容，确认放弃？');
  function route(next:string,calendarDays?:number){
    if(!leave())return;
+   if(next==='问题反馈'&&page!==next)setFeedbackSource(page);
    if(calendarDays!==undefined)span(calendarDays);
    onDirty(false);form(false);target(undefined);setPage(next);say('');showApproval('');}
  function open(x:Target){if(!leave())return;onDirty(false);form(false);showApproval('');target(x);}
@@ -171,7 +173,7 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
      <OfflineGuide/>
    </div>}
  </section>:!p?<p>正在读取本店房态…</p>:
- <>{page==='今日房态'||page==='房务中心'?<Rooms key={page} {...p} service={page==='房务中心'}/>:page==='排房日历'?<Calendar {...p}/>:page==='有效订单'||page==='历史订单'?<Orders key={page} {...p} history={page==='历史订单'}/>:<div className="sheet modules"><Tasks key={page} {...p} page={page}/></div>}
+ <>{page==='今日房态'||page==='房务中心'?<Rooms key={page} {...p} service={page==='房务中心'}/>:page==='排房日历'?<Calendar {...p}/>:page==='有效订单'||page==='历史订单'?<Orders key={page} {...p} history={page==='历史订单'}/>:<div className="sheet modules"><Tasks key={page} {...p} page={page} feedbackSource={feedbackSource}/></div>}
  {t&&<Drawer key={JSON.stringify(t)+recovery} p={{...p,onDirty:form}} recovered={()=>{form(false);renew(i=>i+1);target(undefined);say('已查回原操作成功回执，请核对最新记录。');reload();}} t={t} close={close} done={x=>{target(x);changed();}}/>}</>}
  {notice&&!approval&&!t&&<div role="status" className="toast">{notice}</div>}
  </div></main></div>
