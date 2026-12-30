@@ -80,6 +80,116 @@ test('invoice fixture waits for route completion before removal and propagates e
  }
 });
 
+// Keep each matcher installed until its response and active callbacks are
+// complete. Playwright's {times:1} removes the matcher *before* executing the
+// callback. With two held requests, completing either can disable interception
+// while the other is still paused; it is not safe to fulfill that route later.
+function holdGet(page,match){
+ const waiting=Promise.withResolvers(),release=Promise.withResolvers();
+ void waiting.promise.catch(()=>{});
+ const handlers=[],errors=[];
+ let finishing;
+ const handler=route=>{
+  const operation=(async()=>{
+   try{
+    if(finishing||route.request().method()!=='GET'){await route.continue();return;}
+    // Every matching GET while paused gets its real response and waits for
+    // the same gate; a second refresh cannot bypass the pending-read check.
+    const response=await route.fetch();
+    waiting.resolve(response);await release.promise;await route.fulfill({response});
+   }catch(error){
+    errors.push(error);waiting.reject(error);
+    try{await route.abort();}catch(cleanup){errors.push(cleanup);}
+   }
+  })();handlers.push(operation);return operation;
+ };
+ return {
+  install:()=>page.route(match,handler),
+  wait:async()=>{let timer;try{return await Promise.race([waiting.promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('expected projection GET')),8000);})]);}finally{clearTimeout(timer);}},
+  finish:()=>finishing??=(async()=>{
+   release.resolve();
+   let complete=0;
+   for(;complete<handlers.length;complete++)await handlers[complete];
+   try{await page.unroute(match,handler);}catch(error){errors.push(error);}
+   for(;complete<handlers.length;complete++)await handlers[complete];
+   const failures=[...new Set(errors)];
+   if(failures.length===1)throw failures[0];
+   if(failures.length>1)throw new AggregateError(failures,'projection GET or interception cleanup failed');
+  })(),
+ };
+}
+
+test('paired GET fixture keeps both matchers until their real responses complete',async()=>{
+ const matchers=new Map(),pending=new Set(),response={status:()=>200};
+ const page={
+  route:async(match,handler,options)=>{assert.equal(options?.times,undefined,'one-shot matcher can disable a held route');matchers.set(match,handler);},
+  unroute:async(match,handler)=>{
+   assert.equal(matchers.get(match),handler);assert.equal(pending.has(match),false,'unregistered a paused response');
+   matchers.delete(match);
+   if(pending.size)assert.ok(matchers.size,'disabled interception with outstanding routes');
+  },
+ };
+ const trigger=(match,{failure}={})=>{
+  pending.add(match);
+  return matchers.get(match)({
+   request:()=>({method:()=> 'GET'}),
+   fetch:async()=>response,
+   fulfill:async()=>{await new Promise(setImmediate);assert.ok(matchers.has(match));if(failure)throw failure;pending.delete(match);},
+   abort:async()=>{pending.delete(match);},
+  });
+ };
+ const invoice=holdGet(page,'invoice'),order=holdGet(page,'order');
+ await invoice.install();await order.install();
+ const invoiceJob=trigger('invoice'),orderJob=trigger('order');
+ assert.equal(await invoice.wait(),response);assert.equal(await order.wait(),response);
+ await invoice.finish();await invoiceJob;
+ assert.deepEqual([...pending],['order']);assert.ok(matchers.has('order'));
+ await order.finish();await orderJob;
+ assert.equal(pending.size,0);assert.equal(matchers.size,0);
+ const broken=holdGet(page,'broken'),failure=new Error('synthetic GET completion failure');
+ await broken.install();const job=trigger('broken',{failure});assert.equal(await broken.wait(),response);
+ await assert.rejects(broken.finish(),{message:failure.message});await job;
+ assert.equal(pending.size,0);assert.equal(matchers.size,0);
+});
+
+// Read the real browser request through route.fetch(), whose APIResponse owns
+// its body independently of Chromium's Network.getResponseBody cache. The
+// actual response is still delivered to the original browser request.
+async function assertInitialInvoiceProjection(page,match,open,expected){
+ const read=holdGet(page,match);
+ await read.install();
+ try{
+  await open();
+  const response=await read.wait();
+  assert.equal(response.status(),200,'original order invoice GET status');
+  assert.deepEqual(await response.json(),expected,'unrecorded original order projection');
+ }finally{await read.finish();}
+}
+
+test('initial invoice projection verifies the fetched body before delivering the response',async()=>{
+ const expected={revision:0,status:null};
+ for(const [status,body,pass] of [[200,expected,true],[200,{revision:1,status:'issued'},false],[503,expected,false]]){
+  let handler,requestComplete=false,fetches=0,bodyReads=0,fulfills=0,removed=false;
+  const response={status:()=>status,json:async()=>{
+   assert.equal(requestComplete,false,'real body must be captured before browser completion');
+   bodyReads++;return body;
+  }};
+  const page={
+   route:async(_match,callback)=>{handler=callback;},
+   unroute:async(_match,callback)=>{assert.equal(callback,handler);assert.equal(requestComplete,true);removed=true;},
+   waitForResponse:async()=>{throw Error('browser Network.getResponseBody is unavailable');},
+  };
+  const open=async()=>{void handler({
+   request:()=>({method:()=> 'GET'}),
+   fetch:async()=>{fetches++;return response;},
+   fulfill:async options=>{assert.equal(options.response,response,'browser must get the actual fetched response');fulfills++;requestComplete=true;},
+  });};
+  const read=assertInitialInvoiceProjection(page,'invoice',open,expected);
+  if(pass)await read;else await assert.rejects(read,{name:'AssertionError'});
+  assert.equal(fetches,1);assert.equal(bodyReads,status===200?1:0);assert.equal(fulfills,1);assert.ok(removed);
+ }
+});
+
 async function assertStableInvoiceLabel(page,label,role='textbox'){
  const control=page.getByLabel(label,{exact:true});
  assert.equal(await page.getByRole(role,{name:label,exact:true}).count(),1,'unique accessible control: '+label);
@@ -133,12 +243,8 @@ test('manual invoice: original order, roles, two APIs, idempotence, privacy and 
  await page.getByTestId('c09-room-102').click();
  await page.getByText('订单号 '+secondOrder,{exact:true}).waitFor();
  try{
-  const [initialRead]=await Promise.all([
-   page.waitForResponse(response=>response.request().method()==='GET'&&new URL(response.url()).pathname===ownProjection),
-   page.getByRole('button',{name:'开票记录',exact:true}).click(),
-  ]);
-  assert.equal(initialRead.status(),200,'original order invoice GET status');
-  assert.deepEqual(await initialRead.json(),unrecorded,'unrecorded original order projection');
+  await assertInitialInvoiceProjection(page,url=>url.pathname===ownProjection,
+   ()=>page.getByRole('button',{name:'开票记录',exact:true}).click(),unrecorded);
   await page.getByRole('region',{name:'原单开票记录'}).getByText('尚未记录，不能据此判断是否已开票。',{exact:true}).waitFor();
  }catch(e){t.diagnostic('Initial invoice browser error classes: '+(pageErrors.join(',')||'none'));throw e;}
  assert.deepEqual(pageErrors,[],'no error rendering original-order invoice component');
@@ -193,6 +299,40 @@ test('manual invoice: original order, roles, two APIs, idempotence, privacy and 
  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'重读最新开票记录',exact:true}).click();
  await eventual(async()=>await correctionReason.isEditable(),'explicit reread did not refresh the grant');
  assert.equal(await correctionReason.inputValue(),'','the confirmed discard only resets this editor');
+ // A current-scope projection notification may arrive while an authorized
+ // employee types. Hold the verified real GET, not the decision or the POST.
+ // Never disable/blur the local draft; never submit before validation returns.
+ await page.bringToFront();
+ await page.locator('section[aria-label="原单办理"][aria-busy="false"]').waitFor();
+ await page.getByRole('region',{name:'原单开票记录'}).getByText('正在核对开票记录…',{exact:true}).waitFor({state:'hidden'});
+ await correctionReason.fill('合成浏览器');
+ await correctionReason.focus();
+ assert.equal(await correctionReason.evaluate(e=>document.activeElement===e),true,'precondition: focused invoice draft');
+ const originalDraft=await correctionReason.elementHandle();
+ // This notification independently reloads both the invoice and original-order
+ // projections. Hold both, to catch an inert ancestor around an editable input.
+ const scopeKey=[s.deskId,s.scope.tenantId,s.scope.propertyId].join('.');
+ const invoiceRead=holdGet(page,url=>url.pathname===ownProjection);
+ const orderRead=holdGet(page,url=>url.pathname===ownProjection.replace(/\/invoice-note$/,''));
+ await invoiceRead.install();await orderRead.install();
+ try{
+  await page.evaluate(detail=>window.dispatchEvent(new CustomEvent('pms:c09:committed',{detail})),scopeKey);
+  const [held,orderHeld]=await Promise.all([invoiceRead.wait(),orderRead.wait()]);
+  assert.equal(held.status(),200);assert.equal((await held.json()).canCorrect,true);assert.equal(orderHeld.status(),200);
+  const region=page.locator('section[aria-label="原单开票记录"]');
+  await region.getByText('正在核对开票记录…',{exact:true}).waitFor();
+  const currentDraft=await correctionReason.elementHandle();
+  assert.equal(await originalDraft.evaluate((e,current)=>e===current,currentDraft),true,'background check must keep same draft node');
+  assert.equal(await correctionReason.isEditable(),true,'background check must not disable local draft input');
+  assert.equal(await correctionReason.evaluate(e=>document.activeElement===e),true,'background check must not blur the active draft');
+  await correctionReason.press('End');await correctionReason.pressSequentially('X');
+  assert.equal(await correctionReason.inputValue(),'合成浏览器X');
+  assert.equal(await region.getByRole('button',{name:'更正为未开票'}).isDisabled(),true,'unverified correction must not submit');
+  await invoiceRead.finish();
+  await region.getByText('正在核对开票记录…',{exact:true}).waitFor({state:'hidden'});
+  assert.equal(await page.locator('section[aria-label="原单办理"]').getAttribute('aria-busy'),'true');
+  assert.equal(await region.getByRole('button',{name:'更正为未开票'}).isDisabled(),true,'unchecked original order alone still gates writes');
+ }finally{await Promise.all([invoiceRead.finish(),orderRead.finish()]);}
  await correctionReason.fill('合成浏览器更正理由');page.once('dialog',d=>d.accept());
  let correctionOp;
  await withHeldPost(page,'**/invoice-note/correct','invoice.correct',()=>page.getByRole('button',{name:'更正为未开票'}).click(),async({op,body})=>{
