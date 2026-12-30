@@ -1,7 +1,7 @@
 import React,{useState,useEffect,useCallback,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import {identityRequest,identityMessage,roleLabel,ClientIdentityError,type IdentityView,type PropertyItem} from '../src/identity-client';
-import {boundary,beginLogout,publishIdentity,watchBoundary} from '../src/session-boundary';
+import {boundary,beginLogout,hasSharedBoundaryStorage,publishIdentity,watchBoundary} from '../src/session-boundary';
 import {approvalFeedbackEvent,approvalOutcome,c09ScopeKey,c09Request,useC09Pending,operationMessage} from '../src/c09-finance';
 import {C09PendingRecovery,useC09Read} from '../src/c09-operations';
 import {OfflineGuide} from '../src/c09-offline-guide';
@@ -29,56 +29,90 @@ const icons:Record<string,string>={
 };
 function Icon({name}:{name:string}){return <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]}/></svg>}
 function Logo(){return <div className="logo"><svg width="32" height="32" viewBox="0 0 36 36" fill="none" aria-hidden="true"><circle cx="26" cy="9" r="5" fill="#ffc273"/><path d="M2 26 13 7l10 17H10l4-7 6 10h13" stroke="currentColor" strokeWidth="3.3" strokeLinejoin="round" strokeLinecap="round"/></svg>栖云智宿</div>}
-function Login({run,busy}:{run:(p:string,b:object)=>void;busy:boolean}){
+function Login({run,busy,reauth=false}:{run:(p:string,b:object)=>void;busy:boolean;reauth?:boolean}){
  const [mode,set]=useState('登录');
- return <><h1>{mode==='登录'?'登录门店':mode}</h1>
- <form key={mode} onSubmit={e=>{e.preventDefault();run('/auth/'+(mode==='登录'?'login':mode==='接受邀请'?'invitations/claim':'recovery/claim'),Object.fromEntries(new FormData(e.currentTarget)));}}>
- <label>{mode==='登录'?'账号':'验证码'}<input required autoComplete={mode==='登录'?'username':'one-time-code'} name={mode==='登录'?'account':'code'}/></label>
- <label>{mode==='登录'?'密码':'设置新密码'}<input required name="password" type="password" autoComplete={mode==='登录'?'current-password':'new-password'}/></label>
+ const login=mode==='登录',invite=mode==='接受邀请';
+ return <>{!reauth&&<h1>{login?'登录门店':mode}</h1>}
+ {invite&&<p>首次入职请设置密码。已有账号请先登录，在「选择门店与岗位」领取邀请，无需改密码。</p>}
+ <form key={mode} aria-label={login?'员工登录':mode} onSubmit={e=>{e.preventDefault();run('/auth/'+(login?'login':invite?'invitations/claim':'recovery/claim'),Object.fromEntries(new FormData(e.currentTarget)));}}>
+ <label>{login?'账号':invite?'邀请码':'找回码'}<input required autoComplete={login?'username':'one-time-code'} name={login?'account':'code'}/></label>
+ <label>{login?'密码':'设置新密码'}<input required name="password" type="password" autoComplete={login?'current-password':'new-password'}/></label>
  <button className="primary" disabled={busy}>{mode}</button></form>
- <div className="chips">{['登录','接受邀请','找回密码'].filter(x=>x!==mode).map(x=><button key={x} onClick={()=>set(x)}>{x}</button>)}</div></>
+ {!reauth&&<div className="chips">{['登录','接受邀请','找回密码'].filter(x=>x!==mode).map(x=><button key={x} onClick={()=>set(x)}>{x}</button>)}</div>}</>
 }
 const me=()=>identityRequest<IdentityView>('/me/properties',undefined,AbortSignal.timeout(9000));
 function Root(){
  const [v,show]=useState<IdentityView|null>(null),[role,choose]=useState(''),[busy,wait]=useState(true);
- const [error,warn]=useState(''),[locked,lock]=useState(!!boundary().pending);
- const stamp=useRef(boundary().stamp);
+ const [error,warn]=useState(''),[notice,notify]=useState(''),[locked,lock]=useState(!!boundary().pending);
+ const [reauth,authenticate]=useState(false);
+ const stamp=useRef(boundary().stamp),epoch=useRef(0);
  const restore=useCallback(async()=>{
-   show(null);choose('');wait(true);warn('');
+   const task=++epoch.current;
+   show(null);choose('');wait(true);warn('');notify('');authenticate(false);
    try{
-     const s=boundary();stamp.current=s.stamp;lock(!!s.pending);
-     if(s.pending||s.phase==='signed-out')return;
-     const entry=await me();show(entry);
+     const s=boundary();stamp.current=s.stamp;
+     const blocked=!!s.pending||!hasSharedBoundaryStorage();
+     lock(blocked);
+     if(blocked||s.phase==='signed-out')return;
+     const entry=await me();
+     if(task!==epoch.current)return;
+     show(entry);
      if(entry.selected?.roles.length===1)choose(entry.selected.roles[0]);
-   }catch(e){if(!(e instanceof ClientIdentityError&&e.status===401))warn(identityMessage(e));}
-   finally{wait(false);}
+   }catch(e){if(task===epoch.current&&!(e instanceof ClientIdentityError&&e.status===401))warn(identityMessage(e));}
+   finally{if(task===epoch.current)wait(false);}
  },[]);
- useEffect(()=>{void restore();return watchBoundary(()=>{if(boundary().stamp!==stamp.current)void restore();});},[restore]);
+ useEffect(()=>{
+   void restore();
+   const stop=watchBoundary(()=>{if(boundary().stamp!==stamp.current)void restore();});
+   return ()=>{++epoch.current;stop();};
+ },[restore]);
  async function change(path:string,data:object,selectedRole?:string){
    if(busy)return;
-   wait(true);warn('');choose('');show(null);
-   const logout=path==='/auth/logout';
-   const marker=logout?beginLogout():boundary().pending;stamp.current=boundary().stamp;lock(!!marker);
+   const logout=path==='/auth/logout',login=path==='/auth/login',invite=path==='/auth/invitations/claim';
+   if(stamp.current!==boundary().stamp||((locked||boundary().pending)&&!logout&&!login)){void restore();return;}
+   const task=++epoch.current;
+   wait(true);warn('');notify('');choose('');show(null);
+   const marker=logout?beginLogout():boundary().pending;
+   stamp.current=boundary().stamp;
+   if(logout){lock(true);authenticate(false);}
    try{
     await identityRequest(path,data,AbortSignal.timeout(10000));
-    if(!publishIdentity(logout||path==='/auth/recovery/claim'?'signed-out':'refresh',marker))throw Error();
-    stamp.current=boundary().stamp;lock(false);
+    if(task!==epoch.current)return;
+    if(!publishIdentity(logout||path==='/auth/recovery/claim'?'signed-out':'refresh',marker)){void restore();return;}
+    stamp.current=boundary().stamp;lock(false);authenticate(false);
     if(logout)return;
-    if(path.endsWith('claim')){warn('验证已完成，请登录。');return;}
-    const next=await me();show(next);
+    if(path==='/auth/recovery/claim'||(invite&&!v)){notify('验证已完成，请登录。');return;}
+    const next=await me();
+    if(task!==epoch.current)return;
+    show(next);
+    if(invite)notify('邀请已领取，请选择门店与岗位。');
     if(selectedRole&&next.selected?.roles.includes(selectedRole))choose(selectedRole);
-   }catch(e){warn(logout?'退出尚未确认，已锁定本机界面。':identityMessage(e));}
-   finally{wait(false);}
+   }catch(e){
+    if(task!==epoch.current)return;
+    if(stamp.current!==boundary().stamp){void restore();return;}
+    if(invite&&v&&e instanceof ClientIdentityError&&['INVITATION_NOT_USABLE','INVITATION_ACCOUNT_REQUIRED','ACTIVATION_REQUIRED','INVALID_PASSWORD_LENGTH'].includes(e.code))show(v);
+    warn(logout?'退出尚未确认，请重试退出或重新认证。':identityMessage(e));
+   }finally{if(task===epoch.current)wait(false);}
  }
  const logout=()=>void change('/auth/logout',{});
  const select=(p:PropertyItem,r:string)=>void change('/me/properties/select',{tenantId:p.tenant_id,propertyId:p.property_id},r);
- if(v&&role&&v.selected?.roles.includes(role)){
+ if(!locked&&v&&role&&v.selected?.roles.includes(role)){
    const scoped={...v,selected:{...v.selected,roles:[role]}};
-   return <Work key={[v.id,v.selectionVersion,v.selected.property_id,role].join(':')} view={scoped} reset={restore} pick={()=>choose('')} logout={logout}/>;
+   return <Work key={[v.id,v.selectionVersion,v.selected.tenant_id,v.selected.property_id,role].join(':')} view={scoped} reset={restore} pick={()=>{choose('');notify('');}} logout={logout}/>;
  }
- return <div className="welcome"><section><Logo/>{busy?<p>正在核对账号和门店…</p>:locked?<button onClick={logout}>重新确认退出</button>:v?<><h1>选择门店与岗位</h1>
- {v.properties.map(p=><div className="property" key={p.property_id}><h3>{p.display_name}</h3><div className="chips">{p.roles.map(r=><button key={r} onClick={()=>select(p,r)}>{roleLabel[r]??r}　→</button>)}</div></div>)}
- {!v.properties.length&&<p>当前账号没有可用门店</p>}<button onClick={logout}>退出账号</button></>:<Login run={change} busy={busy}/>}
+ return <div className="welcome"><section><Logo/>{busy?<p>正在核对账号和门店…</p>:locked?<><h1>工作台已锁定</h1>
+ <p>{boundary().pending?'尚未确认上一位员工退出。':'浏览器无法保存换班状态，请重新认证。'}</p>
+ <div className="chips"><button onClick={logout}>重新确认退出</button><button onClick={()=>authenticate(true)}>重新认证</button></div>
+ {reauth&&<Login run={change} busy={busy} reauth/>}</>:v?<><h1>选择门店与岗位</h1>
+ <p>当前账号　{v.account}</p>
+ {v.properties.map(p=><div className="property" key={p.tenant_id+':'+p.property_id}><h3>{p.display_name}</h3><div className="chips">{p.roles.map(r=><button key={r} onClick={()=>select(p,r)}>{roleLabel[r]??r}　→</button>)}</div></div>)}
+ {!v.properties.length&&<p>当前账号没有可用门店</p>}
+ <details><summary>领取员工邀请</summary>
+ <form aria-label="领取员工邀请" onSubmit={e=>{e.preventDefault();void change('/auth/invitations/claim',{code:String(new FormData(e.currentTarget).get('code')??'').trim()});}}>
+ <label>邀请码<input name="code" required autoComplete="off"/></label>
+ <button className="primary">领取邀请</button></form></details>
+ <div className="chips"><button onClick={logout}>退出账号</button></div></>:<Login run={change} busy={busy}/>}
+ {notice&&<p role="status">{notice}</p>}
  {error&&<p role="alert">{error}</p>}<small>仅限授权员工使用</small></section></div>
 }
 

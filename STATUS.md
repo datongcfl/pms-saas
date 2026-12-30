@@ -6,7 +6,7 @@
 |---|---|---|
 | 已合并主线 | [88cab89](https://github.com/datongcfl/pms-saas/commit/88cab8986e113c0887ac2a8a4b7d7d1b58cdf84a) · [S05 验收](docs/acceptance-index.md#s05-sealed) · 数据库 0030 | 判断后台能力和依赖。该提交的默认前端与本次 desk 不同 |
 | 试用参照 | [trial-001-clean](https://github.com/datongcfl/pms-saas/tree/trial-001-clean) · `e7f9da9` · 0030 | 公开清理版，不含本机数据。只读参照。试用机的实际安装与数据另行保留，不能用标签替代本机备份 |
-| 门店开发候选 | [原分支](https://github.com/datongcfl/pms-saas/tree/plan/final-from-trial-001) · 0030 · `0.1.0-dev` | 首批联调 [0f221a4](https://github.com/datongcfl/pms-saas/commit/0f221a463624da35538f24b9a45d1ad9e9a08ed5)，后续统一默认启动、反馈、交接、CI。审查以实时 PR 头提交为准 |
+| 门店开发候选 | [草稿 #57](https://github.com/datongcfl/pms-saas/pull/57) · 0030 · `0.1.0-dev` | 首批联调 [0f221a4](https://github.com/datongcfl/pms-saas/commit/0f221a463624da35538f24b9a45d1ad9e9a08ed5)，后续统一默认启动、反馈、交接、CI。审查以实时 PR 头提交为准 |
 | 正式交付 | [Releases](https://github.com/datongcfl/pms-saas/releases) | 核对时没有正式发行版。包版本表示开发阶段，产品规划 V1.1 和数据库编号分别管理 |
 
 ## 当前决策
@@ -20,10 +20,12 @@
 
 ## 在审工作和集成风险
 
+- [#57 · 门店候选](https://github.com/datongcfl/pms-saas/pull/57) 建立后在审数增至 8。独立复审在 `365a3f1` 发现已有员工无法领取邀请、浏览器无法保存换班状态时静默恢复的问题。[首轮](https://github.com/datongcfl/pms-saas/actions/runs/52636574862) 为 25/29。两平台工作台用例通过，发票更正均超时，Windows B01 首次连接失败，汇总正确阻断。后续补身份回归，并单独复用 [#55 的发票更正保焦和回归测试](https://github.com/datongcfl/pms-saas/pull/55#issuecomment-8111443572)，未引入 S06 或 0031。Windows 初始连接失败原因仍待定位。以 #57 新提交的复跑记录为准。
+
 - [#55 · S06](https://github.com/datongcfl/pms-saas/pull/55) 是草稿，核对时为 `17922307`。首次 28/30，重跑后 [30/30](https://github.com/datongcfl/pms-saas/actions/runs/52066261583)。Windows B01/B02 初始失败原因未关闭。其演练使用 `dist/web`。合入前须协调 0031、API、Worker、维护状态与桌面只读提示，验证目标店停写、其他店可写、旧回执可查。保留原测试，另用实际 desk 构建复验。新增 CI 作业需一并列入汇总。
 - [#56 · 另一布局](https://github.com/datongcfl/pms-saas/pull/56) 正文所列 `b68af08` 落后于[后续提交](https://github.com/datongcfl/pms-saas/pull/56#issuecomment-8112966594) `baffbcb`。其布局不进入 desk。报表、服务面板、员工、档案等共享修改需逐项评估。两 PR 均改动工作台与发票组件，合并顺序变化须重测。不得仅凭旧截图或旧评审意见合入。
 - [5 项依赖更新](https://github.com/datongcfl/pms-saas/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot) 分开处理。先核对依赖告警、锁文件和 Node 24 兼容性，保留双入口构建与旧库升级回归。PR 数量不代表漏洞数量或严重程度。
-- 分支核对时共 42 个。1 个主线、32 个已被主线包含的历史分支、2 个试用和开发引用、7 个在审分支。历史引用先归为只读查证范围，未删除。按[分支核查办法](docs/delivery.md#分支与回退)重算，不能用名称或存在时间判定可删。
+- 创建 #57 前分支核对时共 42 个。1 个主线、32 个已被主线包含的历史分支、2 个试用和开发引用、7 个在审分支。历史引用先归为只读查证范围，未删除。按[分支核查办法](docs/delivery.md#分支与回退)重算，不能用名称或存在时间判定可删。
 
 ## 问题与复验顺序
 

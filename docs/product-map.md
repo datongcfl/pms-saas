@@ -15,7 +15,7 @@
 
 | desk 已接入口 | 主线已有业务与接口 | desk 已验或待补的关键场景 |
 |---|---|---|
-| 登录、选店、员工权限、门店档案 | C03/C05 · `/auth/login`、`/me/properties/select`、`/me/staff`、`/me/catalog`、`/business-day/initialize` | 已验店长登录选店、切客房。补验空店启用、撤权、跨店同房号、旧请求晚到。 |
+| 登录、选店、员工权限、门店档案 | C03/C05 · `/auth/login`、`/auth/invitations/claim`、`/me/properties/select`、`/me/staff`、`/me/catalog`、`/business-day/initialize` | 已验店长登录选店、切客房。新员工设置密码，已有员工在选店页领取邀请。[身份回归](../tests/desk/identity.test.mjs)覆盖新旧员工、重复领取、换班锁屏和重新认证。补验空店启用、撤权、跨店同房号、旧请求晚到。 |
 | 今日房态、排房日历、有效及历史订单 | C06/C09/B07 · `/workbench`、`/realtime/tickets`、`/realtime/stream`、`/reservations`、`/history` | 已验 7/30 天切换。有效单默认从营业日起 30 天，全部日期和历史搜索仅筛当前页。补验翻页、无房号原单、跨窗口定位。 |
 | 房价设置、新建预订 | B01 · `/daily-rates/range`、`/hourly-rules`、`/price-limits`、`GET /price-preview`、`GET /availability`、`POST /reservations` | 已验过夜缺价、迟到报价、按 Esc 后取消关闭保留输入、两晚建单并回原单。钟点只验跨日核价。补验同总额不同逐晚价、钟点落单、两进程抢最后一间。 |
 | 原单排房、入住和变更 | C06/C07/B01/B02 · `R/assign`、`R/check-in`、`R/change-preview`、`R/move`、`R/reschedule`、`R/extend`、`R/convert-overnight`、`R/cancel`、`R/no-show` | 补验全段无连续房、锁房确认、退订定金、换房留清扫单、续住冲突后原单不变。 |
