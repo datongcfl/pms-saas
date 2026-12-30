@@ -1,4 +1,5 @@
 import {calendarInventory} from '../src/calendar-inventory';
+import {yuan} from '../src/c09-math';
 import {hotelMinute} from '../src/b01-time';
 import type {B03Role,B03Fault,B03Cleaning} from '../src/b03-room-services';
 import type {IdentityView} from '../src/identity-client';
@@ -16,15 +17,51 @@ export type Board={tenantId:string;propertyId:string;role:B03Role;businessDay:st
   blocks:{roomId:string;begin:string;end:string;kind:string;reservationId?:string}[];
   b01?:true;b02?:true;b03?:true;b04?:true;b05?:true;b06?:true;b07?:true;
   paymentMethodsV2?:true;invoiceNotes?:true;s01?:true;s02?:true;s03?:true;s04?:true;s05?:true};
-export type Balance={reservationId:string;roomId:string|null;roomNo:string|null;channelOrderNo:string|null;
+export type Balance={kind:string;status:'checked_in'|'checked_out';reservationId:string;roomId:string|null;roomNo:string|null;channelOrderNo:string|null;
   postedBalanceCents:number|null;plannedBalanceCents:number|null;settlementClosed:boolean;pendingRefundCents:number};
 export type Summary={businessDay:string;arrivalsCount:number;departuresCount:number;activeTotal:number;pendingRefundTotal:number;
   unsettledTotal:number;unsettledTruncated:boolean;unsettled:Balance[]};
+export const uuid=(s:unknown)=>typeof s==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s);
+const count=(n:number)=>Number.isSafeInteger(n)&&n>=0;
+export const textOrNull=(s:unknown)=>s===null||typeof s==='string';
+
+// The home queue and the dedicated list share the refund-first contract.
+// An incomplete overview must never present a staff member with a false zero.
+export function validBalances(page:Omit<Summary,'unsettledTruncated'>,hasMore:boolean,filter='',q='',cursor?:string){
+  if(typeof hasMore!=='boolean')return false;
+  const {unsettled:rows,activeTotal,pendingRefundTotal,unsettledTotal}=page;
+  if(![page.arrivalsCount,page.departuresCount,activeTotal,pendingRefundTotal,unsettledTotal].every(count)||
+     unsettledTotal!==activeTotal+pendingRefundTotal||!Array.isArray(rows)||rows.length>100)return false;
+  const ids=new Set<string>();
+  let refunds=0;
+  for(const row of rows){
+    if(!row||!uuid(row.reservationId)||ids.has(row.reservationId.toLowerCase())||!uuid(row.roomId)||
+       !textOrNull(row.roomNo)||!textOrNull(row.channelOrderNo)||!['overnight','hourly'].includes(row.kind)||
+       (filter&&row.status!==filter)||!Number.isSafeInteger(row.pendingRefundCents))return false;
+    ids.add(row.reservationId.toLowerCase());
+    if(row.status==='checked_out'){
+      if(refunds!==ids.size-1||row.settlementClosed!==true||row.pendingRefundCents<=0||row.postedBalanceCents!==null||row.plannedBalanceCents!==null)return false;
+      refunds++;
+    }else if(row.status!=='checked_in'||row.settlementClosed!==false||row.pendingRefundCents!==0||
+      !Number.isSafeInteger(row.postedBalanceCents)||(row.plannedBalanceCents!==null&&!Number.isSafeInteger(row.plannedBalanceCents)))return false;
+  }
+  if(refunds>pendingRefundTotal||rows.length-refunds>activeTotal)return false;
+  if(hasMore&&rows.length!==100)return false;
+  // Totals cover the entire store. A keyword search or later page can be
+  // empty even when other orders still need attention.
+  if(!q&&!cursor){
+    const total=filter==='checked_in'?activeTotal:filter==='checked_out'?pendingRefundTotal:unsettledTotal;
+    if(rows.length!==Math.min(100,total)||hasMore!==(total>100))return false;
+    if(!filter&&refunds!==Math.min(100,pendingRefundTotal))return false;
+  }
+  return true;
+}
+
 export type Target={mode:'book'|'order'|'service';room?:string;id?:string;date?:string};
 export type Open=(target:Target)=>void;
 export const day=(s:string)=>hotelMinute(s).slice(0,10);
 export const plus=(s:string,n:number)=>new Date(Date.parse(s)+n*86400000).toISOString().slice(0,10);
-export const money=(c:number|null|undefined)=>c==null?'—':'¥'+(c/100).toFixed(2).replace(/\.00$/,'');
+export const money=(c:number|null|undefined)=>c==null?'—':yuan(c).replace(/\.00$/,'');
 export const channels:Record<string,string>={DIRECT:'门店直订',CTRIP:'携程',MEITUAN:'美团',OTA:'其他 OTA',PHONE:'电话预订'};
 export const status:Record<string,string>={confirmed:'已预订',checked_in:'在住',checked_out:'已退房',no_show:'未到店',cancelled:'已取消'};
 export const dateText=(o:Order)=>o.kind==='hourly'?hotelMinute(o.begin_at).slice(5)+' 至 '+hotelMinute(o.end_at).slice(5):day(o.begin_at).slice(5)+' 至 '+day(o.end_at).slice(5);
@@ -51,8 +88,23 @@ export function validate(b:Board,v:IdentityView,n:number){
    }
    if(b.blocks.some(x=>x.kind==='cleaning'&&(x.begin!==b.businessDay||x.end!==plus(b.businessDay,1))||
       (x.kind==='cleaning'||x.kind==='maintenance')&&x.reservationId!==undefined))throw Error();
- }else if(b.rates||b.reservations||!b.blocks.every(x=>!x.reservationId&&ids.has(x.roomId)&&
-    ['cleaning','maintenance','reserved','occupied'].includes(x.kind)&&validDate(x.begin)&&validDate(x.end)&&x.begin<x.end))throw Error();
+ }else{
+   const end=plus(b.begin,b.days);
+   const occupied=new Set<string>();
+   if('rates' in b||'reservations' in b||!Array.isArray(b.blocks))throw Error();
+   for(const x of b.blocks){
+     // An old projection may include yesterday's expired-looking stay instead
+     // of its remaining buffer. Do not turn an inconsistent block into 空净.
+     if(!ids.has(x.roomId)||Object.keys(x).some(k=>!['roomId','kind','begin','end'].includes(k))||
+       !['cleaning','maintenance','reserved','occupied'].includes(x.kind)||!validDate(x.begin)||!validDate(x.end)||
+       x.begin>=x.end||x.begin>=end||x.end<=b.begin)throw Error();
+     if(x.kind==='occupied'){
+       if(x.end!==end||occupied.has(x.roomId))throw Error();
+       occupied.add(x.roomId);
+     }
+   }
+   if(b.rooms.some(r=>(r.status==='occupied')!==occupied.has(r.id)||r.overduePhysicalHold&&!occupied.has(r.id)))throw Error();
+ }
  return b;
 }
 // Called for an existing half-open block only. An hourly protection interval

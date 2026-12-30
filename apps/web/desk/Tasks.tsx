@@ -5,7 +5,7 @@ import {B05Shifts} from '../src/b05-shifts';
 import {B06Reports} from '../src/b06-reports';
 import {B07Approvals} from '../src/b07-approvals';
 import {B08Feedback} from '../src/b08-feedback';
-import {B09Frontdesk} from '../src/b09-frontdesk';
+import {OrderLookup} from './OrderLookup';
 import {C09Operations,C09PendingRecovery} from '../src/c09-operations';
 import {useC09Command} from '../src/c09-finance';
 import {OfflineGuide} from '../src/c09-offline-guide';
@@ -93,7 +93,7 @@ export function Tasks(p:TaskProps&{page:string;feedbackSource:string}){
  if(role==='housekeeping')return null;
  switch(page){
  case '交接班':return <B05Shifts {...shared} day={b.businessDay}/>;
- case '未结与待退':return <B09Frontdesk view={view} day={b.businessDay} role={role} refresh={version} onOpen={(id,r)=>open({mode:'order',id,room:r??undefined})}/>;
+ case '未结与待退':return <OrderLookup {...p} initial="unsettled"/>;
  case '业务审批':return <B07Approvals view={view} version={version} onChange={onChange}/>;
  case '断网指引':return <OfflineGuide/>;
  case '门店助手':return <PropertyAI {...scope} role={role} onRooms={back}/>;

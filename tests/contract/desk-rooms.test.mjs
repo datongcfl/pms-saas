@@ -7,13 +7,13 @@ import {calendarInventory} from '../../apps/web/src/calendar-inventory.ts';
 const model=new URL('../../apps/web/desk/model.ts',import.meta.url).href;
 const hook=registerHooks({
  resolve(specifier,context,nextResolve){
-   if(context.parentURL===model&&['../src/calendar-inventory','../src/b01-time'].includes(specifier)){
+   if(context.parentURL===model&&['../src/calendar-inventory','../src/b01-time','../src/c09-math'].includes(specifier)){
      return nextResolve(specifier+'.ts',context);
    }
    return nextResolve(specifier,context);
  }
 });
-const {project,validate,orderLabel,openOrder}=await import(model);
+const {project,validate,orderLabel,openOrder,money}=await import(model);
 hook.deregister();
 
 const day='2027-04-10',tomorrow='2027-04-11';
@@ -116,4 +116,44 @@ test('maintenance is half-open and a room in a future maintenance interval stays
  b.rooms[0].status='maintenance';
  assert.equal(read(b).cards[0].state,'fix');
  assert.deepEqual(calendarInventory(b).available.slice(0,3),[0,0,1]);
+});
+test('a buffer overlapping the first Beijing day is only an anonymous hold for housekeeping',()=>{
+ const b=board(),cleaner={selected:{...view.selected,roles:['housekeeping']}};
+ b.role='housekeeping';
+ delete b.reservations;
+ b.blocks.push({roomId:'a',kind:'reserved',begin:'2027-04-09',end:tomorrow});
+ const m=project(validate(b,cleaner,b.days));
+ assert.deepEqual([...m.cards[0].states],['hold']);
+ assert.equal(m.cards[0].order,undefined);
+ assert.equal(m.arrival.length,0);
+ assert.equal(m.cells(b.rooms[0],day).length,1);
+ assert.equal(m.cells(b.rooms[0],tomorrow).length,0);
+ // A stale, non-overlapping interval must not render as a free room.
+ for(const patch of [{end:day},{begin:'2027-04-17',end:'2027-04-18'},{reservationId:''},
+   {channel_order_no:'fixture'},{cents:7200},{guestName:'fixture'}]){
+   const broken=structuredClone(b);
+   Object.assign(broken.blocks[0],patch);
+   assert.throws(()=>validate(broken,cleaner,b.days),JSON.stringify(patch));
+ }
+});
+test('a checked-in room remains anonymously occupied through the whole visible range',()=>{
+ const b=board(),cleaner={selected:{...view.selected,roles:['housekeeping']}};
+ b.role='housekeeping';
+ delete b.reservations;
+ Object.assign(b.rooms[0],{status:'occupied',overduePhysicalHold:true});
+ b.blocks.push({roomId:'a',kind:'occupied',begin:'2027-04-08',end:'2027-04-17'});
+ const m=project(validate(b,cleaner,b.days));
+ assert.deepEqual([...m.cards[0].states],['stay']);
+ assert.equal(m.cells(b.rooms[0],'2027-04-16').length,1);
+ assert.equal(m.orders.length,0);
+ b.blocks[0].end=tomorrow;
+ assert.throws(()=>validate(b,cleaner,b.days));
+});
+
+test('desk: quoted cents stay distinct up to the safe-integer boundary',()=>{
+  assert.equal(money(9007199254740990),'¥90071992547409.90');
+  assert.equal(money(Number.MAX_SAFE_INTEGER),'¥90071992547409.91');
+  assert.equal(money(24100),'¥241');
+  assert.equal(money(12050),'¥120.50');
+  assert.equal(money(null),'—');
 });

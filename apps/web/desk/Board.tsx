@@ -1,33 +1,13 @@
 import React,{useState} from 'react';
 import {calendarInventory} from '../src/calendar-inventory';
 import {hotelMinute} from '../src/b01-time';
-import {useC09Read} from '../src/c09-operations';
+import {OrderLookup} from './OrderLookup';
 import type {IdentityView} from '../src/identity-client';
-import {channels,dateText,day,labels,money,openOrder,orderLabel,orderState,plus,status,type Board,type Model,type Order,type Open,type Summary} from './model';
+import {channels,day,labels,money,openOrder,orderLabel,orderState,plus,type Board,type Model,type Open,type Summary} from './model';
 
 export type PageProps={b:Board;m:Model;open:Open;view:IdentityView;summary?:Summary;retry:()=>void};
-export function Orders({b,m,open,view,history=false}:{history?:boolean}&PageProps){
- const [stack,setStack]=useState<string[]>([]),[q,search]=useState(''),[filter,set]=useState('');
- const [all,toggle]=useState(false);
- const cursor=stack.at(-1),paged=history||all;
- const page=useC09Read<{reservations:Order[];nextCursor:string|null}>(view,paged?(history?'/history':'/reservations')+(cursor?'?cursor='+cursor:''):null,b.version);
- const items=paged?page.data?.reservations??[]:m.orders;
- const rows=items.filter(o=>(!filter||(filter==='pending'?o.status==='confirmed'&&!o.assigned_room_id:o.status===filter))&&[m.name(o),o.channel_order_no,o.id].join(' ').toLowerCase().includes(q.toLowerCase().trim()));
- return <section className="sheet">
- {!history&&<div className="chips"><button aria-pressed={!all} onClick={()=>{toggle(false);set('');setStack([]);}}>近 30 天有效订单</button>
- <button aria-pressed={all} onClick={()=>{toggle(true);set('');setStack([]);}}>全部日期与状态</button></div>}
- <div className="tools"><input type="search" value={q} placeholder="本页房号、订单号或渠道单号" onChange={e=>search(e.target.value)}/>
- <select aria-label="订单状态" value={filter} onChange={e=>set(e.target.value)}><option value="">全部状态</option>
- {Object.entries(status).filter(([k])=>all||history!==['checked_in','confirmed'].includes(k)).map(([k,v])=><option key={k} value={k}>{v}</option>)}
- {!history&&<option value="pending">待排房</option>}</select>
- <small>{paged?(history?'历史第 ':'全部订单第 ')+(stack.length+1)+' 页':'营业日起 30 天内的有效订单'} · {rows.length} 笔</small></div>
- {page.error?<p role="alert">{page.error}</p>:page.pending?<p>正在读取订单…</p>:!rows.length?<p>当前条件下没有订单</p>:rows.map(o=><button key={o.id} className="orderRow" onClick={()=>open(openOrder(o))}>
- <strong>{m.name(o)}</strong><span>{m.types.get(o.room_type_id)}<small>{o.kind==='hourly'?'钟点房':'过夜房'} {o.room_locked?' · 已锁房':''}</small></span>
- <span>{dateText(o)}<small>{channels[o.channel]??o.channel} · {o.channel_order_no??o.id.slice(-8)}</small></span>
- <span>{status[o.status]??o.status}　›</span></button>)}
- {paged&&<div className="row"><button disabled={!stack.length} onClick={()=>setStack(s=>s.slice(0,-1))}>上一页</button>
- <button disabled={!page.data?.nextCursor} onClick={()=>setStack(s=>[...s,page.data!.nextCursor!])}>下一页</button></div>}
- </section>
+export function Orders({history=false,...props}:{history?:boolean;version?:number}&PageProps){
+ return <OrderLookup {...props} initial={history?'history':'window'}/>;
 }
 
 function Queue({b,m,summary,open,retry}:PageProps){

@@ -8,7 +8,7 @@ import {OfflineGuide} from '../src/c09-offline-guide';
 import {followProperty} from '../src/b07-live';
 import {Rooms,Orders,Calendar} from './Board';
 import {Tasks,Drawer,Setup} from './Tasks';
-import {project,validate,type Target,type Board,type Summary} from './model';
+import {project,validate,validBalances,type Target,type Board,type Summary} from './model';
 import './style.css';
 
 const icons:Record<string,string>={
@@ -169,8 +169,10 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
    return()=>ac.abort();
  },[epoch,days]);
  const b=snapshot?.days===days?snapshot:undefined;
- const sum=useC09Read<Summary>(view,b&&!clean&&(page===home||t?.mode==='order')?'/shifts/overview?role='+role+'&day='+b.businessDay:null,epoch);
- const summary=sum.data&&sum.data.businessDay===b?.businessDay?sum.data:undefined;
+ const needsSummary=!!b&&!clean&&(page===home||t?.mode==='order');
+ const sum=useC09Read<Summary>(view,needsSummary?'/shifts/overview?role='+role+'&day='+b.businessDay:null,epoch);
+ const summary=needsSummary&&sum.data&&sum.data.businessDay===b.businessDay&&
+   validBalances(sum.data,sum.data.unsettledTruncated)?sum.data:undefined;
  const leave=()=>!(dirty||formDirty)||confirm('还有未提交的内容，确认放弃？');
  function route(next:string,calendarDays?:number){
    if(!leave())return;
@@ -198,7 +200,7 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
  {['门店管理','更多服务'].includes(base)&&<div className="chips">{(base==='门店管理'?manage:services).map(x=><button key={x} aria-pressed={page===x} onClick={()=>route(x)}>{x}</button>)}</div>}
  {!t&&approval&&<p className="toast approvalNotice" role="status">{approval}</p>}
  {!t&&<C09PendingRecovery view={view} onChange={reload}/>}
- {sum.error&&<p role="alert">账务概览未确认，请勿依据房卡收款。<button onClick={reload}>重试</button></p>}
+ {needsSummary&&!sum.pending&&!summary&&<p role="alert">账务概览未确认，请勿依据房卡收款。<button onClick={reload}>重试</button></p>}
  {error==='unset'?<Setup view={view} reload={reload}/>:error?<section className="sheet" role="alert">{error} <button onClick={reload}>重试</button>
    {!clean&&<div>
      <h2>断网指引</h2>

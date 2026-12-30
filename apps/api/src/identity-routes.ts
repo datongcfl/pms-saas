@@ -161,6 +161,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
       '/properties/:p/reservations/:r/account','/properties/:p/day-reconciliation','/properties/:p/night-audit/preview','/properties/:p/reservations/:r/checkout-preview','/properties/:p/operations/:op','/properties/:p/reservations/:r/folio',
       '/properties/:p/approvals','/properties/:p/approvals/preview',
       '/properties/:p/housekeeping/staff','/properties/:p/rooms/:id/maintenance',
+      '/properties/:p/shifts/orders','/properties/:p/shifts/unsettled',
       '/properties/:p/shifts/preview','/properties/:p/shifts/history','/properties/:p/shifts/overview','/properties/:p/shifts/:id','/properties/:p/shifts/:id/export',
       '/properties/:p/reports/operating','/me/reports/operating','/properties/:p/reports/channel',
       '/properties/:p/attachments','/properties/:p/attachments/:id/deletion-requests','/properties/:p/feedback','/properties/:p/feedback/screenshots/archive','/properties/:p/exports'

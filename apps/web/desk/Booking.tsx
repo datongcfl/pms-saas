@@ -1,10 +1,25 @@
-import React,{useState} from 'react';
+import React,{useEffect,useMemo,useState} from 'react';
+import {bookingQuoteVersion} from '../../../packages/contracts/src/booking-quote';
 import {useC09Read} from '../src/c09-operations';
 import {useC09Command} from '../src/c09-finance';
 import {hotelMinute,hotelInput} from '../src/b01-time';
 import type {IdentityView} from '../src/identity-client';
 import {channels,money,plus,type Board,type Target} from './model';
-import {bookingQuote,bookingRooms} from './booking-quote';
+import {bookingQuote,bookingRooms,type ReadyQuote} from './booking-quote';
+
+// Ignore late digest checks just like late price and inventory responses.
+function useQuoteCheck(q:ReadyQuote|null) {
+ const [verified,setVerified]=useState<{quote:ReadyQuote;valid:boolean}>();
+ useEffect(()=>{
+   if(!q)return;
+   let active=true;
+   void bookingQuoteVersion(q).then(value=>{
+     if(active)setVerified({quote:q,valid:value===q.quoteVersion});
+   },()=>{if(active)setVerified({quote:q,valid:false});});
+   return ()=>{active=false;};
+ },[q]);
+ return verified?.quote===q?verified.valid:null;
+}
 
 export function Booking({b,view,target,dirty,done}:{b:Board;view:IdentityView;target:Target;dirty:(v:boolean)=>void;done:(v?:Target)=>void}){
  const date=target.date??b.businessDay;
@@ -23,23 +38,29 @@ export function Booking({b,view,target,dirty,done}:{b:Board;view:IdentityView;ta
  });
  const kind=hour?'hourly':'overnight',begin=hour?start+'T'+time:start;
  const valid=b.roomTypes.some(t=>t.id===type)&&start>=b.businessDay&&(hour?!!hotelInput(begin):end>start&&end<=plus(start,31));
- const request={kind,roomTypeId:type,begin,...(!hour?{end}:{})} as const;
- // A → B → A must not reuse the first A response while its replacement is pending.
- const revision=b.version+':'+retry;
- const quote=useC09Read<unknown>(view,valid?'/price-preview?'+new URLSearchParams(request):null,revision);
- const q=valid?bookingQuote(request,quote.data):null;
+ const request=useMemo(()=>({kind,role:b.role,roomTypeId:type,begin,...(!hour?{end}:{})} as const),
+   [kind,b.role,type,begin,hour,end]);
+ // Price changes must not silently replace what the clerk saw. Refresh only
+ // availability in the background. An explicit input change or retry reprices.
+ const quote=useC09Read<unknown>(view,valid?'/price-preview?'+new URLSearchParams(request):null,retry,false,false);
+ const q=useMemo(()=>valid?bookingQuote({...request,tenantId:b.tenantId,propertyId:b.propertyId,
+   actorId:view.id,selectionVersion:view.selectionVersion},quote.data):null,
+   [valid,request,b.tenantId,b.propertyId,view.id,view.selectionVersion,quote.data]);
+ const checked=useQuoteCheck(q?.ready?q:null);
  const until=hour?(q?.ready&&q.kind==='hourly'?hotelMinute(q.end).replace(' ','T'):''):end;
  const available=useC09Read<unknown>(view,
-   valid&&until?'/availability?'+new URLSearchParams({...request,end:until}):null,revision);
- const free=bookingRooms(type,b.rooms,available.data);
- const error=quote.error||available.error||(rejected?'上次预订未确认，请核对后重新核价。':
-   !quote.pending&&!q?'报价与当前预订不一致。':until&&!available.pending&&!free?'库存信息不完整。':'');
- const ok=!!(valid&&!error&&!quote.pending&&!available.pending&&q?.ready&&
+   valid&&until?'/availability?'+new URLSearchParams({...request,end:until,checkQuote:'1'}):null,b.version+':'+retry);
+ const free=q?.ready&&checked?bookingRooms(q,b.rooms,available.data):null;
+ const error=quote.error||available.error||(rejected?(cmd.pending?'请先按原操作号查回预订结果。':'上次预订未完成，请重新核价并核对明细。'):
+   !quote.pending&&!q||checked===false?'报价与当前预订不一致。':
+   checked&&!available.pending&&!free?'库存信息不完整，或房价、时段已变化。请重新核价并核对明细。':'');
+ const ok=!!(valid&&!error&&!quote.pending&&!available.pending&&q?.ready&&checked&&
     free?.length&&(!room||free.some(r=>r.id===room))&&(!ref||ref.trim())&&!cmd.pending&&!cmd.busy&&!cmd.storageUnavailable);
  const roomName=b.rooms.find(r=>r.id===room)?.room_no;
  return <form className="booking" onChange={()=>dirty(true)} onSubmit={e=>{
    e.preventDefault();
-   if(ok&&q?.ready)void cmd.submit('/reservations','inventory.book',{...request,end:until,channel,channelOrderNo:ref||null,
+   if(ok&&q?.ready)void cmd.submit('/reservations','inventory.book',{
+     quotedKind:q.kind,role:b.role,roomTypeId:type,begin,end:until,quoteVersion:q.quoteVersion,channel,channelOrderNo:ref||null,
      roomId:room||null,...(room?{roomLocked:lock}:{}),expectedPriceCents:q.totalCents,...(q.kind==='hourly'?{expectedHourlyRuleRevision:q.revision}:{})})
      .then(saved=>{if(!saved)setRejected(true);});
  }}>
@@ -58,7 +79,9 @@ export function Booking({b,view,target,dirty,done}:{b:Board;view:IdentityView;ta
  </fieldset>
  <section className="quote">
  {!valid?'请核对房型和时段，过夜订单最多 31 晚。':error?<p role="alert">{error} {!cmd.pending&&<button type="button" onClick={refresh}>重新核价</button>}</p>:
- quote.pending||available.pending?'正在核对价格与连续库存…':q?.ready===false?'缺少门市价 '+q.missingDates.join('、'):!free?.length?'没有全程可用的房间':q?.ready&&<>
+ quote.pending||available.pending||(q?.ready&&checked===null)?'正在核对价格与连续库存…':
+ q?.ready===false?<>缺少门市价 {q.missingDates.join('、')} <button type="button" onClick={refresh}>重新核价</button></>:
+ !free?.length?'没有全程可用的房间':q?.ready&&<>
  {q.kind==='overnight'?q.nights.map(n=><div key={n.date}>{n.date}　{money(n.cents)}</div>):
  <div>预计结束 {hotelMinute(q.end)}　清扫缓冲至 {hotelMinute(q.blockedUntil)}　超时阈值 {hotelMinute(q.overstayAt)}</div>}
  <strong>房费合计　{money(q.totalCents)}</strong></>}

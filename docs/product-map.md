@@ -6,7 +6,7 @@
 |---|---|
 | [主线 88cab89](https://github.com/datongcfl/pms-saas/tree/88cab8986e113c0887ac2a8a4b7d7d1b58cdf84a) | 已合入至 [S05](S05-property-recovery.md)，数据库 0030。[主线检查](https://github.com/datongcfl/pms-saas/actions/runs/52038988797)覆盖默认构建。主线尚无 desk 入口。 |
 | [试用冻结版 e7f9da9](https://github.com/datongcfl/pms-saas/tree/e7f9da9461dedc196d3d46355e88f4c3c8d2d3ba) | `trial-001-clean` 保留试用界面，作为比较及退回参照。仓库不含本机试用记录，标签不能证明本机在运行哪个构建。 |
-| [开发快照 0f221a4](https://github.com/datongcfl/pms-saas/tree/0f221a463624da35538f24b9a45d1ad9e9a08ed5) | 独立构建 `npm run build:desk`。下列“已接”指页面能发起对应请求。“已验”仅指首批有证据的步骤。新提交需按新版本复验。 |
+| [开发快照 0f221a4](https://github.com/datongcfl/pms-saas/tree/0f221a463624da35538f24b9a45d1ad9e9a08ed5) | 独立构建 `npm run build:desk`。下列“已接”指页面能发起对应请求。“已验”指下方相应的开发用例，整版验收另记。新提交需按新版本复验。 |
 | 基线外分支 | [#55](https://github.com/datongcfl/pms-saas/pull/55) 的 S06 和迁移 0031、[#56](https://github.com/datongcfl/pms-saas/pull/56) 的另一布局均未合入上述版本。接入 S06 时需核对维护状态、旧进程拒写、后台任务和恢复路径。 |
 
 ## 从页面查到后端
@@ -15,20 +15,20 @@
 
 | desk 已接入口 | 主线已有业务与接口 | desk 已验或待补的关键场景 |
 |---|---|---|
-| 登录、选店、员工权限、门店档案 | C03/C05 · `/auth/login`、`/auth/invitations/claim`、`/me/properties/select`、`/me/staff`、`/me/catalog`、`/business-day/initialize` | 已验店长登录选店、切客房。新员工设置密码，已有员工在选店页领取邀请。[身份回归](../tests/desk/identity.test.mjs)覆盖新旧员工、重复领取、换班锁屏和重新认证。补验空店启用、撤权、跨店同房号、旧请求晚到。 |
-| 今日房态、排房日历、有效及历史订单 | C06/C09/B07 · `/workbench`、`/realtime/tickets`、`/realtime/stream`、`/reservations`、`/history` | 已验 7/30 天切换。有效单默认从营业日起 30 天，全部日期和历史搜索仅筛当前页。补验翻页、无房号原单、跨窗口定位。 |
-| 房价设置、新建预订 | B01 · `/daily-rates/range`、`/hourly-rules`、`/price-limits`、`GET /price-preview`、`GET /availability`、`POST /reservations` | 已验过夜缺价、迟到报价、按 Esc 后取消关闭保留输入、两晚建单并回原单。钟点只验跨日核价。补验同总额不同逐晚价、钟点落单、两进程抢最后一间。 |
-| 原单排房、入住和变更 | C06/C07/B01/B02 · `R/assign`、`R/check-in`、`R/change-preview`、`R/move`、`R/reschedule`、`R/extend`、`R/convert-overnight`、`R/cancel`、`R/no-show` | 补验全段无连续房、锁房确认、退订定金、换房留清扫单、续住冲突后原单不变。 |
-| 原单账务、联房和开票记录 | C07/C08/2A/2B/B04/B10 · `R/account`、`R/folio`、`R/misc-charges`、`R/invoice-note`、`R/checkout-preview`、`R/check-out`、`G/folio`、`G/checkout-preview`、`G/checkout` | 补验免押、早退、联房部分退款、冲销和更正留痕。末步失败须整笔回滚。核对客账、班账、日报到分。 |
-| 房务中心、清扫与维修 | B03 · `/cleaning-orders/:id/assign`、`/cleaning-orders/:id/confirm`、`/rooms/:id/faults`、`/room-faults/:id/resolve`、`/maintenance` | 已验切客房后无价格、建单、审批入口。补验客房匿名占用跨日缓冲、派工撤权、维修与预订重叠。 |
-| 交接班、未结与待退、断网指引 | B05/B09/B10 · `/shifts/overview`、`/shifts/preview`、`/shifts/handover`、`/shifts/seal`、`/operations/:op` | 已验断网隐藏日历、显示空表链接、联网恢复。未结明细只列前 100 笔，待退优先。补验超限后查全、丢回执、交班空档收款只归集一次。 |
-| 夜审、业务审批 | C08/B01/B07 · `R/night-price`、`R/price-adjustments`、`/approvals`、`/approvals/:id/approve`、`/night-audit/preview`、`/night-audit/run` | 已验提交夜审申请且营业日未变。补验本人审批被拒、旧预览失效、他人批准、实际过夜只推进本店一天。 |
+| 登录、选店、员工权限、门店档案 | C03/C05 · `/auth/login`、`/auth/invitations/claim`、`/me/properties/select`、`/me/staff`、`/me/catalog`、`/business-day/initialize` | 已验店长登录选店、切客房。新员工设置密码，已有员工在选店页领取邀请。[身份回归](../tests/desk/identity.test.mjs)覆盖新旧员工、重复领取、换班锁屏和重新认证。已验空店启用、跨店同房号和切店旧查询丢弃。撤权需按具体办理步骤复验。 |
+| 今日房态、排房日历、有效及历史订单 | C06/C09/B07 · `/workbench`、`/realtime/tickets`、`/realtime/stream`、`/reservations`、`/shifts/orders` | 已验 7/30 天切换。默认查营业日起 30 天有效单及逾期在住，可扩至全部日期或含历史。每页 50 笔，可跨页查房号、订单号、渠道单号。已验待排房与跨窗口定位。 |
+| 房价设置、新建预订 | B01 · `/daily-rates/range`、`/hourly-rules`、`/price-limits`、`GET /price-preview`、`GET /availability`、`POST /reservations` | 已验过夜缺价、迟到报价、按 Esc 后取消关闭保留输入、两晚建单并回原单。已验钟点落单、两晚价格互换仍拒绝旧报价、夜审后过期到店拒绝。同号重放不重复建单。 |
+| 原单排房、入住和变更 | C06/C07/B01/B02 · `R/assign`、`R/check-in`、`R/change-preview`、`R/move`、`R/reschedule`、`R/extend`、`R/convert-overnight`、`R/cancel`、`R/no-show` | 已验两晚无连续同房、换房留清扫单和续住。补验锁房确认、退订定金和续住冲突后的原单。 |
+| 原单账务、联房和开票记录 | C07/C08/2A/2B/B04/B10 · `R/account`、`R/folio`、`R/misc-charges`、`R/invoice-note`、`R/checkout-preview`、`R/check-out`、`G/folio`、`G/checkout-preview`、`G/checkout` | 已验免押、原路部分退款、非均分联房、主付先退、合并退房和末步失败回滚。核对客账、班账和日报到分。补验早退、冲销及更正留痕。 |
+| 房务中心、清扫与维修 | B03 · `/cleaning-orders/:id/assign`、`/cleaning-orders/:id/confirm`、`/rooms/:id/faults`、`/room-faults/:id/resolve`、`/maintenance` | 已验切客房后无价格、建单、审批入口。已验跨日缓冲匿名占用和获授权前台清扫后再入住。补验派工撤权与维修重叠。 |
+| 交接班、未结与待退、断网指引 | B05/B09/B10 · `/shifts/overview`、`/shifts/unsettled`、`/shifts/preview`、`/shifts/handover`、`/shifts/seal`、`/operations/:op` | 已验断网隐藏日历、显示空表链接、联网恢复。房态概览最多 100 笔，未结与待退按每页 100 笔另查，待退优先。已验第 101 笔、丢回执查原号、交班与接班。补验空档收款只归集一次。 |
+| 夜审、业务审批 | C08/B01/B07 · `R/night-price`、`R/price-adjustments`、`/approvals`、`/approvals/:id/approve`、`/night-audit/preview`、`/night-audit/run` | 已验提交夜审申请且营业日未变。已验本人审批被拒，值班经理拒绝不执行、批准后只推进本店一天，次日店长直接夜审。补验审批旧预览失效。 |
 | 经营报表、渠道核账、导出 | B06/B08 · `/reports/operating`、`/me/reports/operating`、`/reports/channel`、`/exports/operating`、`/exports/channel` | 补验只合并获授权门店，按合计分子分母重算指标。渠道手工核账，表格只导出单店。 |
 | 问题反馈、打印 | B08/B09/B10 · `/feedback`、`/attachments`、`/feedback/:id/status`，打印由浏览器处理 | [反馈专项](../tests/desk/feedback.test.mjs)核对来源、构建与原号重试。补验主动选图去敏、撤权后下载拒绝、长单分页及真实打印设备。 |
 | 服务状态、支持授权、应用授权、门店助手 | S01–S04 · `/subscription`、`/support/grants`、`/integrations/grants`、`/ai/config`、`/ai/ask` | 补验受限时拒新售且原单可履约、撤销支持授权、应用逐笔批准。助手仅模拟指导。 |
 | 数据恢复 | S05 · `/recovery/status`、`/recovery/grants`、`/recovery/backups`、`/recovery/backups/:id/verify`、`/recovery/exit/confirm` | 补验独立授权、离线导出核验与单店恢复演练。退出确认仅到 `retention_pending`，页面无生产覆盖还原或删库能力。 |
 
-证据可查[房态契约](../tests/contract/desk-rooms.test.mjs)、[报价契约](../tests/contract/desk-booking.test.mjs)及[双 API 浏览器用例](../tests/desk/workbench.test.mjs)。前两组共 11 个用例，覆盖匿名占用、同房留房、缓冲、复合状态、缺字段和显式零价等。浏览器用临时 PostgreSQL，在 1440、1024、390 三种宽度运行同一路径。各模块历史验证见[验收索引](acceptance-index.md)，整套 desk 尚待同一候选完成[两客户三店两晚验收](final-001-design.md)。
+开发证据见[房态契约](../tests/contract/desk-rooms.test.mjs)、[报价契约](../tests/contract/desk-booking.test.mjs)及[双进程浏览器用例](../tests/desk)。常用工作台路径覆盖 1440、1024、390 三种宽度。[连续营业用例](../tests/desk/operations.test.mjs)用独立合成门店复核两客户三店和联房，其他用例单独验证异常。各模块历史验证见[验收索引](acceptance-index.md)，整版要求见[设计与验收](final-001-design.md)。
 
 ## 按当前门店和工作岗位判断权限
 
