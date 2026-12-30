@@ -76,15 +76,35 @@ test('failed logout locks peers until explicit sign-in, unavailable shared marke
   const peer=await context.newPage();
   await peer.goto(origin);
   await peer.locator('.property').waitFor();
+  for (const tab of [page,peer]) {
+    await tab.evaluate(()=>{
+      sessionStorage.setItem('pms.b08.feedback.pending.v1:synthetic-peer',JSON.stringify({description:'合成换班反馈'}));
+      sessionStorage.setItem('unrelated','preserve');
+      localStorage.setItem('pms.c09.pending.v1.synthetic-scope','synthetic-operation');
+    });
+  }
   await page.route('**/auth/logout',route=>route.abort());
   await button(page,'退出账号').click();
   await button(page,'重新确认退出').waitFor();
+  await button(peer,'重新认证').waitFor();
+  for (const tab of [page,peer]) {
+    assert.equal(await tab.locator('.property').count(),0);
+    assert.deepEqual(await tab.evaluate(()=>[
+      sessionStorage.getItem('pms.b08.feedback.pending.v1:synthetic-peer'),
+      sessionStorage.getItem('unrelated'),
+      localStorage.getItem('pms.c09.pending.v1.synthetic-scope')
+    ]),[null,'preserve','synthetic-operation']);
+  }
   await peer.reload();
   await button(peer,'重新认证').click();
   assert.equal(await peer.locator('.property').count(),0);
   assert.equal(await button(peer,'接受邀请').count(),0);
-  await signIn(peer);
-  await page.locator('.property').waitFor();
+  await signIn(peer,'linked-fixture');
+  for (const tab of [page,peer]) {
+    await tab.getByText(/当前账号\s*linked-fixture/).waitFor();
+    assert.equal(await tab.locator('.property').count(),3);
+    assert.equal(await tab.getByText(/linked-clerk/).count(),0);
+  }
   const blocked=await context.newPage();
   await blocked.addInitScript(()=>{
     Object.defineProperty(window,'localStorage',{get(){throw new DOMException('Storage unavailable');}});

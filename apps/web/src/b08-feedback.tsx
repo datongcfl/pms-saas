@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, type FormEvent } from 'react';
+import { boundary } from './session-boundary.js';
 import { ClientIdentityError, type IdentityView } from './identity-client.js';
 import { c09Request, operationMessage } from './c09-finance.js';
 import { downloadArchive, downloadAttachment, readFileBase64, type Attachment, type FeedbackItem, type FeedbackPage } from './b08-client.js';
@@ -114,7 +115,9 @@ export function B08Feedback({ view, role, sourcePage = '前台工作台' }: Prop
     if (!description.trim()) { setNotice('请填写问题描述。'); return; }
     if (files.length > 5) { setNotice('最多上传 5 张截图。'); return; }
     if (files.some(file => file.size > 5 * 1024 * 1024)) { setNotice('每张截图不能超过 5 MiB。'); return; }
-    const startScope = scopeKey;
+    const startScope = scopeKey, started = boundary();
+    if (started.pending || started.phase === 'signed-out') return;
+    const stillHere = () => scopeRef.current === startScope && started.stamp === boundary().stamp;
     setBusy(true); setNotice('');
     const signature = JSON.stringify([description, pageName, relatedRef, lastError, files.map(file => [file.name, file.size, file.type, file.lastModified])]);
     if (op.current?.signature !== signature) op.current = { signature, value: crypto.randomUUID() };
@@ -124,11 +127,12 @@ export function B08Feedback({ view, role, sourcePage = '前台工作台' }: Prop
       for (const [index, file] of files.entries()) {
         if (attachmentIds[index]) continue;
         const dataBase64 = await readFileBase64(file);
+        if (!stillHere()) return;
         const attachment = await c09Request<Attachment>(view, '/attachments', { body: { role, originalName: file.name, mimeType: file.type || 'application/octet-stream', dataBase64 } });
-        if (scopeRef.current !== startScope) return;
+        if (!stillHere()) return;
         attachmentIds[index] = attachment.id;
       }
-      if (scopeRef.current !== startScope) return;
+      if (!stillHere()) return;
       const record: PendingFeedback = { op: op.current.value, appVersion: __PMS_BUILD__, description, pageName, relatedRef, lastError, attachmentIds: [...attachmentIds] };
       try { sessionStorage.setItem(pendingKey, JSON.stringify(record)); } catch { /* in-memory pending only if storage is unavailable */ }
       setPending(record);
