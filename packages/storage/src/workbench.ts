@@ -50,12 +50,16 @@ async function housekeepingBlocks(tx:PoolClient,raw:AnonymousBlock[],r:ReturnTyp
  // further. Batch distinct boundaries in this repeatable-read snapshot and
  // reuse each date at most once, even for multi-day buffers. No extra read
  // for the one-day housekeeping screen.
+ // Each probe invokes the full, authorized room projection. Keep a single
+ // statement bounded to one week of dates. Reuse the same transaction and
+ // abort the whole read on any failure rather than returning partial blocks.
+ const probeBatch=7;
  const byDay=new Map<string,Set<string>>();
  while(pending.length){
    const dates=[...new Set(pending.map(x=>x.block.end))].filter(d=>!byDay.has(d));
-   if(dates.length){
+   for(let offset=0;offset<dates.length;offset+=probeBatch){
      const {rows}=await tx.query<{day:string;blocks:AnonymousBlock[]}>(`SELECT to_char(d,'YYYY-MM-DD') AS day,
-       pms_app.c09_housekeeping_board(d,1)->'blocks' AS blocks FROM unnest($1::date[]) AS probe(d)`,[dates]);
+       pms_app.c09_housekeeping_board(d,1)->'blocks' AS blocks FROM unnest($1::date[]) AS probe(d)`,[dates.slice(offset,offset+probeBatch)]);
      for(const row of rows)byDay.set(row.day,new Set(row.blocks.filter(x=>x.kind==='reserved').map(blockKey)));
    }
    pending=pending.filter(({key,block})=>{

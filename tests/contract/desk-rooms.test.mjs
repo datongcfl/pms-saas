@@ -13,7 +13,7 @@ const hook=registerHooks({
    return nextResolve(specifier,context);
  }
 });
-const {project,validate,orderLabel,openOrder,money}=await import(model);
+const {project,validate,orderLabel,openOrder,money,stayBalance}=await import(model);
 hook.deregister();
 
 const day='2027-04-10',tomorrow='2027-04-11';
@@ -156,4 +156,16 @@ test('desk: quoted cents stay distinct up to the safe-integer boundary',()=>{
   assert.equal(money(24100),'¥241');
   assert.equal(money(12050),'¥120.50');
   assert.equal(money(null),'—');
+});
+
+test('desk: retain only the current stay balance when room and overview reads cross a move or checkout',()=>{
+ const order={id:'stay',status:'checked_in',kind:'overnight',assigned_room_id:'A'};
+ const row={reservationId:'stay',status:'checked_in',kind:'overnight',roomId:'A',
+   plannedBalanceCents:0,postedBalanceCents:12050};
+ assert.equal(stayBalance(order,row),row);
+ assert.equal(stayBalance(order,undefined),undefined);
+ for(const patch of [{roomId:'B'},{reservationId:'other'},{status:'checked_out'},{kind:'hourly'}]){
+   assert.equal(stayBalance(order,{...row,...patch}),undefined);
+ }
+ assert.equal(stayBalance({...order,status:'confirmed'},row),undefined);
 });

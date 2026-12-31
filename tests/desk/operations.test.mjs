@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {clerkPass} from '../integration-s01/platform-fixture.mjs';
-import {day,next,last,makeFixture,hotel,ok} from '../integration-2b1/helpers.mjs';
+import {day,next,last,makeFixture,hotel,ok,check,rp,audit} from '../integration-2b1/helpers.mjs';
 
 const entry=fileURLToPath(new URL('../../dist/desk/server/apps/api/src/main.js',import.meta.url));
 const labels=['合成甲一店','合成甲二店','合成乙一店'];
@@ -444,4 +444,63 @@ test('desk 0030 | linked split, partial refund, payer first, rollback and one ba
     [72800,500,72300,12050]);
   await click(p,'关闭');
   await report(p,a,f.S.propertyId,3);
+});
+
+test('desk A06 | overdue cards, unsettled list and checkout keep the deposit and both differences distinct',
+  {timeout:120000},async t=>{
+  const f=await setup(t),a=f.clients[0];
+  ok(await a.post('business-day/initialize',{businessDay:day}));
+  const h=await hotel(a);
+  // The first guest paid part of the original two nights. The other two
+  // covered both nights, but the last guest still has an unapplied deposit.
+  const stays=[];
+  for(const [no,paid,held,planned,posted,due] of [
+    [101,18500,0,5600,17650,17650],
+    [102,24100,0,0,12050,12050],
+    [103,14100,10000,0,22050,12050]
+  ]){
+    const room=await h.room(),id=await h.book(room);
+    ok(await a.post(rp(id)+'check-in',check(room,{roomPaymentCents:paid,roomPaymentMethod:'cash',
+      depositCents:held,depositMethod:held?'cash':null,depositWaived:!held})));
+    stays.push({no,id,planned,posted,due});
+  }
+  await audit(a);
+  await audit(a);
+  for(const {id} of stays)ok(await a.post(rp(id)+'night-price',{stayDate:last,cents:12050}));
+  await audit(a);
+  for(const {id,planned,posted,due} of stays){
+    const account=ok(await a.get(rp(id)+'account'));
+    const preview=ok(await a.get(rp(id)+'checkout-preview'));
+    assert.deepEqual([account.chargedCents,account.plannedBalanceCents,account.postedBalanceCents,preview.balanceCents],
+      [36150,planned,posted,due]);
+  }
+
+  const p=await f.login(0,'linked-clerk',/前台/);
+  await button(p,'待退 0').waitFor();
+  const amount=n=>'¥'+(n/100).toFixed(2);
+  const texts=await Promise.all(stays.map(({no})=>card(p,no).textContent()));
+  assert.deepEqual(texts.map((text,i)=>[
+    text.includes('逾期未退'),text.includes('已发生差额 '+amount(stays[i].posted)),
+    text.includes('全程预计差额 '+amount(stays[i].planned))
+  ]),stays.map(()=>[true,true,true]),JSON.stringify(texts));
+  for(const width of [390,1024,1440]){
+    await p.setViewportSize({width,height:860});
+    assert.equal(await p.locator('[data-room]').evaluateAll(rooms=>rooms.length===3&&rooms.every(r=>
+      r.scrollWidth<=r.clientWidth&&r.scrollHeight<=r.clientHeight&&r.getBoundingClientRect().right<=innerWidth)),true);
+  }
+  for(const {no,posted,due} of stays){
+    await card(p,no).click();
+    await p.locator('.drawerBody .quote').filter({hasText:amount(posted)}).waitFor();
+    await click(p,'退房预览');
+    const line=tid(p,'c09-checkout').locator('.c09-op-pair').filter({hasText:'结账仍待补 / 待退'});
+    assert.ok((await line.innerText()).includes(amount(due)+' / ¥0.00'));
+    await click(p,'关闭');
+  }
+  await click(p,'未结与待退');
+  for(const {id,planned,posted} of stays){
+    const text=await tid(p,'b09-order-'+id).textContent();
+    assert.ok(text.includes('已发生差额 '+amount(posted))&&text.includes('全程预计差额 '+amount(planned)));
+  }
+  await click(p,'房务中心');
+  assert.doesNotMatch(await p.locator('.roomArea').innerText(),/差额|在押|¥|待核对/);
 });

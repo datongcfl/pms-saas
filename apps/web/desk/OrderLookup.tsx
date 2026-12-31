@@ -3,7 +3,7 @@ import {hotelMinute} from '../src/b01-time';
 import {yuan} from '../src/c09-math';
 import {useC09Read} from '../src/c09-operations';
 import type {PageProps} from './Board';
-import {channels,day,plus,status,uuid,textOrNull,validBalances,type Balance,type Order,type Summary} from './model';
+import {balanceNote,channels,day,plus,status,uuid,textOrNull,validBalances,type Balance,type Order,type Summary} from './model';
 
 type Range='window'|'active'|'history'|'all'|'unsettled';
 type Props=PageProps&{initial:Range;version?:number};
@@ -103,6 +103,7 @@ function Lookup(props:Props){
       </div>
       {amounts&&<p data-testid="b09-counts">本营业日按到店日计入住 {amounts.arrivalsCount} 笔 · 按结账日计退房 {amounts.departuresCount} 笔</p>}
       <p><small>上方为本店总数，待退款优先显示。在住未结账可能已付清。退房后调减的金额仍需办理退款。</small></p>
+      {amounts?.unsettled.some(r=>!r.settlementClosed)&&<p><small>{balanceNote}</small></p>}
     </>}
     <form className="tools" role="search" onSubmit={e=>{e.preventDefault();restart();}}>
       <input type="search" autoComplete="off" value={draft} maxLength={128} aria-label="房号、订单号或渠道单号"

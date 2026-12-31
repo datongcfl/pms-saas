@@ -1,9 +1,10 @@
 import React,{useState} from 'react';
 import {calendarInventory} from '../src/calendar-inventory';
+import {yuan} from '../src/c09-math';
 import {hotelMinute} from '../src/b01-time';
 import {OrderLookup} from './OrderLookup';
 import type {IdentityView} from '../src/identity-client';
-import {channels,day,labels,money,openOrder,orderLabel,orderState,plus,type Board,type Model,type Open,type Summary} from './model';
+import {balanceNote,channels,day,labels,money,openOrder,orderLabel,orderState,plus,stayBalance,type Balance,type Board,type Model,type Open,type Summary} from './model';
 
 export type PageProps={b:Board;m:Model;open:Open;view:IdentityView;summary?:Summary;retry:()=>void};
 export function Orders({history=false,...props}:{history?:boolean;version?:number}&PageProps){
@@ -20,10 +21,24 @@ function Queue({b,m,summary,open,retry}:PageProps){
  {tab==='待退'?(!summary?<button onClick={retry}>待退款未读取，重试</button>:!refunds.length?<p>没有退房后待退款</p>:refunds.map(a=><button className="task" key={a.reservationId} onClick={()=>open({mode:'order',id:a.reservationId,room:a.roomId??undefined})}>
  <strong>{a.roomNo??'原单'}</strong><span>退房后待退<small>{money(a.pendingRefundCents)}</small></span>›</button>)):
  rows.length?rows.map(o=><button className="task" key={o.id} onClick={()=>open(openOrder(o))}><strong>{m.name(o)}</strong><span>{channels[o.channel]??o.channel}<small>{o.kind==='hourly'?'钟点房 ':''}{tab==='预离'?(day(o.end_at)<b.businessDay?'逾期未退':'今日离店'):o.room_locked?'已锁房':o.assigned_room_id?'已排房':'请先排房'}</small></span>›</button>):<p>今日暂无{tab}</p>}
- {summary?.unsettledTruncated&&<small>未结列表仅含前 100 笔，先列待退款。</small>}
+ {summary&&summary.pendingRefundTotal>refunds.length&&<small>其余待退款请到「未结与待退」查看。</small>}
  {summary&&['admin','manager'].includes(b.role)&&<div className="counts"><small>本营业日已办理</small><div>入住 <b>{summary.arrivalsCount}</b>　退房 <b>{summary.departuresCount}</b></div></div>}
  </aside>
 }
+// Only the bounded, validated overview supplies card amounts. The original
+// order loads its own account on demand, including stays beyond the cutoff.
+function CardBalance({row,late}:{row?:Balance;late:boolean}){
+ const posted=row?.postedBalanceCents,planned=row?.plannedBalanceCents;
+ if(posted==null)return <small className="balanceUnknown">差额待核对 · 看原单</small>;
+ const showPosted=late||posted>0;
+ const showPlanned=planned==null||(showPosted?planned!==posted:planned>0);
+ if(!showPosted&&!showPlanned)return null;
+ return <span className="cardBalance">
+  {showPosted&&<span className={posted>0?'positive':''}>已发生差额 <b>{yuan(posted)}</b></span>}
+  {showPlanned&&<span>全程预计差额 <b>{planned==null?'待核对':yuan(planned)}</b></span>}
+ </span>;
+}
+
 export function Rooms(props:PageProps&{service?:boolean}){
  const {b,m,open,summary,service}=props,clean=b.role==='housekeeping';
  const [q,search]=useState(''),[filter,set]=useState('all'),[floor,floorSet]=useState(''),[type,typeSet]=useState('');
@@ -43,13 +58,16 @@ export function Rooms(props:PageProps&{service?:boolean}){
  return ((k==='hold'||k==='buffer')&&!count||k==='arrive'&&clean)?null:<button key={k} className={k==='buffer'?'hold':k} aria-pressed={filter===k} onClick={()=>set(k)}><i/>{label(k)} <b>{count}</b></button>
  })}</div>
  {visible.some(c=>c.states.size>1)&&<small>同一房间可同时符合多项筛选，全部按房间计数。</small>}
+ {!clean&&!service&&visible.some(c=>c.order?.status==='checked_in')&&<>
+ <small className="balanceHint">{balanceNote}</small>
+ {summary?.unsettledTruncated&&<small className="balanceHint">概览只列前 100 笔，待退款优先。其他房间请点房卡核对原单。</small>}
+ </>}
  {b.floors.map(f=>{
  const group=cards.filter(c=>c.r.floor_id===f.id);
  return !group.length?null:<section key={f.id}><h3 className="floor">{f.display_name}<small>{group.length} 间</small></h3>
  <div className="grid">{group.map(({r,state,states,order,task,fault,blocked,rate,type,active})=>{
  const o=active.find(x=>filter==='hold'?!x.assigned_room_id:orderState(x,b.businessDay)===filter)??order;
  const badge=(k:string)=>k!=='fix'?label(k):!r.enabled?'停用':fault?.impact==='blocking'?'故障禁入':'维修';
- const due=o&&balances.get(o.id)?.plannedBalanceCents;
  const late=o?.status==='checked_in'&&day(o.end_at)<b.businessDay;
  const today=o?.status==='checked_in'&&day(o.end_at)===b.businessDay;
  const info=service||clean?task?(task.assignedTo===props.view.id?'分配给我':task.assignedLabel??'待派工'):fault?.summary??'查看房务':
@@ -60,7 +78,8 @@ export function Rooms(props:PageProps&{service?:boolean}){
  const action=()=>open(service||clean||filter==='dirty'||filter==='fix'||!o&&(!!task||blocked)?{mode:'service',room:r.id}:o?openOrder(o):{mode:'book',room:r.id});
  return <button className={'room '+(state==='buffer'?'hold':state)} data-room={r.room_no} key={r.id} onClick={action}>
  <span><strong>{r.room_no}</strong><em>{badge(state)}</em></span>
- <small>{[type,...[...states].slice(1).map(badge),active.length>1?active.length+' 笔':''].filter(Boolean).join(' · ')}</small><span className={'info '+(late||today?'hot':'')}>{info}{!clean&&!service&&due!=null&&due>0&&<b title="预计待补，结账金额以退房预览为准">预计差 {money(due)}</b>}</span>
+ <small>{[type,...[...states].slice(1).map(badge),active.length>1?active.length+' 笔':''].filter(Boolean).join(' · ')}</small><span className={'info '+(late||today?'hot':'')}>{info}</span>
+ {!clean&&!service&&o?.status==='checked_in'&&<CardBalance row={stayBalance(o,balances.get(o.id))} late={late}/>}
  </button>})}</div></section>})}
  {!cards.length&&<p className="sheet">没有符合条件的房间</p>}
  </div>

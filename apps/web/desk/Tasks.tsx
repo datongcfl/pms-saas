@@ -17,7 +17,7 @@ import {PropertyIntegrations} from '../src/s03-property';
 import {PropertyAI} from '../src/s04-property';
 import {PropertyRecovery} from '../src/s05-property';
 import {Booking} from './Booking';
-import {day,openOrder,dateText,money,type Target} from './model';
+import {balanceNote,day,openOrder,dateText,money,stayBalance,type Target} from './model';
 import type {PageProps} from './Board';
 import type {IdentityView} from '../src/identity-client';
 
@@ -58,7 +58,8 @@ export function Drawer({p,t,close,done,recovered}:{recovered:()=>void;p:TaskProp
  const {m,b,view,open}=p;
  const o=t.id?m.byId.get(t.id):undefined;
  const r=m.cards.find(c=>c.r.id===(o?o.assigned_room_id:t.room));
- const a=p.summary?.unsettled.find(x=>x.reservationId===t.id);
+ const row=p.summary?.unsettled.find(x=>x.reservationId===t.id);
+ const a=o?stayBalance(o,row):row;
  return <dialog className="drawer" aria-label="办理业务" ref={ref}
    onKeyDown={e=>{
      if(e.key==='Escape'&&!e.defaultPrevented&&!e.nativeEvent.isComposing){
@@ -78,7 +79,7 @@ export function Drawer({p,t,close,done,recovered}:{recovered:()=>void;p:TaskProp
  {t.mode!=='book'&&r.r.enabled&&!r.r.maintenance_locked&&<button onClick={()=>open({mode:'book',room:r.r.id})}>查可订时段</button>}
  </div>}
  {a&&<p className="quote">{a.settlementClosed?'原单已结清 · 新增待退款 '+money(a.pendingRefundCents):
- [difference('全程预计',a.plannedBalanceCents),difference('截至已入账费用',a.postedBalanceCents),'实际补退以退房预览为准'].join('　')}</p>}
+ [difference('全程预计',a.plannedBalanceCents),difference('截至已入账费用',a.postedBalanceCents),balanceNote].join('　')}</p>}
  {t.mode==='book'?<Booking view={view} target={t} b={b} dirty={p.onDirty} done={done}/>:
  t.mode==='order'?<Operations p={p} target={t} close={close}/>:<Service p={p} id={t.room!}/>}
  </div></dialog>

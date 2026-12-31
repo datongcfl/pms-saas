@@ -22,8 +22,8 @@
 
 - [#57 · 门店候选](https://github.com/datongcfl/pms-saas/pull/57) 建立后在审数增至 8。独立复审在 `365a3f1` 发现已有员工无法领取邀请、浏览器无法保存换班状态时静默恢复的问题。[首轮](https://github.com/datongcfl/pms-saas/actions/runs/52636574862) 为 25/29。两平台工作台用例通过，发票更正均超时，Windows B01 首次连接失败，汇总正确阻断。后续补身份回归，并单独复用 [#55 的发票更正保焦和回归测试](https://github.com/datongcfl/pms-saas/pull/55#issuecomment-8111443572)，未引入 S06 或 0031。Windows 初始连接失败原因仍待定位。以 #57 新提交的复跑记录为准。
 
-- [#55 · S06](https://github.com/datongcfl/pms-saas/pull/55) 是草稿，核对时为 `17922307`。首次 28/30，重跑后 [30/30](https://github.com/datongcfl/pms-saas/actions/runs/52066261583)。Windows B01/B02 初始失败原因未关闭。其演练使用 `dist/web`。合入前须协调 0031、API、Worker、维护状态与桌面只读提示，验证目标店停写、其他店可写、旧回执可查。保留原测试，另用实际 desk 构建复验。新增 CI 作业需一并列入汇总。
-- [#56 · 另一布局](https://github.com/datongcfl/pms-saas/pull/56) 正文所列 `b68af08` 落后于[后续提交](https://github.com/datongcfl/pms-saas/pull/56#issuecomment-8112966594) `baffbcb`。其布局不进入 desk。报表、服务面板、员工、档案等共享修改需逐项评估。两 PR 均改动工作台与发票组件，合并顺序变化须重测。不得仅凭旧截图或旧评审意见合入。
+- [#55 · S06](https://github.com/datongcfl/pms-saas/pull/55) 是草稿，核对时为 `17922307`。首次 28/30，重跑后 [30/30](https://github.com/datongcfl/pms-saas/actions/runs/52066261583)。Windows B01/B02 初始失败原因未关闭。其演练使用 `dist/web`。合入前须协调 0031、API、Worker、维护状态与桌面只读提示，验证目标店停写、其他店可写、旧回执可查。保留原测试，另用实际 desk 构建复验。[代码扫描汇总](https://github.com/datongcfl/pms-saas/runs/160990730389)尚未通过，须单独复核。接入后必须保留 linux-s06 和 windows-s06，并纳入 linux 汇总。
+- [#56 · 另一布局](https://github.com/datongcfl/pms-saas/pull/56) 正文所列 `b68af08` 落后于[后续提交](https://github.com/datongcfl/pms-saas/pull/56#issuecomment-8112966594) `baffbcb`。本分支继续使用 desk，#56 仍待单独裁定。必须保留人工开票标记的业务边界、开票历史截断和多店报表的授权范围说明。报表、服务面板、员工、档案等共享修改需逐项评估。两 PR 均改动工作台与发票组件，合并顺序变化须重测。不得仅凭旧截图或旧评审意见合入。
 - [5 项依赖更新](https://github.com/datongcfl/pms-saas/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot) 分开处理。先核对依赖告警、锁文件和 Node 24 兼容性，保留双入口构建与旧库升级回归。PR 数量不代表漏洞数量或严重程度。
 - 创建 #57 前分支核对时共 42 个。1 个主线、32 个已被主线包含的历史分支、2 个试用和开发引用、7 个在审分支。历史引用先归为只读查证范围，未删除。按[分支核查办法](docs/delivery.md#分支与回退)重算，不能用名称或存在时间判定可删。
 
@@ -37,6 +37,11 @@
 | [逐晚核价](tests/desk/pricing.test.mjs) | 两晚价格互换、价源版本变化、查房时段不符，以及另一进程已经夜审，均不能据旧条件建单。原操作重放不重复写账 | 新桌面需与新版 API 一起使用。旧客户端没有逐晚版本保护 |
 | [查单与待退](tests/desk/lookup.test.mjs) | 搜索房号、订单号和渠道单号。验证 10,000 笔取消记录分 200 页无重漏，100 笔在住加 1 笔已结待退可查全。明细与总数矛盾提示重查 | 翻页时有新写入会改变结果范围，交班以最新预览和账本为准 |
 | [连续营业](tests/desk/operations.test.mjs) | 两客户三店各两晚，清扫后接下一客。单房实收 246 元、退 5 元、净收 241 元，交班差额 0。三间联房净收 723 元，主付先退后其余两房仍可合并办理，第二笔清扫写入失败时整批回滚 | 真机打印、现场网况、跨店合计指标与长时间试用仍需专项验收 |
+
+### 房卡复审与容量风险
+
+- [原候选 fa3a4fd](https://github.com/datongcfl/pms-saas/commit/fa3a4fd92c036eb9c88367de4c93984de9915297) 的[托管测试](https://github.com/datongcfl/pms-saas/actions/runs/52849889640)通过，但没有断言首页逾期金额。复现时，原合同还差 56 元的房卡少显示了第三晚，原合同已付清的房卡没有显示差额。补测[三种付款方式](tests/desk/operations.test.mjs)和[概览边界](tests/desk/lookup.test.mjs)，逐房核对房卡、未结明细和退房预览。检查结果按提交分别记录在 [#57](https://github.com/datongcfl/pms-saas/pull/57)。
+- 客房岗当前页面读取 1 天。额外抽测 30 天接口时，100 间房、1 万笔历史、29 个不同的跨日缓冲结束日，在 30 会话混合读取下，两轮各 5 个长窗口请求均因单条查询超时而失败。保留原限时，在同一只读快照内每批最多核对 7 个日期。重跑两轮共 10 个长窗口请求全部完成，耗时 2.11 至 2.67 秒，仍需[完整容量验收](docs/final-001-design.md)。没有新增迁移，客房岗仍只接收匿名占用。
 
 ### 交付前检查
 

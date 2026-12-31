@@ -209,3 +209,26 @@ test('desk inventory: multi-day buffer spans the start of a housekeeping window'
  assert.deepEqual(await blocks('2027-04-14',1),[]);
  assert.deepEqual(errors,[]);
 });
+
+test('desk inventory: 29 distinct late buffers stay anonymous across housekeeping batches',
+  {timeout:90000},async t=>{
+ const {admin,desk,h,cleaner,errors}=await setup(t);
+ const roomTypeId=h.type,ids=[],expected=[];
+ const date=n=>new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10);
+ const rule=ok(await admin.post('hourly-rules',{roomTypeId,baseMinutes:90,bufferMinutes:30,graceMinutes:7,cents:7200,revision:null}));
+ for(let i=0;i<29;i++){
+   const roomId=await h.room(),begin=date(i);
+   const booked=ok(await desk.post('reservations',{kind:'hourly',roomTypeId,roomId,channel:'DIRECT',
+     expectedPriceCents:7200,expectedHourlyRuleRevision:rule.revision,begin:begin+'T22:20',end:begin+'T23:50'}));
+   ids.push(booked.id);
+   expected.push({roomId,begin,end:date(i+2),kind:'reserved'});
+ }
+ const {api}=await cleaner();
+ for(const days of [1,7,30]){
+   const blocks=anonymous(ok(await api.get('workbench',{role:'housekeeping',days})),...ids);
+   const windowEnd=date(days);
+   const visible=expected.slice(0,days).map(b=>({...b,end:b.end>windowEnd?windowEnd:b.end}));
+   assert.deepEqual(blocks.sort((a,b)=>a.begin.localeCompare(b.begin)),visible);
+ }
+ assert.deepEqual(errors,[]);
+});

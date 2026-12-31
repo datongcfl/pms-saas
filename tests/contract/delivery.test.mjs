@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {defineBuild} from '../../scripts/build-version.mjs';
 
@@ -28,6 +28,12 @@ test('desk regressions run in both B08 jobs and every parallel CI suite particip
   const needs = workflow.match(/^  linux:\n    if: always\(\)\n    needs: \[([^\]]+)\]/m);
   assert.ok(needs,'linux must aggregate parallel jobs even on failure');
   assert.deepEqual(needs[1].split(', ').sort(),jobs.sort());
+  // Comparing needs with declared jobs alone misses a merge that drops
+  // both S06 jobs together with their dependencies.
+  if(existsSync(new URL('../integration-s06/',import.meta.url))||
+     existsSync(new URL('../../db/migrations/0031-store-maintenance.up.sql',import.meta.url))){
+    for(const name of ['linux-s06','windows-s06'])assert.ok(jobs.includes(name),'missing '+name);
+  }
   for(const name of ['linux-b08','windows-b08']){
     const block = workflow.split('\n  '+name+':\n')[1].split(/\n  [\w-]+:\n/)[0];
     assert.match(block,/npm run test:desk/);

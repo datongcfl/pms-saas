@@ -19,6 +19,14 @@ export type Board={tenantId:string;propertyId:string;role:B03Role;businessDay:st
   paymentMethodsV2?:true;invoiceNotes?:true;s01?:true;s02?:true;s03?:true;s04?:true;s05?:true};
 export type Balance={kind:string;status:'checked_in'|'checked_out';reservationId:string;roomId:string|null;roomNo:string|null;channelOrderNo:string|null;
   postedBalanceCents:number|null;plannedBalanceCents:number|null;settlementClosed:boolean;pendingRefundCents:number};
+export const balanceNote='已发生差额未减去仍在押的金额。两项差额不相加，实际补退以退房预览为准。';
+
+// A room move or checkout can land between the board and overview reads.
+export function stayBalance(order:Order,row:Balance|undefined){
+ if(order.status==='checked_in'&&row?.status==='checked_in'&&order.id===row.reservationId&&
+    order.assigned_room_id===row.roomId&&order.kind===row.kind)return row;
+}
+
 export type Summary={businessDay:string;arrivalsCount:number;departuresCount:number;activeTotal:number;pendingRefundTotal:number;
   unsettledTotal:number;unsettledTruncated:boolean;unsettled:Balance[]};
 export const uuid=(s:unknown)=>typeof s==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s);

@@ -61,7 +61,11 @@ main{min-width:0}.top{background:white;border-bottom:1px solid var(--line);paddi
 .room:enabled:hover{background:var(--wash);border-color:var(--edge);box-shadow:0 4px 10px #27395b10;color:var(--ink)}
 .room>span{justify-content:space-between;gap:3px}.room strong{font-size:22px;line-height:1.3;letter-spacing:.3px}
 .room em{font-size:12px;background:var(--wash);color:var(--tone);padding:2px 6px;font-weight:600;font-style:normal;border-radius:5px;flex:none}
-.room .info{font-size:12px;color:#435674;margin-top:auto;padding-top:5px;flex-wrap:wrap}.room .hot,.room .info b{color:#b9512b}
+.room .info{font-size:12px;color:#435674;margin-top:auto;padding-top:5px;flex-wrap:wrap}.room .hot{color:#b9512b}
+.room .cardBalance{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;font-size:12px;color:#465978;border-top:1px solid var(--line);padding-top:4px}
+.cardBalance>span{display:flex;justify-content:space-between;flex-wrap:wrap;column-gap:3px}
+.cardBalance b{font-weight:600}.cardBalance .positive,.room .balanceUnknown{color:#a34320}
+.roomArea .balanceHint{display:block;margin-top:5px;color:#435674}
 .orderRow{display:grid;grid-template-columns:1fr 2fr 2fr 1fr;width:100%;text-align:left;gap:16px;align-items:center;padding:13px 10px;border:0;border-radius:0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .orderRow strong{font-size:17px}.scroll{overflow:auto;max-height:calc(100dvh - 250px)}
 table{border-collapse:separate;border-spacing:0;font-size:13px;width:100%}th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left}th{background:#f6f8fb}

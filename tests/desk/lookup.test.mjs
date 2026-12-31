@@ -166,6 +166,7 @@ test('desk lookup: 10,000 cancellations, active window, 101st unsettled stay, cl
   assert.deepEqual(reads,[],'landing does not fetch an order or history list');
   const unverified=page.getByRole('alert').filter({hasText:'账务概览未确认'});
   await unverified.waitFor();
+  assert.equal(await page.locator('.room.stay').filter({hasText:'差额待核对'}).count(),100);
   await button('待退 —').click();
   assert.equal(await page.getByText('没有退房后待退款').count(),0);
   await page.unroute(overviewRoute);
@@ -173,6 +174,17 @@ test('desk lookup: 10,000 cancellations, active window, 101st unsettled stay, cl
   await button('待退 1').waitFor();
   await page.locator('.queue .task').filter({hasText:'12.01'}).waitFor();
   assert.equal(await unverified.count(),0);
+  const omitted=page.locator('[data-room="'+two.unsettled[0].roomNo+'"]');
+  assert.match(await omitted.innerText(),/差额待核对/);
+  assert.doesNotMatch(await omitted.innerText(),/¥/);
+  assert.match(await page.locator('.roomArea').innerText(),/前 100 笔/);
+  assert.equal(await page.locator('.room').filter({hasText:'差额待核对'}).count(),1);
+  assert.deepEqual(reads,[],'the home screen must not fetch extra pages to fill in missing balances');
+  await omitted.click();
+  const drawer=page.getByRole('dialog');
+  await drawer.locator('header.c09-op-card small').filter({hasText:lastStay.id}).waitFor();
+  await drawer.locator('.c09-op-pair').filter({hasText:'合同房费'}).filter({hasText:'¥120.50'}).waitFor();
+  await button('关闭').click();
   const fits=async width=>{
     await page.setViewportSize({width,height:860});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'lookup width '+width);
@@ -284,7 +296,7 @@ test('desk lookup: 10,000 cancellations, active window, 101st unsettled stay, cl
   assert.equal(reads.length,beforeClean);
   assert.equal(await box.count(),0);
   for(const label of ['有效订单','历史订单','未结与待退'])assert.equal(await button(label).count(),0);
-  assert.doesNotMatch(await page.locator('body').innerText(),/LOOK-|¥|订单号|待退款/);
+  assert.doesNotMatch(await page.locator('body').innerText(),/LOOK-|¥|订单号|待退款|差额|在押|待核对/);
   assert.deepEqual(errors,[]);
   t.diagnostic('Chromium '+browser.version()+' / two desk API processes / PostgreSQL '+(await f.root.query('SHOW server_version')).rows[0].server_version+
     ' / 200 pages, 10000 distinct cancellations / 100 active + 1 closed refund');
