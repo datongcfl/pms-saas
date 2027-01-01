@@ -504,3 +504,89 @@ test('desk A06 | overdue cards, unsettled list and checkout keep the deposit and
   await click(p,'房务中心');
   assert.doesNotMatch(await p.locator('.roomArea').innerText(),/差额|在押|¥|待核对/);
 });
+
+test('desk 0030 | two floors, visible build, mixed follow-ups and room readability from phone to wide desktop',
+  {timeout:120000},async t=>{
+  const f=await setup(t),a=f.clients[0];
+  ok(await a.post('business-day/initialize',{businessDay:day}));
+  const h=await hotel(a),rooms=new Map(),ids=new Map();
+  const second=ok(await a.catalog('floor.create',{code:'F2',displayName:'Synthetic 2'})).id;
+  for(const [base,floorId] of [[200,h.floor],[300,second]]){
+    for(let no=base+1;no<=base+6;no++){
+      const {id}=ok(await a.catalog('room.create',{roomNo:String(no),roomTypeId:h.type,floorId}));
+      rooms.set(no,id);
+    }
+  }
+  for(const no of [202,205,206,302,303]){
+    const room=rooms.get(no),id=await h.book(room,day,no===303?next:last);
+    ids.set(no,id);
+    ok(await a.post(rp(id)+'check-in',check(room,{quotedCents:no===303?12050:24100,depositWaived:true})));
+  }
+  await audit(a);
+  ids.set(201,await h.book(rooms.get(201),next,last));
+
+  const p=await f.login(0,'linked-clerk',/前台/);
+  await p.setViewportSize({width:2560,height:1280});
+  await dateOnDesk(p,next);
+  const queue=p.locator('.queue');
+  await button(queue,'待退 0').waitFor();
+  await card(p,303).filter({hasText:'今日预离'}).waitFor();
+  assert.equal(await p.locator('.room.stay').count(),5);
+  assert.match(await p.locator('.shell > nav').innerText(),/[a-f0-9]{7,12}|local|本地开发/i);
+  const metrics=await p.evaluate(()=>{
+    const box=selector=>document.querySelector(selector).getBoundingClientRect();
+    const board=box('.boardWrap'),nav=box('.shell > nav');
+    const rooms=Array.from(document.querySelectorAll('.room'));
+    const font=(room,selector)=>parseFloat(getComputedStyle(room.querySelector(selector)).fontSize);
+    return {left:board.left-nav.right,right:innerWidth-board.right,queue:box('.queue').width,
+      minHeight:Math.min(...rooms.map(r=>r.getBoundingClientRect().height)),
+      minFont:Math.min(...rooms.flatMap(r=>[font(r,'small'),font(r,'.info')]))};
+  });
+  t.diagnostic('2560 wide board '+JSON.stringify(metrics));
+  for(const gap of [metrics.left,metrics.right])assert.ok(gap>=0&&gap<=96,'board gutter '+gap);
+  assert.ok(metrics.queue>=300,'follow-up width '+metrics.queue);
+  assert.ok(metrics.minHeight>=140,'room height '+metrics.minHeight);
+  assert.ok(metrics.minFont>=14,'room details font '+metrics.minFont);
+
+  const followUps=async(arrival,departure)=>{
+    assert.equal(await queue.locator('.task').filter({hasText:'201'}).isVisible(),arrival);
+    assert.equal(await queue.locator('.task').filter({hasText:'303'}).isVisible(),departure);
+  };
+  await followUps(true,true);
+  await click(queue,'预抵 1');
+  await followUps(true,false);
+  await click(queue,'预离 1');
+  await followUps(false,true);
+  await click(queue,'全部跟进');
+  await followUps(true,true);
+  for(const no of [201,303]){
+    await queue.locator('.task').filter({hasText:String(no)}).click();
+    await p.getByRole('dialog').locator('header.c09-op-card small').filter({hasText:ids.get(no)}).waitFor();
+    await click(p,'关闭');
+  }
+
+  for(const [width,height] of [[2560,1280],[1440,900],[1024,768],[390,844]]){
+    await p.setViewportSize({width,height});
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'board width '+width);
+    assert.equal(await p.locator('.room').evaluateAll(rooms=>rooms.length===12&&rooms.every(r=>{
+      const rect=r.getBoundingClientRect();
+      return rect.width>0&&rect.left>=0&&rect.right<=innerWidth&&r.scrollWidth<=r.clientWidth;
+    })),true,'twelve rooms fit at '+width);
+  }
+
+  // Only 100 rows fit in the overview. Exercise the overflow link with a
+  // synthetic response, then follow it through to the actual paginated list.
+  await p.route('**/shifts/overview?**',async route=>{
+    const response=await route.fetch(),snap=await response.json();
+    const unsettled=Array.from({length:100},(_,i)=>({...snap.unsettled[0],
+      reservationId:crypto.randomUUID(),roomNo:String(501+i),status:'checked_out',settlementClosed:true,
+      postedBalanceCents:null,plannedBalanceCents:null,pendingRefundCents:1200}));
+    await route.fulfill({response,json:{...snap,unsettled,unsettledTruncated:true,
+      pendingRefundTotal:101,unsettledTotal:snap.activeTotal+101}});
+  });
+  await click(p,'刷新');
+  await button(queue,'待退 101').waitFor();
+  assert.equal(await queue.getByText('查看全部100笔待退').count(),0);
+  await click(queue,'去「未结与待退」查看全部101笔待退');
+  await tid(p,'b09-frontdesk').waitFor();
+});

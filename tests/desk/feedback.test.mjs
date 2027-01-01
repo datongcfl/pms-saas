@@ -26,6 +26,9 @@ test('desk feedback identifies the source page and build, replays the original v
   await page.goto(first+'/#/support');
   await page.getByRole('form',{name:'客服登录'}).waitFor();
   await page.goto(first+'/');
+  const loginVersion=page.locator('.loginFoot .buildLabel');
+  await loginVersion.waitFor();
+  const loginBuild=await loginVersion.getAttribute('title');
   await page.locator('input[name=account]').fill('linked-fixture');
   await page.locator('input[name=password]').fill(clerkPass);
   await button('登录').click();
@@ -37,6 +40,17 @@ test('desk feedback identifies the source page and build, replays the original v
   const build=await panel.getByTestId('feedback-version').innerText();
   assert.match(build,/^desk@[\w.-]+\+(?:[a-f0-9]{12}~?|local)$/);
   assert.ok(build.length<=30);
+  assert.equal(loginBuild,build);
+  for(const [width,height] of [[390,844],[1024,768],[1366,768],[2560,1280]]){
+    await page.setViewportSize({width,height});
+    const current=page.locator('.shell .buildLabel:visible');
+    assert.equal(await current.count(),1);
+    assert.equal(await current.getAttribute('title'),build);
+    assert.equal(await current.locator('code').innerText(),build.split('+')[1]);
+    const box=await current.boundingBox();
+    assert.ok(box&&box.y>=0&&box.y+box.height<=height&&box.x>=0&&box.x+box.width<=width,'build in viewport '+width);
+  }
+  await page.setViewportSize({width:390,height:844});
   assert.equal(await panel.getByLabel('所在页面').inputValue(),'排房日历');
   const copies=[];
   await page.route('**/properties/*/feedback*',async route=>{

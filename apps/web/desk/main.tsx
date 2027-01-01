@@ -9,7 +9,23 @@ import {followProperty} from '../src/b07-live';
 import {Rooms,Orders,Calendar} from './Board';
 import {Tasks,Drawer,Setup} from './Tasks';
 import {project,validate,validBalances,type Target,type Board,type Summary} from './model';
+import {hotelMinute} from '../src/b01-time';
 import './style.css';
+
+declare const __PMS_BUILD__:string;
+const revision=__PMS_BUILD__.split('+').at(-1)??'local';
+function BuildLabel(){
+ const label=__PMS_BUILD__.includes('-dev+')?'开发版':'版本';
+ return <small className="buildLabel" title={__PMS_BUILD__}>{label} · <code>{revision}</code></small>;
+}
+
+function BusinessDate({day}:{day?:string}){
+ // The browser clock is for orientation only. All queries and actions use the store's business day.
+ const beijing=hotelMinute(new Date().toISOString()).slice(0,10);
+ return <span className="businessDate">营业日 <strong>{day??'待核对'}</strong>
+  {day&&day!==beijing&&<small title="今日房态和跟进按门店营业日统计，夜审后推进营业日">北京日期 {beijing}</small>}
+ </span>;
+}
 
 const icons:Record<string,string>={
  今日房态:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
@@ -113,7 +129,7 @@ function Root(){
  <button className="primary">领取邀请</button></form></details>
  <div className="chips"><button onClick={logout}>退出账号</button></div></>:<Login run={change} busy={busy}/>}
  {notice&&<p role="status">{notice}</p>}
- {error&&<p role="alert">{error}</p>}<small>仅限授权员工使用</small></section></div>
+ {error&&<p role="alert">{error}</p>}<div className="loginFoot"><small>仅限授权员工使用</small><BuildLabel/></div></section></div>
 }
 
 function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()=>void;logout:()=>void}){
@@ -187,12 +203,12 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
  const nav=clean?[home]:['今日房态','排房日历','有效订单','历史订单','房务中心','未结与待退','交接班',...(lead?['夜审']:[]),'业务审批',...(lead?['经营报表','门店管理']:[])];
  const base=manage.includes(page)?'门店管理':services.includes(page)?'更多服务':page;
  const p=b?{b,view,approval,m:project(b),open,summary,retry:reload,onChange:changed,onDirty,version:epoch,reset,back:()=>route(home)}:null;
- return <div className="shell"><nav><Logo/>{[...nav,'更多服务','问题反馈'].map(name=><button key={name} aria-current={name===base?'page':undefined} onClick={()=>route(name==='门店管理'?manage[0]:name==='更多服务'?services[0]:name)}><Icon name={name}/>{name}</button>)}<small>门店工作台</small></nav>
+ return <div className="shell"><nav><Logo/><div className="navItems">{[...nav,'更多服务','问题反馈'].map(name=><button key={name} aria-current={name===base?'page':undefined} onClick={()=>route(name==='门店管理'?manage[0]:name==='更多服务'?services[0]:name)}><Icon name={name}/>{name}</button>)}</div><BuildLabel/></nav>
  <main><header className="top"><button disabled={!!pending.pending} onClick={()=>{if(leave())pick();}}>{property.display_name}　⌄</button>
- <span>营业日 <strong>{b?.businessDay??'待核对'}</strong></span><div className="grow"/>
- <small className={'live '+live}>{live==='live'?'实时同步':live==='retrying'?'重连中':'连接中'}</small>
+ <BusinessDate day={b?.businessDay}/><div className="grow"/>
+ <small title="门店业务数据连接状态" className={'live '+live}>{live==='live'?'实时同步':live==='retrying'?'重连中':'连接中'}</small>
  <button title="刷新" aria-label="刷新" disabled={busy} onClick={reload}><Icon name="刷新"/></button>
- <span className="profile">{roleLabel[role]} · {view.account}</span><button onClick={()=>{if(leave())logout();}}>退出</button></header>
+ <span className="profile">{roleLabel[role]} · {view.account}</span><button onClick={()=>{if(leave())logout();}}>退出</button><BuildLabel/></header>
  <div className="content">
  <div className="title"><h1>{page}</h1>
  {['今日房态','排房日历'].includes(page)&&<div className="tabs">{[1,7,30].map(n=><button key={n} aria-pressed={n===days} onClick={()=>route(n===1?home:'排房日历',n)}>{n===1?'今日':n+' 天'}</button>)}</div>}
@@ -209,7 +225,7 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
      <OfflineGuide/>
    </div>}
  </section>:!p?<p>正在读取本店房态…</p>:
- <>{page==='今日房态'||page==='房务中心'?<Rooms key={page} {...p} service={page==='房务中心'}/>:page==='排房日历'?<Calendar {...p}/>:page==='有效订单'||page==='历史订单'?<Orders key={page} {...p} history={page==='历史订单'}/>:<div className="sheet modules"><Tasks key={page} {...p} page={page} feedbackSource={feedbackSource}/></div>}
+ <>{page==='今日房态'||page==='房务中心'?<Rooms key={page} {...p} showUnsettled={()=>route('未结与待退')} service={page==='房务中心'}/>:page==='排房日历'?<Calendar {...p}/>:page==='有效订单'||page==='历史订单'?<Orders key={page} {...p} history={page==='历史订单'}/>:<div className="sheet modules"><Tasks key={page} {...p} page={page} feedbackSource={feedbackSource}/></div>}
  {t&&<Drawer key={JSON.stringify(t)+recovery} p={{...p,onDirty:form}} recovered={()=>{form(false);renew(i=>i+1);target(undefined);say('已查回原操作成功回执，请核对最新记录。');reload();}} t={t} close={close} done={x=>{target(x);changed();}}/>}</>}
  {notice&&!approval&&!t&&<div role="status" className="toast">{notice}</div>}
  </div></main></div>
