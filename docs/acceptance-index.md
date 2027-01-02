@@ -4,7 +4,7 @@
 
 ## 已合并基线与未验范围
 
-最新已合并验收见[第四批 S05 封存记录](#s05-sealed)。下一步与在审候选见[当前状态](../STATUS.md)。下文各阶段保留当时的范围和证据。以下为第三批改动前的历史基线：主线 [`07a8801e`](https://github.com/datongcfl/pms-saas/commit/07a8801efe64888d5f33bbe9dcf939e035b50471)，Tree `93220ad9acb99ea75c46a4f95d1f118c867149a5`，数据库 0024。C10 双客户三店（M2）、B01–B09、B10 三个工作台 PR 和下列收尾已合并；**不等于全部 V1.1 交付，更不等于放行酒店试点**。本页不预记尚在开发或待审的功能。
+最新已合并验收见[门店工作台 001（#57）主线记录](#desk-001-sealed)与[第四批 S05 封存记录](#s05-sealed)。下一步与在审候选见[当前状态](../STATUS.md)。下文各阶段保留当时的范围和证据。以下为第三批改动前的历史基线：主线 [`07a8801e`](https://github.com/datongcfl/pms-saas/commit/07a8801efe64888d5f33bbe9dcf939e035b50471)，Tree `93220ad9acb99ea75c46a4f95d1f118c867149a5`，数据库 0024。C10 双客户三店（M2）、B01–B09、B10 三个工作台 PR 和下列收尾已合并；**不等于全部 V1.1 交付，更不等于放行酒店试点**。本页不预记尚在开发或待审的功能。
 
 - **组合主线通过**：[push 51912951833](https://github.com/datongcfl/pms-saas/actions/runs/51912951833) 18/18 个作业成功。按两边各作业的 TAP 计数，Linux 204/204，Windows 173/173，各自失败/跳过/取消均为 0；两平台有重复覆盖，不将其相加称为独立用例数。该次通过不能改写旧 run 结果。
 - **仍观察**：历史 [Windows B07 导航连接失败](https://github.com/datongcfl/pms-saas/actions/runs/51873632376/job/160376399884) 和 [Linux B09 打开面板超时](https://github.com/datongcfl/pms-saas/actions/runs/51886617894/job/160418181305) 未取得原现场根因。再次出现时留当次进程、HTTP、页面及时间线。正常读取撞审批锁（#46）和 Windows 原单双标题定位失败（#47）是有证据的另两件事，不能代销旧项。
@@ -219,4 +219,18 @@ C08 单房 #16 已合入 `6a2ce620c46ebaa915e478e53686a3ea714191b4`（0011）。
 
 ## 门店工作台候选的证据归属
 
-[产品映射](product-map.md)区分接通接口与实际跑过的路径。[首批候选](https://github.com/datongcfl/pms-saas/commit/0f221a463624da35538f24b9a45d1ad9e9a08ed5)在 Windows 开发机的 PostgreSQL 16 和双 API 上完成 43 个契约及 3 个屏宽的浏览器验证。后续构建的新增反馈、交接、版本和集成检查单独记录在各次 PR 中。未合并候选不写入已合并验收数。试用切换按[交付说明](delivery.md)单独决定。
+[产品映射](product-map.md)区分接通接口与实际跑过的路径。[首批候选](https://github.com/datongcfl/pms-saas/commit/0f221a463624da35538f24b9a45d1ad9e9a08ed5)在 Windows 开发机的 PostgreSQL 16 和双 API 上完成 43 个契约及 3 个屏宽的浏览器验证。后续构建的新增反馈、交接、版本和集成检查单独记录在各次 PR 中。合并前记录按当时提交保留，主线合并结果见下节。试用切换按[交付说明](delivery.md)单独决定。
+
+<a id="desk-001-sealed"></a>
+
+## 门店工作台 001（#57）已合并主线
+
+- **版本与范围**：[PR #57 复审意见](https://github.com/datongcfl/pms-saas/pull/57#issuecomment-8301874639)与[合入确认](https://github.com/datongcfl/pms-saas/pull/57#issuecomment-8301888989)对应候选 `8ba169dab33775524cac9df6e5ae5f0cd5033e5f`（Tree `1211b1418ac01941d4c2c68d4893ea9c01b8c2b4`），合并提交 [`dd3628a9`](https://github.com/datongcfl/pms-saas/commit/dd3628a95d3190e53fdfb3c48e910bf4bb0d0f56)，基线为 `88cab8986e113c0887ac2a8a4b7d7d1b58cdf84a`（S05 #54），数据库保持 `0030`（无新增迁移）。统一 `apps/web/desk` 默认入口并保留 `compat` 回放与平台/客服独立入口；未修改 V1.0/V1.1 原文。
+- **候选历史失败与终轮检查**：
+  - 首轮 `365a3f1` [Cloud C01 52636574862](https://github.com/datongcfl/pms-saas/actions/runs/52636574862) 为 25/29（发票更正超时、Windows B01 首次连接失败，汇总正确拦截）。
+  - 中间提交 `6e2b8226` [Cloud C01 53219841075](https://github.com/datongcfl/pms-saas/actions/runs/53219841075) 首轮在 Windows 兼容收据提取出现 `pdftotext ETIMEDOUT`，同提交重跑通过；随后 `8ba169da` 补齐 desk 实际 PDF 隔离与跨页回归。
+  - 最终候选 `8ba169d`：`Cloud C01` [53259363290](https://github.com/datongcfl/pms-saas/actions/runs/53259363290) 首轮（`run_attempt: 1`）29/29 通过，`CodeQL` [53259359368](https://github.com/datongcfl/pms-saas/actions/runs/53259359368) 通过，`Agent Handoff Labels` [53259363244](https://github.com/datongcfl/pms-saas/actions/runs/53259363244) 通过。
+- **合并后主线 CI**：`Cloud C01` [53266923575](https://github.com/datongcfl/pms-saas/actions/runs/53266923575)（`run_attempt: 1`）29/29 通过，`CodeQL` [53266922544](https://github.com/datongcfl/pms-saas/actions/runs/53266922544)（2/2）通过。实核 B08/desk 原始 TAP 日志：[linux-b08](https://github.com/datongcfl/pms-saas/actions/runs/53266923575/job/164958411167) 与 [windows-b08](https://github.com/datongcfl/pms-saas/actions/runs/53266923575/job/164958410878) 均检出 `dd3628a`，各自 48/48（`desk` 17/17、`B08` 14/14、`B09` 4/4、`B10` 8/8、发票 5/5；零失败/取消/跳过/待办），两端均实证 desk 80mm / 58mm / A4 长账单 PDF（2 / 2 / 3 页，末笔 `0.52` 唯一）。本记录不引用未逐作业汇总的跨作业总计。
+- **保留观察与未验边界**：本次合并仅代表代码进入主线，**不代表更新冻结试用版、S06 容量签收或放行对客试点**。同账号复审评论不构成第二账号 GitHub 原生批准；历史初始连接失败与超时根因仍未销项。`/shifts/orders` 递归历史查询与 30 天匿名房务分批探测（开发抽测 2.11–2.67 秒）须在 S06 15 分钟混合并发下专项复测。实体酒店 Windows、热敏打印机实际出纸、真实支付、历史生产 SQLite 迁移与真实试点仍未验/未授权。
+- **关联 PR**：[#56](https://github.com/datongcfl/pms-saas/pull/56) 已按 `apps/web/desk` 单一门店 UI 路线关闭（[关闭说明](https://github.com/datongcfl/pms-saas/pull/56#issuecomment-8302318654)，保留分支 `ui/align-pms1-workbench`）；[#55（S06 / 0031）](https://github.com/datongcfl/pms-saas/pull/55) 须基于 `dd3628a` rebase、修复 CodeQL 告警 [160990730389](https://github.com/datongcfl/pms-saas/runs/160990730389)、保留 `linux-s06`/`windows-s06` 并纳入 `linux` 汇总，且在 `desk` 入口复验。
+
