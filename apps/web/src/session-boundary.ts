@@ -79,7 +79,7 @@ export function hasSharedBoundaryStorage(): boolean {
   }
 }
 
-export function beginLogout(): string {
+function clearFeedbackDrafts(): void {
   // Feedback recovery drafts contain free text and references for the signed-in
   // employee. A shared front-desk terminal must not keep them after logout.
   try {
@@ -90,6 +90,10 @@ export function beginLogout(): string {
     }
     for (const key of keys) sessionStorage.removeItem(key);
   } catch { /* storage unavailable: nothing can be read or retained */ }
+}
+
+export function beginLogout(): string {
+  clearFeedbackDrafts();
   const existing = boundary().pending;
   if (existing) return existing;
   const marker = next('lock');
@@ -105,7 +109,18 @@ export function publishIdentity(phase: 'signed-out' | 'refresh', pending: string
   return true;
 }
 
-export function watchBoundary(callback: () => void): () => void {
+export function watchBoundary(onChange: () => void): () => void {
+  // sessionStorage is per tab. A peer may see a confirmed logout before it sees
+  // the lock event, so watch the lock ID even when a new login already completed.
+  let last = boundary();
+  if (last.pending || last.phase === 'signed-out') clearFeedbackDrafts();
+  const callback = () => {
+    const current = boundary();
+    if ((current.lockId && current.lockId !== last.lockId) ||
+        (current.phase === 'signed-out' && current.stamp !== last.stamp)) clearFeedbackDrafts();
+    last = current;
+    onChange();
+  };
   const receive = (event: MessageEvent) => {
     const slot = event.data?.slot as Slot | undefined;
     if (slot !== 'lock' && slot !== 'state') return;

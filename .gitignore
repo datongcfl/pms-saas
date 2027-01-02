@@ -11,3 +11,4 @@ test-results/
 .cache-npm/
 .local-pg/
 .tmp/
+.trial/

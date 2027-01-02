@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 jobs:
-  linux:
+  linux-core:
     runs-on: ubuntu-24.04
     timeout-minutes: 23
     services:
@@ -1284,6 +1284,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$PMS_B08_EVIDENCE_DIR"
+          npm run test:desk 2>&1 | tee "$PMS_B08_EVIDENCE_DIR/DESK.tap"
           npm run test:integration:b08 2>&1 | tee "$PMS_B08_EVIDENCE_DIR/B08.tap"
           npm run test:integration:b09 2>&1 | tee "$PMS_B08_EVIDENCE_DIR/B09.tap"
           npm run test:integration:b10 2>&1 | tee "$PMS_B08_EVIDENCE_DIR/B10.tap"
@@ -1392,6 +1393,8 @@ jobs:
             & $createDb -h 127.0.0.1 -p $port -U b08_ci pms_c01_b08_windows
             $env:PMS_C02_TEST_ADMIN_URL = "postgresql://b08_ci@127.0.0.1:$port/pms_c01_b08_windows"
             New-Item -ItemType Directory -Force -Path $env:PMS_B08_EVIDENCE_DIR | Out-Null
+            npm run test:desk 2>&1 | Tee-Object -FilePath (Join-Path $env:PMS_B08_EVIDENCE_DIR 'DESK.tap')
+            if ($LASTEXITCODE -ne 0) { throw "Desk tests failed ($LASTEXITCODE)" }
             npm run test:integration:b08 2>&1 | Tee-Object -FilePath (Join-Path $env:PMS_B08_EVIDENCE_DIR 'B08.tap')
             npm run test:integration:b09 2>&1 | Tee-Object -FilePath (Join-Path $env:PMS_B08_EVIDENCE_DIR 'B09.tap')
             npm run test:integration:b10 2>&1 | Tee-Object -FilePath (Join-Path $env:PMS_B08_EVIDENCE_DIR 'B10.tap')
@@ -2245,3 +2248,26 @@ jobs:
             ${{ runner.temp }}/pms-s05-win-text/B08-evidence-scan.json
           if-no-files-found: error
           retention-days: 14
+
+
+  # Keep the existing protected check name. The original Linux suite runs as
+  # linux-core in parallel with the other suites. Any non-success blocks this job.
+  linux:
+    if: always()
+    needs: [linux-core, windows-client, windows-c10, windows-b01, linux-b02, windows-b02, linux-b03, windows-b03, linux-b04, windows-b04, linux-b05, windows-b05, linux-b06, windows-b06, linux-b07, windows-b07, linux-b08, windows-b08, linux-s01, windows-s01, linux-s02, windows-s02, linux-s03, windows-s03, linux-s04, windows-s04, linux-s05, windows-s05]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require every Linux and Windows suite
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node <<'JS'
+          const results = Object.entries(JSON.parse(process.env.RESULTS));
+          if (!results.length) throw Error('Missing suite results');
+          for (const [name, job] of results) {
+            console.log(name, job.result);
+            if (job.result !== 'success') process.exitCode = 1;
+          }
+          JS

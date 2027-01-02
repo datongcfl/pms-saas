@@ -389,7 +389,7 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
         <button type="button" disabled={checking} onClick={()=>switchPanel('receipt')}>打印与凭证</button>
       </div>
     </header>}
-    {res&&props.invoiceNotes&&canBook(view)&&panel==='invoice'&&<OrderInvoice key={[view.selected?.property_id,view.selectionVersion,view.selected?.roles[0],res.id].join(':')} view={view} id={res.id} refreshEpoch={props.invoiceRefresh} onDirty={markDirty}/>}
+
     {props.b02&&b02Panel&&!b02Available&&<p role="status">原单状态已变化，当前步骤不可办理，请重新核对。</p>}
     {props.b02&&res&&b02Panel&&b02Available&&panel&&
       <B02OrderAction key={res.id+':'+panel} view={view} res={res} rooms={props.rooms??[]} businessDay={props.businessDay} boardVersion={props.boardVersion}
@@ -437,6 +437,9 @@ function OriginalOrder(props: OperationsProps & {reservationId:string}) {
       {folio.data.entries.map(e=><Pair key={e.id} label={categories[e.category]+' · '+(e.method?methods[e.method]:'内部结转')} value={yuan(e.cents)} />)}
     </ReceiptPaper>}
     </div>
+    {/* The invoice editor independently checks this original order. Keep its local
+        draft outside the inert transaction controls; pass the same commit gate. */}
+    {res&&props.invoiceNotes&&canBook(view)&&panel==='invoice'&&<div inert={!!(order.error||account.error||nights.error||folio.error)}><OrderInvoice key={[view.selected?.property_id,view.selectionVersion,view.selected?.roles[0],res.id].join(':')} view={view} id={res.id} refreshEpoch={props.invoiceRefresh} originalChecking={checking} originalReadError={!!(order.error||account.error||nights.error||folio.error)} onDirty={markDirty}/></div>}
   </section>;
 }
 

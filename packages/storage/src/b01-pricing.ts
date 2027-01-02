@@ -2,6 +2,7 @@ import {effectiveContract,latestPriceBaseline,baselineNightAmounts} from './b01-
 import {randomUUID,createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {uid} from '../../identity/src/types.js';
+import {bookingQuoteVersion} from '../../contracts/src/booking-quote.js';
 import {PricingError,validatedBusinessDate} from '../../pricing/src/calendar.js';
 import {editStoredRate} from '../../pricing/src/persistence.js';
 import {parsePostgresCents} from '../../pricing/src/postgres-cents.js';
@@ -93,23 +94,40 @@ export function hourlyWindow(begin:unknown,r:{baseMinutes:number;bufferMinutes:n
   const end=start+r.baseMinutes*60000;
   return {begin:new Date(start).toISOString(),end:new Date(end).toISOString(),blockedUntil:new Date(end+r.bufferMinutes*60000).toISOString(),overstayAt:new Date(end+r.graceMinutes*60000).toISOString()};
 }
+// The route has already authorized the active role, selection version and property.
+export function bookingIdentity(s:Scope,input:Record<string,unknown>,roomTypeId:string){
+  return {tenantId:s.tenantId,propertyId:s.propertyId,actorId:s.actorId,role:s.activeRole??null,
+    selectionVersion:Number(input.selectionVersion),roomTypeId};
+}
+export async function overnightPreview(tx:PoolClient,s:Scope,input:Record<string,unknown>,roomTypeId:string){
+  const {begin,end,dates}=datesOf(input);
+  const byDate=new Map((await rangeRows(tx,s,roomTypeId,begin,end)).map(r=>[r.date,r]));
+  const nights=dates.map(date=>{
+    const r=byDate.get(date);
+    return r?{date,cents:parsePostgresCents(r.cents),rateId:r.id,revision:r.revision,source:'public_calendar' as const}
+      :{date,cents:null,rateId:null,revision:null,source:null};
+  });
+  const missingDates=nights.filter(n=>n.cents===null).map(n=>n.date);
+  const priced=nights.filter(n=>n.cents!==null);
+  const total=priced.reduce((v,n)=>v+n.cents,0);
+  if(!Number.isSafeInteger(total))throw new PricingError('INVALID_PRICING_INPUT');
+  const stay={...bookingIdentity(s,input,roomTypeId),kind:'overnight' as const,begin,end,blockedUntil:midnight(end)};
+  // The admin calendar also uses this route for filtered and long-range reads.
+  const complete=priced.length<=31&&priced.length===(Date.parse(end)-Date.parse(begin))/day;
+  const quoteVersion=complete?await bookingQuoteVersion({...stay,nights:priced,totalCents:total}):null;
+  return {...stay,ready:!missingDates.length,nights,missingDates,totalCents:missingDates.length?null:total,quoteVersion};
+}
 export function previewB01(db:Database,s:Scope,input:Record<string,unknown>){
   const roomTypeId=uid(input.roomTypeId),kind=input.kind;
   return withEmployeeScope(db,s,async tx=>{
     if(kind==='hourly'){
-      const r=await readHourlyRule(tx,s,roomTypeId);
-      return {kind,ready:true,roomTypeId,...hourlyWindow(input.begin,r),rule:r,totalCents:r.cents};
+      const rule=await readHourlyRule(tx,s,roomTypeId);
+      const stay={...bookingIdentity(s,input,roomTypeId),kind:'hourly' as const,
+        ...hourlyWindow(input.begin,rule),rule,totalCents:rule.cents};
+      return {...stay,ready:true,quoteVersion:await bookingQuoteVersion(stay)};
     }
     if(kind!=='overnight')return invalid();
-    const {begin,end,dates}=datesOf(input);
-    const byDate=new Map((await rangeRows(tx,s,roomTypeId,begin,end)).map(r=>[r.date,r]));
-    const nights=dates.map(date=>{
-      const r=byDate.get(date);return {date,cents:r?parsePostgresCents(r.cents):null,rateId:r?.id??null,revision:r?.revision??null};
-    });
-    const missingDates=nights.filter(r=>r.cents===null).map(r=>r.date);
-    const total=nights.reduce((v,r)=>v+(r.cents??0),0);
-    if(!Number.isSafeInteger(total))throw new PricingError('INVALID_PRICING_INPUT');
-    return {kind,roomTypeId,begin,end,ready:!missingDates.length,nights,missingDates,totalCents:missingDates.length?null:total};
+    return overnightPreview(tx,s,input,roomTypeId);
   });
 }
 
