@@ -1,3 +1,4 @@
+import {StoreMaintenance} from './s06-maintenance.js';
 import {PropertyRecovery} from './s05-property.js';
 import {PropertyAI} from './s04-property.js';
 import {PropertyIntegrations} from "./s03-property.js";
@@ -341,6 +342,7 @@ function WorkbenchScope({view,role,available,onRole,onScopeChanged,onSignOut,onS
         {available.map(r=><option key={r} value={r}>{roles[r]}</option>)}
       </select></label>}
     </div>
+    <StoreMaintenance view={opsView} role={role}/>
     {board?.s01===true&&<PropertyService tenantId={property.tenant_id} propertyId={property.property_id} selectionVersion={view.selectionVersion} role={role}/>}
     {(role==="admin"||role==="manager")&&board?.s05===true&&<PropertyRecovery key={view.id+":"+property.tenant_id+":"+property.property_id+":"+view.selectionVersion+":"+role} property={property} selectionVersion={view.selectionVersion} role={role}/>}
     {role!=="housekeeping"&&board?.s04===true&&<PropertyAI key={view.id+":"+property.tenant_id+":"+property.property_id+":"+view.selectionVersion} property={property} selectionVersion={view.selectionVersion} role={role} onRooms={()=>{setTab('today');setFilter('all');}}/>}

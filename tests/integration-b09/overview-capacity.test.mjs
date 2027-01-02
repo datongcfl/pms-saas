@@ -13,6 +13,36 @@ const rounded=n=>Math.round(n*100)/100;
 const exists=path=>access(path).then(()=>true,()=>false);
 const bootProbe=new URL('./overview-capacity-probe.mjs',import.meta.url).href;
 
+// The list intentionally disappears while its current-scope read is invalidated.
+// Capture the first completed projection atomically, without polling for the
+// expected order ID. A wrong/empty completed list must still fail the assertion.
+function completedUnsettledPanel(root=document) {
+ const panel=root.querySelector('[data-testid="b09-frontdesk"]');
+ if(!panel||panel.querySelector('[role="alert"]'))return false;
+ const list=panel.querySelector('[data-testid="b09-unsettled-list"]');
+ const empty=panel.querySelector('[data-testid="b09-unsettled-empty"]');
+ if(!list&&!empty)return false;
+ return {
+   ids:list?[...list.querySelectorAll('li')].map(x=>x.dataset.testid.replace('b09-order-','')):[],
+   truncated:panel.querySelectorAll('[data-testid="b09-unsettled-truncated"]').length,
+ };
+}
+
+
+test('B09 fixture captures the entire first completed panel instead of waiting for the expected ID',()=>{
+ let state='pending', ids=[];
+ const list={querySelectorAll:()=>ids.map(id=>({dataset:{testid:'b09-order-'+id}}))};
+ const panel={querySelector:s=>s.includes('list')&&state==='list'?list:s.includes('empty')&&state==='empty'?{}:null,
+   querySelectorAll:()=>state==='list'&&ids.length>1?[{}]:[]};
+ const root={querySelector:()=>panel};
+ assert.equal(completedUnsettledPanel(root),false);
+ state='list';ids=['other-store'];assert.deepEqual(completedUnsettledPanel(root),{ids:['other-store'],truncated:0});
+ ids=['target','extra'];assert.deepEqual(completedUnsettledPanel(root),{ids:['target','extra'],truncated:1});
+ ids=['target'];const captured=completedUnsettledPanel(root);state='pending';ids=[];
+ assert.deepEqual(captured,{ids:['target'],truncated:0});assert.equal(completedUnsettledPanel(root),false);
+ state='empty';assert.deepEqual(completedUnsettledPanel(root),{ids:[],truncated:0});
+});
+
 test('0024 B09 bounded actual 0/1/10/100/102 unsettled orders; historical refunds, scoped amounts and snapshot reads',{timeout:600000},async t=>{
  const oldEntry=process.env.PMS_B09_CAPACITY_BASE_API_ENTRYPOINT;assert.ok(oldEntry,'fixed 44e74cb compiled 0024 API entrypoint required');
  const tmp=await mkdtemp(join(tmpdir(),'b09-overview-')),counter=join(tmp,'count');
@@ -210,10 +240,11 @@ test('0024 B09 bounded actual 0/1/10/100/102 unsettled orders; historical refund
      assert.equal(await page.getByTestId('b09-frontdesk').count(),0);
      await page.getByTestId('b09-unsettled-open').click();
      await page.getByRole('dialog',{name:'未结清订单',exact:true}).waitFor();
-     const otherPanel=page.getByTestId('b09-frontdesk');await otherPanel.getByTestId('b09-order-'+other[0]).waitFor();
-     assert.deepEqual(await otherPanel.getByTestId('b09-unsettled-list').locator('li').evaluateAll(xs=>xs.map(x=>x.dataset.testid.replace('b09-order-',''))),[other[0]]);
-     assert.equal(await otherPanel.getByTestId('b09-unsettled-truncated').count(),0);
-     assert.equal(await otherPanel.getByTestId('b09-order-'+pendingIds[0]).count(),0);
+     const completed=await page.waitForFunction(completedUnsettledPanel);
+     const otherSnapshot=await completed.jsonValue();await completed.dispose();
+     assert.deepEqual(otherSnapshot.ids,[other[0]]);
+     assert.equal(otherSnapshot.truncated,0);
+     assert.equal(otherSnapshot.ids.filter(id=>id===pendingIds[0]).length,0);
    }catch(error){
      const state=await page.evaluate(()=>({store:document.querySelector('[data-testid="c09-store"]')?.textContent??null,day:document.querySelector('[data-testid="c09-day"]')?.textContent??null,role:document.querySelector('[data-testid="c09-role"]')?.textContent??null,connection:document.querySelector('[data-testid="b07-connection"]')?.textContent??null,room101:document.querySelector('[data-testid="c09-room-101"]')?.getAttribute('data-kind')??null,dialog:document.querySelector('[role="dialog"]')?.getAttribute('aria-label')??null,panel:document.querySelector('[data-testid="b09-frontdesk"]')?.textContent?.slice(0,300)??null})).catch(()=>null);
      t.diagnostic('B09 capacity store switch not confirmed '+JSON.stringify({state,trace:trace.slice(-30)}));

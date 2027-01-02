@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import type { Database } from './postgres.js';
+import {maintenanceReady,type Database} from './postgres.js';
 import { withEmployeeScope, withWorkerScope } from './scope.js';
 import { InventoryError } from './inventory.js';
 import { runPropertyCommand } from './command.js';
@@ -153,6 +153,7 @@ export async function processAttachmentDeletion(database: Database, s: {tenantId
   let failedJob: string | undefined;
   try {
     return await withWorkerScope(database, s, async tx => {
+      if(maintenanceReady(database)&&(await tx.query('SELECT pms_maintenance.worker_permitted($1,$2) permitted',[s.tenantId,s.propertyId])).rows[0]?.permitted!==true)return false;
       const job = await tx.query(`SELECT id,attachment_id,requested_by,authorization_version,property_version FROM pms_app.attachment_deletion_jobs
         WHERE tenant_id=$1 AND property_id=$2 AND status='pending'
         ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`, [s.tenantId, s.propertyId]);
@@ -170,7 +171,7 @@ export async function processAttachmentDeletion(database: Database, s: {tenantId
     });
   } catch (error) {
     if (failedJob) {
-      try { await withWorkerScope(database, s, async tx => { await tx.query("UPDATE pms_app.attachment_deletion_jobs SET attempts=attempts+1,last_error='B08_DELETE_FAILED',status=CASE WHEN attempts+1>=3 THEN 'failed' ELSE 'pending' END,completed_at=CASE WHEN attempts+1>=3 THEN clock_timestamp() ELSE completed_at END WHERE tenant_id=$1 AND property_id=$2 AND id=$3 AND status='pending'", [s.tenantId, s.propertyId, failedJob]); }); } catch { /* the task remains pending and is retried */ }
+      try { await withWorkerScope(database, s, async tx => { if(maintenanceReady(database)&&(await tx.query('SELECT pms_maintenance.worker_permitted($1,$2) permitted',[s.tenantId,s.propertyId])).rows[0]?.permitted!==true)return; await tx.query("UPDATE pms_app.attachment_deletion_jobs SET attempts=attempts+1,last_error='B08_DELETE_FAILED',status=CASE WHEN attempts+1>=3 THEN 'failed' ELSE 'pending' END,completed_at=CASE WHEN attempts+1>=3 THEN clock_timestamp() ELSE completed_at END WHERE tenant_id=$1 AND property_id=$2 AND id=$3 AND status='pending'", [s.tenantId, s.propertyId, failedJob]); }); } catch { /* the task remains pending and is retried */ }
     }
     throw error;
   }

@@ -62,7 +62,7 @@ export function registerIntegrationRoutes(r:Router,db:Database,wrap:Wrap,body:(r
   if(b.method==='tools/call'){
    const args=params.arguments??{};if(!object(args)||typeof params.name!=='string'){fail(-32602,'Invalid params');return;}
    try{const output=await call(q,params.name,args,true); result({content:[{type:'text',text:JSON.stringify(output)}]});}
-   catch(e){if(e instanceof IdentityError||e instanceof InventoryError||e instanceof CommandError||e instanceof PropertyScopeError){result({isError:true,content:[{type:'text',text:e.code}]});return;}throw e;}return;
+   catch(e){if(e&&typeof e==='object'&&'code' in e&&(e.code==='P7530'||e.code==='P7507')){result({isError:true,content:[{type:'text',text:e.code==='P7530'?'STORE_MAINTENANCE_ACTIVE':'DATABASE_WRITE_VERSION_MISMATCH'}]});return;}if(e instanceof IdentityError||e instanceof InventoryError||e instanceof CommandError||e instanceof PropertyScopeError){result({isError:true,content:[{type:'text',text:e.code}]});return;}throw e;}return;
   }
   fail(-32601,'Method not found');
  }));

@@ -2249,12 +2249,222 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  linux-s06:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: node --test tests/s06-ci/*.test.mjs
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Ensure native PostgreSQL 17 on the disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -x /usr/lib/postgresql/17/bin/initdb ]]; then
+            sudo apt-get update -qq
+            if ! apt-cache show postgresql-17 >/dev/null 2>&1; then
+              sudo apt-get install -y --no-install-recommends postgresql-common
+              sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+              sudo apt-get update -qq
+            fi
+            sudo apt-get install -y --no-install-recommends postgresql-17 postgresql-client-17
+          fi
+          /usr/lib/postgresql/17/bin/postgres --version
+      - name: Checkout frozen 0030 API and Worker for maintenance upgrade protection
+        uses: actions/checkout@v4
+        with:
+          ref: dd3628a95d3190e53fdfb3c48e910bf4bb0d0f56
+          path: .tmp/s06-old
+          persist-credentials: false
+      - name: Build exact frozen 0030 processes
+        run: npm ci && npm run build
+        working-directory: .tmp/s06-old
+      - name: S06 on disposable loopback Linux PostgreSQL 17
+        shell: bash
+        env:
+          PMS_S06_0030_API: ${{ github.workspace }}/.tmp/s06-old/dist/server/apps/api/src/main.js
+          PMS_S06_0030_WORKER: ${{ github.workspace }}/.tmp/s06-old/dist/server/apps/worker/src/main.js
+        run: |
+          set -euo pipefail
+          umask 077
+          pg=/usr/lib/postgresql/17/bin
+          export PATH="$pg:$PATH"
+          work=$(mktemp -d "$RUNNER_TEMP/pms-s06-pg.XXXXXX")
+          data="$work/data"
+          started=false
+          cleanup() {
+            if [[ "$started" == true ]]; then "$pg/pg_ctl" -D "$data" -m fast -w stop; fi
+            rm -rf -- "$work"
+          }
+          trap cleanup EXIT
+          port=$(node -e 'const s=require("node:net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+          export PGPASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$PGPASSWORD"
+          printf '%s\n' "$PGPASSWORD" > "$work/password"
+          "$pg/initdb" -D "$data" -U pms_s06_ci --pwfile="$work/password" --auth=scram-sha-256 --no-locale -E UTF8
+          "$pg/pg_ctl" -D "$data" -l "$work/postgres.log" -o "-h 127.0.0.1 -p $port -c unix_socket_directories=''" -w start
+          started=true
+          "$pg/createdb" -h 127.0.0.1 -p "$port" -U pms_s06_ci pms_c01_s06_linux
+          export PMS_C02_TEST_ADMIN_URL="postgresql://pms_s06_ci:$PGPASSWORD@127.0.0.1:$port/pms_c01_s06_linux"
+          # The recovery guard checks PostgreSQL's server-side address, not the client's URL.
+          actual=$("$pg/psql" -XAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U pms_s06_ci -d pms_c01_s06_linux -c "select current_setting('server_version_num')::int / 10000, host(inet_server_addr())")
+          printf 'Synthetic PostgreSQL major|server address: %s\n' "$actual"
+          [[ "$actual" == '17|127.0.0.1' ]]
+          mkdir -p "$RUNNER_TEMP/pms-s06-text"
+          export PMS_S06_BROWSER_EVIDENCE="$RUNNER_TEMP/s06-capacity-browser-private.json"
+          export PMS_S06_CAPACITY_EVIDENCE="$RUNNER_TEMP/s06-capacity-private.json"
+          node --test --test-reporter=tap --test-concurrency=1 tests/integration-s06/*.test.mjs > "$RUNNER_TEMP/pms-s06-text/S06.tap" 2>&1
+      - name: Login to actual PMS and platform at one fixed origin (synthetic Chromium)
+        shell: bash
+        env:
+          PMS_PREVIEW_BROWSER: '1'
+          PMS_PREVIEW_SMOKE_ONLY: '1'
+          PMS_PREVIEW_REUSE_DEPS: '1'
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/17/bin:$PATH"
+          bash ops/staging/run.sh "$(git rev-parse HEAD)" > "$RUNNER_TEMP/s06-preview-private.log" 2>&1
+      - name: Project safe measurements and failure coordinates
+        if: always()
+        id: evidence
+        shell: bash
+        env:
+          S06_TAP: ${{ runner.temp }}/pms-s06-text/S06.tap
+          S06_BROWSER: ${{ runner.temp }}/s06-capacity-browser-private.json
+          S06_PREVIEW: ${{ runner.temp }}/s06-preview-private.log
+          S06_CAP: ${{ runner.temp }}/s06-capacity-private.json
+          S06_OUT: ${{ runner.temp }}/s06-safe
+        run: |
+          node scripts/s06-ci-evidence.mjs "$S06_TAP" "$S06_CAP" "$S06_OUT" "$(git rev-parse HEAD)" "$S06_PREVIEW" "$S06_BROWSER"
+      - name: Attach S06 allowlisted measurements, never raw assets
+        if: always() && steps.evidence.outputs.safe == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: s06-linux-synthetic-evidence
+          path: ${{ runner.temp }}/s06-safe/summary.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  windows-s06:
+    runs-on: windows-2025
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: node --test tests/s06-ci/*.test.mjs
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npx --no-install playwright install chromium
+      - name: Checkout frozen 0030 API and Worker for maintenance upgrade protection
+        uses: actions/checkout@v4
+        with:
+          ref: dd3628a95d3190e53fdfb3c48e910bf4bb0d0f56
+          path: .tmp/s06-old
+          persist-credentials: false
+      - name: Build exact frozen 0030 processes
+        run: npm ci && npm run build
+        working-directory: .tmp/s06-old
+      - name: S06 on disposable Windows PostgreSQL 17
+        shell: pwsh
+        env:
+          PMS_S06_0030_API: ${{ github.workspace }}/.tmp/s06-old/dist/server/apps/api/src/main.js
+          PMS_S06_0030_WORKER: ${{ github.workspace }}/.tmp/s06-old/dist/server/apps/worker/src/main.js
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $data = Join-Path $env:RUNNER_TEMP 'pms-s06-win-pg'
+          $pgctl = Join-Path $env:PGBIN 'pg_ctl.exe'
+          $initdb = Join-Path $env:PGBIN 'initdb.exe'
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          $listener.Start()
+          $port = $listener.LocalEndpoint.Port
+          $listener.Stop()
+          $env:PATH = "$env:PGBIN;$env:PATH"
+          $env:PGPASSWORD = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
+          Write-Output "::add-mask::$env:PGPASSWORD"
+          $passfile = Join-Path $env:RUNNER_TEMP 's06-db-pass.tmp'
+          try {
+            [IO.File]::WriteAllText($passfile, $env:PGPASSWORD, [Text.UTF8Encoding]::new($false))
+            & $initdb -D $data -U s06_ci "--pwfile=$passfile" -A scram-sha-256 --no-locale -E UTF8
+          } finally { Remove-Item -LiteralPath $passfile -Force -ErrorAction SilentlyContinue }
+          $started = $false
+          try {
+            & $pgctl -D $data -l (Join-Path $env:RUNNER_TEMP 'pms-s06-win-pg.log') -o "-h 127.0.0.1 -p $port" -w start
+            $started = $true
+            $createDb = Join-Path $env:PGBIN 'createdb.exe'
+            & $createDb -h 127.0.0.1 -p $port -U s06_ci pms_c01_s06_windows
+            $env:PMS_C02_TEST_ADMIN_URL = "postgresql://s06_ci:$($env:PGPASSWORD)@127.0.0.1:$port/pms_c01_s06_windows"
+            $actual = & (Join-Path $env:PGBIN 'psql.exe') -XAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $port -U s06_ci -d pms_c01_s06_windows -c "select current_setting('server_version_num')::int / 10000, host(inet_server_addr())"
+            if ($actual -ne '17|127.0.0.1') { throw 'Native PostgreSQL 17 loopback required' }
+            $env:PMS_S06_BROWSER_EVIDENCE = Join-Path $env:RUNNER_TEMP 's06-capacity-browser-private.json'
+            $env:PMS_S06_CAPACITY_EVIDENCE = Join-Path $env:RUNNER_TEMP 's06-capacity-private.json'
+            $text = Join-Path $env:RUNNER_TEMP 'pms-s06-win-text'
+            New-Item -ItemType Directory -Force -Path $text | Out-Null
+            node --test --test-reporter=tap --test-concurrency=1 tests/integration-s06/*.test.mjs 2>&1 | Out-File -Encoding utf8 -FilePath (Join-Path $text 'S06.tap')
+            if ($LASTEXITCODE -ne 0) { throw "S06 integration failed ($LASTEXITCODE)" }
+          } finally {
+            if ($started) { & $pgctl -D $data -m fast -w stop }
+            Remove-Item -LiteralPath $data -Recurse -Force
+          }
+      - name: Login to actual PMS and platform at one fixed origin (synthetic Chromium)
+        timeout-minutes: 6
+        shell: pwsh
+        env:
+          PMS_PREVIEW_STAGE_FILE: ${{ runner.temp }}/s06-preview-stage-private.log
+          PMS_PREVIEW_BROWSER: '1'
+          PMS_PREVIEW_SMOKE_ONLY: '1'
+          PMS_PREVIEW_REUSE_DEPS: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:PGBIN;$env:PATH"
+          ./ops/staging/run.ps1 (git rev-parse HEAD) *> (Join-Path $env:RUNNER_TEMP 's06-preview-private.log')
+      - name: Project safe measurements and failure coordinates
+        if: always()
+        id: evidence
+        shell: bash
+        env:
+          S06_TAP: ${{ runner.temp }}/pms-s06-win-text/S06.tap
+          S06_BROWSER: ${{ runner.temp }}/s06-capacity-browser-private.json
+          S06_PREVIEW: ${{ runner.temp }}/s06-preview-private.log
+          S06_PREVIEW_STAGE: ${{ runner.temp }}/s06-preview-stage-private.log
+          S06_CAP: ${{ runner.temp }}/s06-capacity-private.json
+          S06_OUT: ${{ runner.temp }}/s06-safe
+        run: |
+          node scripts/s06-ci-evidence.mjs "$S06_TAP" "$S06_CAP" "$S06_OUT" "$(git rev-parse HEAD)" "$S06_PREVIEW" "$S06_BROWSER" "$S06_PREVIEW_STAGE"
+      - name: Attach S06 allowlisted measurements, never raw assets
+        if: always() && steps.evidence.outputs.safe == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: s06-windows-synthetic-evidence
+          path: ${{ runner.temp }}/s06-safe/summary.json
+          if-no-files-found: warn
+          retention-days: 14
+
 
   # Keep the existing protected check name. The original Linux suite runs as
   # linux-core in parallel with the other suites. Any non-success blocks this job.
   linux:
     if: always()
-    needs: [linux-core, windows-client, windows-c10, windows-b01, linux-b02, windows-b02, linux-b03, windows-b03, linux-b04, windows-b04, linux-b05, windows-b05, linux-b06, windows-b06, linux-b07, windows-b07, linux-b08, windows-b08, linux-s01, windows-s01, linux-s02, windows-s02, linux-s03, windows-s03, linux-s04, windows-s04, linux-s05, windows-s05]
+    needs: [linux-core, windows-client, windows-c10, windows-b01, linux-b02, windows-b02, linux-b03, windows-b03, linux-b04, windows-b04, linux-b05, windows-b05, linux-b06, windows-b06, linux-b07, windows-b07, linux-b08, windows-b08, linux-s01, windows-s01, linux-s02, windows-s02, linux-s03, windows-s03, linux-s04, windows-s04, linux-s05, windows-s05, linux-s06, windows-s06]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}

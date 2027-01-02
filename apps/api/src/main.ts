@@ -3,7 +3,7 @@ import { access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { API_ROOT, HEALTH_PATH, READY_PATH, type Readiness } from '../../../packages/contracts/src/platform-health.js';
-import { openDatabase, databaseVersion, type Database } from '../../../packages/storage/src/postgres.js';
+import { openDatabase, databaseVersion, enableMaintenanceWrites, type Database } from '../../../packages/storage/src/postgres.js';
 import { allowLocalC01Verification, allowLocalC02Verification, identityConfig, readConfig, startupMessage } from '../../../packages/runtime/src/config.js';
 
 import {closeB07Streams} from './b07-realtime-routes.js';
@@ -41,10 +41,11 @@ async function main(): Promise<void> {
       }
       binding = await databaseBinding(database);
       if (!binding || binding !== await databaseBinding(identity)) throw new Error('IDENTITY_DB_MISMATCH');
+      if(version==='0031'){enableMaintenanceWrites(database);enableMaintenanceWrites(identity);}
       // databaseVersion already checked the complete contiguous migration ledger.
       app.use(API_ROOT, identityRoutes(identity, auth.origin, version >= '0005' ? database : undefined,
         version >= '0006', version >= '0007', version >= '0008', version >= '0009', version >= '0010', version >= '0011',
-        version >= '0012', version >= '0013', version >= '0014', version >= '0015', version >= '0016', version >= '0017', version >= '0018', version >= '0019', version >= '0020', version >= '0021', version >= '0022', version >= '0023', version >= '0024', version >= '0025', version >= '0026', version >= '0027', version >= '0028', version >= '0029', version >= '0030'));
+        version >= '0012', version >= '0013', version >= '0014', version >= '0015', version >= '0016', version >= '0017', version >= '0018', version >= '0019', version >= '0020', version >= '0021', version >= '0022', version >= '0023', version >= '0024', version >= '0025', version >= '0026', version >= '0027', version >= '0028', version >= '0029', version >= '0030',version >= '0031'));
     }
     app.get(HEALTH_PATH, (_req, res) => res.set('Cache-Control', 'no-store').json({ status: 'alive' }));
     app.get(READY_PATH, async (_req, res) => {

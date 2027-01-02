@@ -256,6 +256,7 @@ table{border-collapse:separate;border-spacing:0;font-size:13px;width:100%}th,td{
 .drawerBody[data-step=arrive] [data-testid=c09-order-actions]>button:nth-child(2),
 .drawerBody[data-step=stay] [data-testid=c09-order-actions]>button:first-child{background:var(--blue);color:white;border-color:var(--blue)}
 .approvalNotice{width:max-content;max-width:calc(100vw - 32px);pointer-events:none}
+.content>.s06-maintenance{margin:0 0 16px}
 
 /* ReceiptPaper moves the authorized slip out of the open dialog for printing.
    Only this host may flow onto paper. Restore the ordinary drawer after print. */

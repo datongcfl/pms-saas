@@ -10,6 +10,7 @@ import {Rooms,Orders,Calendar} from './Board';
 import {Tasks,Drawer,Setup} from './Tasks';
 import {project,validate,validBalances,type Target,type Board,type Summary} from './model';
 import {hotelMinute} from '../src/b01-time';
+import {StoreMaintenance} from '../src/s06-maintenance';
 import './style.css';
 
 declare const __PMS_BUILD__:string;
@@ -215,6 +216,7 @@ function Work({view,reset,pick,logout}:{view:IdentityView;reset:()=>void;pick:()
  <div className="grow"/>{!clean&&b&&['今日房态','排房日历','有效订单'].includes(page)&&<button className="primary" onClick={()=>open({mode:'book'})}>＋ 新建预订</button>}</div>
  {['门店管理','更多服务'].includes(base)&&<div className="chips">{(base==='门店管理'?manage:services).map(x=><button key={x} aria-pressed={page===x} onClick={()=>route(x)}>{x}</button>)}</div>}
  {!t&&approval&&<p className="toast approvalNotice" role="status">{approval}</p>}
+ <StoreMaintenance view={view} role={role}/>
  {!t&&<C09PendingRecovery view={view} onChange={reload}/>}
  {needsSummary&&!sum.pending&&!summary&&<p role="alert">账务概览未确认，请勿依据房卡收款。<button onClick={reload}>重试</button></p>}
  {error==='unset'?<Setup view={view} reload={reload}/>:error?<section className="sheet" role="alert">{error} <button onClick={reload}>重试</button>

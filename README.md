@@ -42,6 +42,6 @@ DATABASE_URL="$WORKER_DSN" PMS_WORKER_PROPERTY_SCOPES="$TENANT_ID/$PROPERTY_ID" 
 
 - [预订库存](docs/c06-inventory-reservations.md) · [房价与钟点](docs/B01-pricing-hourly.md) · [换房和取消](docs/B02-stay-changes-cancellation.md) · [房务](docs/B03-housekeeping-maintenance.md)
 - [单房结算与后续裁定](docs/2B1-business-settlement.md) · [联房](docs/2A-linked-room-folio.md) · [杂费](docs/B04-misc-charges.md) · [交班](docs/B05-shift-handover.md)
-- [经营核对](docs/B06-operating-reports.md) · [审批](docs/B07-realtime-approvals.md) · [反馈与导出](docs/B08-files-feedback-print-export.md) · [恢复与退出准备](docs/S05-property-recovery.md)
+- [经营核对](docs/B06-operating-reports.md) · [审批](docs/B07-realtime-approvals.md) · [反馈与导出](docs/B08-files-feedback-print-export.md) · [恢复与退出准备](docs/S05-property-recovery.md) · [单店维护与预发布](docs/S06-pre-release.md)
 
 [AGPL-3.0-only](LICENSE) · 本仓库仅面向云版。单机版在独立仓库维护。
