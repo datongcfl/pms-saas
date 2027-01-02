@@ -256,3 +256,24 @@ table{border-collapse:separate;border-spacing:0;font-size:13px;width:100%}th,td{
 .drawerBody[data-step=arrive] [data-testid=c09-order-actions]>button:nth-child(2),
 .drawerBody[data-step=stay] [data-testid=c09-order-actions]>button:first-child{background:var(--blue);color:white;border-color:var(--blue)}
 .approvalNotice{width:max-content;max-width:calc(100vw - 32px);pointer-events:none}
+
+/* ReceiptPaper moves the authorized slip out of the open dialog for printing.
+   Only this host may flow onto paper. Restore the ordinary drawer after print. */
+@media print{
+ html:has(body > [data-receipt-host]),body:has(> [data-receipt-host]){background:white;overflow:visible!important}
+ body:has(> [data-receipt-host]) > :not([data-receipt-host]){display:none!important}
+ body > [data-receipt-host] .c09-op-print,
+ body > [data-receipt-host] .c09-op-print *{visibility:visible}
+ body > [data-receipt-host] .c09-op-print{
+   position:static;display:block;width:80mm;margin:0;padding:4mm;border:0;border-radius:0;
+   color:black;background:white;overflow-wrap:anywhere;font:11px/1.45 "Microsoft YaHei",sans-serif
+ }
+ body > [data-receipt-host] .c09-op-print[data-paper="58"]{width:58mm;padding:3mm}
+ body > [data-receipt-host] .c09-op-print[data-paper="A4"]{width:210mm;padding:12mm 15mm;font-size:12pt}
+ .c09-op-print .c09-print-control,.c09-op-print button{display:none!important}
+ .c09-op-print h3{font-size:1.25em;text-align:center;margin-bottom:1.5mm}
+ .c09-op-print p{color:black;margin-bottom:1mm}
+ .c09-op-print .c09-op-pair{display:flex;justify-content:space-between;flex-wrap:wrap;break-inside:avoid;padding:1mm 0;gap:2mm;border-bottom:1px dashed black}
+ .c09-op-print .c09-op-pair strong{flex-shrink:0;max-width:100%;margin-left:auto}
+ .c09-op-print[data-paper="A4"] .c09-op-pair{padding:2mm 0}
+}

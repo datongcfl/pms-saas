@@ -1,4 +1,8 @@
 import test from 'node:test';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
@@ -589,4 +593,75 @@ test('desk 0030 | two floors, visible build, mixed follow-ups and room readabili
   assert.equal(await queue.getByText('查看全部100笔待退').count(),0);
   await click(queue,'去「未结与待退」查看全部101笔待退');
   await tid(p,'b09-frontdesk').waitFor();
+});
+
+test('desk 0030 | the visible original receipt flows to the last PDF page in all three formats',
+  {timeout:150000},async t=>{
+  const f=await setup(t),a=f.clients[0];
+  ok(await a.post('business-day/initialize',{businessDay:day}));
+  const h=await hotel(a),room=await h.room(),id=await h.book(room);
+  const other=await h.book(await h.room());
+  ok(await a.post(rp(id)+'check-in',check(room,{depositCents:10000,depositMethod:'cash',
+    roomPaymentCents:14100,roomPaymentMethod:'bank_transfer'})));
+  for(let cents=1;cents<=52;cents++)
+    ok(await a.post(rp(id)+'folio',{role:'admin',category:'room_payment',method:'cash',cents}));
+
+  const p=await f.login(0,'linked-clerk',/前台/);
+  await card(p,101).click();
+  await click(p,'打印与凭证');
+  const slip=p.locator('.c09-op-print');
+  await slip.waitFor();
+  const pairs=await slip.locator('.c09-op-pair').allTextContents();
+  assert.match(pairs.at(-1),/¥0\.52$/);
+  assert.ok((await slip.innerText()).includes(id)&&!(await slip.innerText()).includes(other));
+
+  const dir=await mkdtemp(join(tmpdir(),'desk-receipt-'));
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:3}));
+  for(const [format,mm] of [['80',80],['58',58],['A4',210]]){
+    await field(slip,'账单纸型').selectOption(format);
+    await p.emulateMedia({media:'print'});
+    await p.locator('body > [data-receipt-host] .c09-op-print').waitFor({state:'attached'});
+    const layout=await slip.evaluate(el=>{
+      const last=Array.from(el.querySelectorAll('.c09-op-pair')).at(-1);
+      return {visible:getComputedStyle(last).visibility,width:el.getBoundingClientRect().width,
+        flows:getComputedStyle(el).position==='static',board:document.querySelector('.shell').getClientRects().length,
+        root:getComputedStyle(document.getElementById('root')).display,fits:el.scrollWidth<=el.clientWidth+1,
+        fields:Array.from(el.querySelectorAll('label,button'),e=>getComputedStyle(e).display)};
+    });
+    assert.equal(layout.visible,'visible');
+    assert.ok(layout.flows&&Math.abs(layout.width-mm*96/25.4)<1.5);
+    assert.equal(layout.root,'none');
+    assert.ok(layout.fits,'receipt content fits '+format);
+    assert.equal(layout.board,0,'workbench must not occupy printable space');
+    assert.deepEqual(layout.fields,['none','none']);
+    await p.emulateMedia({media:null});
+    await p.locator('.drawer .c09-op-print').waitFor();
+
+    const file=join(dir,format+'.pdf'),text=join(dir,format+'.txt');
+    const pdf=await p.pdf({path:file,preferCSSPageSize:true,displayHeaderFooter:false,printBackground:true});
+    const pages=[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[([^\]]+)\]/g)];
+    assert.ok(pages.length>1,'the long bill should span pages');
+    for(const [,box] of pages){
+      const [x,y,right,bottom]=box.trim().split(/\s+/).map(Number);
+      assert.ok(Math.abs(right-x-mm*72/25.4)<1.2&&Math.abs(bottom-y-297*72/25.4)<1.2);
+    }
+    await p.locator('.drawer .c09-op-print').waitFor();
+    assert.deepEqual(await slip.locator('.c09-op-pair').allTextContents(),pairs);
+
+    // Explicit UTF-8 file output also works with the Windows runner's Xpdf.
+    const r=spawnSync('pdftotext',['-layout','-enc','UTF-8',file,text],{encoding:'utf8',timeout:30000});
+    if(r.error?.code==='ENOENT'&&process.env.PMS_REQUIRE_PDF_TEXT!=='1'){
+      t.diagnostic(format+' PDF text extractor unavailable; verified layout only');
+      continue;
+    }
+    assert.ifError(r.error);
+    assert.equal(r.status,0,r.stderr);
+    const printed=new TextDecoder('utf-8',{fatal:true}).decode(await readFile(text));
+    const rows=printed.trim().split(/[\r\n\f]+/).map(s=>s.trim());
+    assert.equal(rows.filter(s=>/[¥\uFFFD]\s*0\.52$/u.test(s)).length,1);
+    assert.match(rows.at(-1),/[¥\uFFFD]\s*0\.52$/u);
+    const compact=printed.replace(/\s/g,'');
+    assert.ok(compact.includes(id)&&!compact.includes(other)&&!compact.includes('linked-clerk'));
+    t.diagnostic('desk '+format+' verified '+pages.length+' PDF pages, unique last amount 0.52');
+  }
 });
