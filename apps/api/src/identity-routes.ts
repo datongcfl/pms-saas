@@ -170,6 +170,7 @@ export function identityRoutes(db: Database, origin: string, catalogDb?: Databas
       // S05 metadata/grant poll SQL reads only. Commands and authorization changes remain exclusive.
       '/properties/:p/recovery/status','/properties/:p/recovery/grants','/properties/:p/store-maintenance',
       '/properties/:p/housekeeping/staff','/properties/:p/rooms/:id/maintenance',
+      '/properties/:p/shifts/orders','/properties/:p/shifts/unsettled',
       '/properties/:p/shifts/preview','/properties/:p/shifts/history','/properties/:p/shifts/overview','/properties/:p/shifts/:id','/properties/:p/shifts/:id/export',
       '/properties/:p/reports/operating','/me/reports/operating','/properties/:p/reports/channel',
       '/properties/:p/attachments','/properties/:p/attachments/:id/deletion-requests','/properties/:p/feedback','/properties/:p/feedback/screenshots/archive','/properties/:p/exports'

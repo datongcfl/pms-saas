@@ -4,12 +4,12 @@
 
 ## 已合并基线与未验范围
 
-最新已合并验收见[第四批 S05 封存记录](#s05-sealed)。以下为第三批改动前的历史基线：主线 [`07a8801e`](https://github.com/datongcfl/pms-saas/commit/07a8801efe64888d5f33bbe9dcf939e035b50471)，Tree `93220ad9acb99ea75c46a4f95d1f118c867149a5`，数据库 0024。C10 双客户三店（M2）、B01–B09、B10 三个工作台 PR 和下列收尾已合并；**不等于全部 V1.1 交付，更不等于放行酒店试点**。本页不预记尚在开发或待审的功能。
+最新已合并验收见[第四批 S05 封存记录](#s05-sealed)。下一步与在审候选见[当前状态](../STATUS.md)。下文各阶段保留当时的范围和证据。以下为第三批改动前的历史基线：主线 [`07a8801e`](https://github.com/datongcfl/pms-saas/commit/07a8801efe64888d5f33bbe9dcf939e035b50471)，Tree `93220ad9acb99ea75c46a4f95d1f118c867149a5`，数据库 0024。C10 双客户三店（M2）、B01–B09、B10 三个工作台 PR 和下列收尾已合并；**不等于全部 V1.1 交付，更不等于放行酒店试点**。本页不预记尚在开发或待审的功能。
 
 - **组合主线通过**：[push 51912951833](https://github.com/datongcfl/pms-saas/actions/runs/51912951833) 18/18 个作业成功。按两边各作业的 TAP 计数，Linux 204/204，Windows 173/173，各自失败/跳过/取消均为 0；两平台有重复覆盖，不将其相加称为独立用例数。该次通过不能改写旧 run 结果。
 - **仍观察**：历史 [Windows B07 导航连接失败](https://github.com/datongcfl/pms-saas/actions/runs/51873632376/job/160376399884) 和 [Linux B09 打开面板超时](https://github.com/datongcfl/pms-saas/actions/runs/51886617894/job/160418181305) 未取得原现场根因。再次出现时留当次进程、HTTP、页面及时间线。正常读取撞审批锁（#46）和 Windows 原单双标题定位失败（#47）是有证据的另两件事，不能代销旧项。
 - **开发完成后另验**：实体酒店 Windows、热敏机实际出纸、真实支付与真实历史生产库迁移/回退。开发机 Windows、托管 Windows、浏览器打印预览、合成数据库里走过的退款都不是上述证据。未授权对客、上线或接触真实资金/数据。
-- **后续阶段状态**：第四批已获店主批准；S01–S05 已封存。本轮 S06 直接前置 S04、S05 已满足，启动隔离预发布演练；不等于第四批或 M4 已封存。单店会员/直订、区域黄页、真实 OTA/支付对接及 D01–D03 尚未放行。S05 依赖 B08、S02，S06 依赖 S04、S05；存量迁移 D01 等 B09、S05，D02 等 D01、S06，D03 等 D02。新店不导历史也须单独验隔离、容量、恢复、退出、故障回退及最小支持授权。下表是依赖关系，不是开工许可。
+- **S04 合入时的计划，已由文末 S05 记录更新**：第四批已获店主批准；S01–S04 已封存，S05 单店备份、还原与客户退出从 0029 基线启动，直接前置 B08、S02 已满足，尚未验收。本轮只做 S05；S06 等 S04 和 S05，未启动。单店会员/直订、区域黄页、真实 OTA/支付对接及 D01–D03 尚未放行。S05 依赖 B08、S02，S06 依赖 S04、S05；存量迁移 D01 等 B09、S05，D02 等 D01、S06，D03 等 D02。新店不导历史也须单独验隔离、容量、恢复、退出、故障回退及最小支持授权。下表是依赖关系，不是开工许可。
 - **其他边界**：已有经营导出不等于 OTA Excel 对账单导入、成本录入/分摊和利润表；协议挂账、组级导出、对外对象存储未据此交付。单一未结清列表及班次预览已做容量专项，但不能代替 S06 多店混合负载、30 并发、长连接、慢店隔离与恢复验收。普通负载偶发关闭卡顿（C07/C08）亦不因单次正常退出销项。
 
 ## 任务与直接依赖
@@ -205,14 +205,18 @@ C08 单房 #16 已合入 `6a2ce620c46ebaa915e478e53686a3ea714191b4`（0011）。
 - **候选检查**：[Cloud C01](https://github.com/datongcfl/pms-saas/actions/runs/51968064609)首轮 25/26，旧 [Linux B08 作业](https://github.com/datongcfl/pms-saas/actions/runs/51968064609/job/160676363413)内 B09 未结清列表切店 DOM 断言失败（`overview-capacity.test.mjs:214`，本应显示甲二的一条订单，立即读取为空；页面处于数据复核状态）。该测试固定 0024，S04 未挂载；具体刷新触发原因未确认。[仅重跑原 SHA 失败作业](https://github.com/datongcfl/pms-saas/actions/runs/51968064609/job/160681145250) 29/29，最终 26/26，未改产品、测试或超时。Linux 275/275、Windows 244/244；两平台 S04 各 19/19，候选扫描文字证据 Linux `17919634007` / Windows `17919438874`。[CodeQL](https://github.com/datongcfl/pms-saas/actions/runs/51968062886)三项通过（Muse 核实），[Handoff](https://github.com/datongcfl/pms-saas/actions/runs/51968064596)通过。
 - **合并后验收**：[main push](https://github.com/datongcfl/pms-saas/actions/runs/52012937377)首轮 26/26；按全部实际 TAP 日志汇总 Linux 275/275、Windows 244/244，失败、取消、跳过均为 0。两平台 S04 各 19/19（12 项非浏览器、7 项真实 Chromium），包含临时 PostgreSQL 17、三宽、共享 HTTPS 同源双 API、脱敏固定指导、合法岗位、断网原号恢复、后台停用、撤权及非空 0028→0029 升级；主线扫描文字证据 Linux `17937018577` / Windows `17936179482`。跨平台有重复覆盖，不能相加作独立用例数，亦不据此销项历史偶发根因。
 - **Muse 非阻断观察**：① S04 的三个纯读状态接口及此前 S01–S03 的只读项仍需评估统一纳入共享会话锁的范围，避免与 B07 审批理论撞锁；② Vite 前端单包 502.37 kB 提示，S06 可按需评估拆分。均不计作已修；此前未闭合风险继续保留。
-- **S05**：直接前置 B08、S02 已满足，按 V1.0 A14、A15 从 0029 基线开展单店备份、还原与客户退出，合成隔离验证单店数据库及附件一致性、凭据及撤权不复活、其他门店正常营业、失败保持旧版或暂停目标店、退出先导出确认再进入保留流程，尚未验收。S06 待 S05，未启动；第五批未获放行。真实门店 Windows、实体热敏出纸与完整中文视觉、真实支付、历史生产库、真实外部模型/密钥托管/MCP、实际生产还原和退出、对客试点继续未验/未授权。
+- **S05 开工时的历史记录**：直接前置 B08、S02 已满足，按 V1.0 A14、A15 从 0029 基线开展单店备份、还原与客户退出，合成隔离验证单店数据库及附件一致性、凭据及撤权不复活、其他门店正常营业、失败保持旧版或暂停目标店、退出先导出确认再进入保留流程，尚未验收。S06 待 S05，未启动；第五批未获放行。真实门店 Windows、实体热敏出纸与完整中文视觉、真实支付、历史生产库、真实外部模型/密钥托管/MCP、实际生产还原和退出、对客试点继续未验/未授权。
 
 <a id="s05-sealed"></a>
 
-## 第四批：S05 封存，S06 开工
+## S05 单店恢复与退出准备已合并
 
-- **S05 版本**：[#54 · Muse GO](https://github.com/datongcfl/pms-saas/pull/54#issuecomment-8108813742) 复核候选 `98b2e2a5640940f255891f4fb8081f5f32d72495`；[合并记录](https://github.com/datongcfl/pms-saas/pull/54#issuecomment-8108832578)主线 `88cab8986e113c0887ac2a8a4b7d7d1b58cdf84a`，Tree `84db757a50039e7be1edfd6be94913768b81b2a0`，数据库 0030。
-- **范围**：49 张合成业务事实表及附件在隔离区对账；不将恢复结果直接切为营业库，不复活原会话、旧授权或密钥。仅记录经授权、导出核验和显式确认的退出准备，不作客户真实交割、删除、生产保留期裁定。
-- **修前**：[首轮说明](https://github.com/datongcfl/pms-saas/pull/54#issuecomment-8108111058)，候选 `1ca913bd` 26/28。Linux S05 5/8：容器桥接地址不满足服务端回环要求，三项返回 `S05_ISOLATED_SOURCE_REQUIRED`。改用原生回环 PG17，未放松应用拒绝条件。另有托管 Windows 旧 B10 `owner-live.test.mjs:114` 首店 KPI 等待失败：使用旧 0023 测试库，不能判定为 S05 造成，也不能据后续绿色宣称根因已修。
-- **复验**：[R1](https://github.com/datongcfl/pms-saas/actions/runs/52035399226)及[合入后的主线](https://github.com/datongcfl/pms-saas/actions/runs/52038988797)均为 28/28，Linux 283/283、Windows 252/252。主线 S05 各 8/8（6 项数据库、2 项浏览器），[Linux 产物](https://github.com/datongcfl/pms-saas/actions/runs/52038988797/artifacts/17946948520)、[Windows 产物](https://github.com/datongcfl/pms-saas/actions/runs/52038988797/artifacts/17947955873)。托管 Windows 不等于实体酒店电脑。
-- **S06**：[范围、试用办法与验收矩阵](S06-pre-release.md)。A11、A13、A14、A15 在同一候选上独立验收。此处不预报候选结果；真实支付、真实历史库、实体热敏出纸、实体酒店 Windows 及对客试点保留未验。第五批未授权。
+[PR #54 终审](https://github.com/datongcfl/pms-saas/pull/54#issuecomment-8108813742)对应候选 `98b2e2a5640940f255891f4fb8081f5f32d72495`，合并为 [88cab89](https://github.com/datongcfl/pms-saas/commit/88cab8986e113c0887ac2a8a4b7d7d1b58cdf84a)，迁移 0030。直接前置 B08、S02。按 A14、A15 在隔离环境验证本店归档与附件、授权核验、恢复演练及退出准备。未执行生产切换或真实客户数据删除。
+
+- [首轮](https://github.com/datongcfl/pms-saas/pull/54#issuecomment-8108111058) 26/28。Linux S05 使用的容器桥接地址不符合回环限制，改在原生回环 PG17 复验。Windows B10 旧库 KPI 等待失败继续观察。
+- [复验](https://github.com/datongcfl/pms-saas/actions/runs/52035399226)和[合并后 CI](https://github.com/datongcfl/pms-saas/actions/runs/52038988797)均为 28/28。不能用此记录证明独立 desk 候选、实体酒店设备、真实支付或对客试点已经通过。
+- [S06 #55](https://github.com/datongcfl/pms-saas/pull/55) 在审。验收目标包括 A11、A13、A14、A15。维护状态、目标店写入保护及跨店隔离需在最终组合提交上复验。
+
+## 门店工作台候选的证据归属
+
+[产品映射](product-map.md)区分接通接口与实际跑过的路径。[首批候选](https://github.com/datongcfl/pms-saas/commit/0f221a463624da35538f24b9a45d1ad9e9a08ed5)在 Windows 开发机的 PostgreSQL 16 和双 API 上完成 43 个契约及 3 个屏宽的浏览器验证。后续构建的新增反馈、交接、版本和集成检查单独记录在各次 PR 中。未合并候选不写入已合并验收数。试用切换按[交付说明](delivery.md)单独决定。

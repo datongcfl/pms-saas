@@ -33,7 +33,7 @@ async function stop(){
 }
 for(const sig of ['SIGTERM','SIGINT','SIGHUP'])process.once(sig,()=>{void stop().finally(()=>process.exit(0));});
 async function start(script,extra,marker) {
-  const child=spawn(process.execPath,[resolve('dist/server/'+script)],{cwd:dir,env:{...env,...extra},stdio:['ignore','pipe','pipe']});
+  const child=spawn(process.execPath,[resolve(script)],{cwd:dir,env:{...env,...extra},stdio:['ignore','pipe','pipe']});
   const closed=once(child,'close');const job={child,closed,marker};jobs.push(job);
   let out='',err='';child.stdout.on('data',s=>out=(out+s).slice(-2048));child.stderr.on('data',s=>err=(err+s).slice(-2048));
   const until=Date.now()+20000;
@@ -66,15 +66,15 @@ async function run(){
   node('packages/identity/src/operator.js',['platform-provision'],{PMS_IDENTITY_OPERATOR_URL:urls.ops},JSON.stringify(platform));
   const origin='http://'+host+':'+port, second=await unusedPort();assert.notEqual(second,port);
   const origins=[origin,'http://'+host+':'+second];
-  const file='dist/web/index.html';
+  const file='dist/desk/web/index.html';
   const index=await readFile(file,'utf8');assert.ok(index.includes('<div id="root"></div>'));
   // Staging-only mark on generated HTML, after the app: no overlap/fixed-position overlay.
   await writeFile(file,index.replace('</body>','<footer aria-label="预发布版本">合成测试 · 版本 <code>'+sha+'</code></footer></body>'));
-  const version={candidate:sha,tree,synthetic:true};await writeFile('dist/web/staging-version.json',JSON.stringify(version));
+  const version={candidate:sha,tree,synthetic:true};await writeFile('dist/desk/web/staging-version.json',JSON.stringify(version));
   stage('api-ready');
   const get=url=>fetch(url,{signal:AbortSignal.timeout(15000)});
   for(const [i,p] of [port,second].entries()){
-    await start('apps/api/src/main.js',{DATABASE_URL:urls.api,PMS_IDENTITY_DATABASE_URL:urls.identity,PMS_HOST:host,PMS_ORIGIN:origins[i],PMS_PORT:String(p)},'PMS_API_LISTENING');
+    await start('dist/desk/server/apps/api/src/main.js',{DATABASE_URL:urls.api,PMS_IDENTITY_DATABASE_URL:urls.identity,PMS_HOST:host,PMS_ORIGIN:origins[i],PMS_PORT:String(p)},'PMS_API_LISTENING');
     for(const path of ['/health','/ready'])assert.equal((await get(origins[i]+'/api/saas/v1'+path)).status,200);
     const res=await get(origins[i]);assert.equal(res.status,200);const html=await res.text();
     assert.ok(html.includes(sha));const asset=html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];assert.ok(asset);
@@ -84,7 +84,7 @@ async function run(){
   }
   const scopes=stores.map(s=>s.tenantId+'/'+s.propertyId).join(',');
   stage('worker-ready');
-  await start('apps/worker/src/main.js',{DATABASE_URL:urls.worker,PMS_WORKER_PROPERTY_SCOPES:scopes},'PMS_WORKER_READY');
+  await start('dist/server/apps/worker/src/main.js',{DATABASE_URL:urls.worker,PMS_WORKER_PROPERTY_SCOPES:scopes},'PMS_WORKER_READY');
   stage('employee-api');
   const sample=await seedAndReadBack(origins,stores,credentials);
   stage('platform-api');

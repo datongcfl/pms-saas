@@ -9,7 +9,10 @@ if(process.env.PMS_S06_COUNTER){
  const rounded=n=>Math.round(n*100)/100;
  Server.prototype.emit=function(event,...args){
   if(event!=='request')return emit.call(this,event,...args);
-  const [req,res]=args;if(!/^\/api\/saas\/v1\/properties\/[^/]+\/workbench\?/.test(req.url))return emit.call(this,event,...args);
+  const [req,res]=args;
+  const traced=/^\/api\/saas\/v1\/properties\/[^/]+\/workbench\?/.test(req.url)
+    ||(process.env.PMS_S06_COUNTER_SHIFTS==='1'&&/^\/api\/saas\/v1\/properties\/[^/]+\/shifts\/orders\?/.test(req.url));
+  if(!traced)return emit.call(this,event,...args);
   const start=performance.now(),v={calls:0,sqlMs:0,identitySqlMs:0,inventorySqlMs:0,otherSqlMs:0,poolWaitMs:0,poolCheckouts:0};return ctx.run(v,()=>{
    res.once('finish',()=>appendFileSync(process.env.PMS_S06_COUNTER,JSON.stringify({pid:process.pid,status:res.statusCode,serverMs:rounded(performance.now()-start),
     ...Object.fromEntries(Object.entries(v).map(([k,n])=>[k,rounded(n)]))})+'\n'));

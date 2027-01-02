@@ -72,7 +72,7 @@ export function project(tap,rawCapacity,sha){
   const t=/^# (tests|suites|pass|fail|cancelled|skipped|todo) (\d+)$/.exec(line);
   if(t){if(Object.hasOwn(totals,t[1]))reject();totals[t[1]]=integer(Number(t[2]));}
   const f=/^not ok ([0-9]+) - /.exec(line);if(f)failed.push(integer(Number(f[1])));
-  const l=/location: ['"][^'"]*[\\/]tests[\\/]integration-s06[\\/](capacity-browser|capacity|recovery|runtime|runtime-workbench|maintenance|maintenance-browser)\.test\.mjs:([0-9]+):([0-9]+)['"]/.exec(line);
+  const l=/location: ['"][^'"]*[\\/]tests[\\/]integration-s06[\\/](capacity-browser|capacity|desk-s06|recovery|runtime|runtime-workbench|maintenance|maintenance-browser)\.test\.mjs:([0-9]+):([0-9]+)['"]/.exec(line);
   if(l)locations.push({file:l[1]+'.test.mjs',line:integer(Number(l[2])),column:integer(Number(l[3]))});
   if(line.startsWith('# {')){let o;try{o=JSON.parse(line.slice(2));}catch{continue;}
    if(o.unsolicitedHistoryRequests!==undefined)browserCapacity=browserMetrics(o);

@@ -230,7 +230,7 @@ export function useC09Pending(view: IdentityView) {
   return { pending, storageUnavailable: state.scope === scope && state.error };
 }
 
-export function useC09Command(view: IdentityView, onChange: () => void) {
+export function useC09Command(view: IdentityView, onChange: (receipt?:unknown) => void) {
   const info = useC09Pending(view);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -260,8 +260,9 @@ export function useC09Command(view: IdentityView, onChange: () => void) {
         onStarted?.(id);
         if(Object.hasOwn(approvalOutcome,command))dispatchEvent(new CustomEvent(approvalFeedbackEvent,{
           detail:{scope:c09ScopeKey(view),selection:view.selectionVersion,role:view.selected?.roles[0],message:''}}));
+        let receipt:unknown;
         try {
-          await c09Request(view, path, { body, op: id, signal: AbortSignal.timeout(10000) });
+          receipt=await c09Request(view, path, { body, op: id, signal: AbortSignal.timeout(10000) });
         } catch (error) {
           if (!inScope()) return false;
           // Full 4xx replies (except ambiguous timeout or selection change) confirm a rejected command.
@@ -282,7 +283,7 @@ export function useC09Command(view: IdentityView, onChange: () => void) {
           return true;
         }
         if (!inScope()) return false;
-        setMessage('已确认办理成功。'); onChange();
+        setMessage('已确认办理成功。'); onChange(receipt);
         return true;
       });
     } catch {

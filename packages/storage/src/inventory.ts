@@ -1,4 +1,6 @@
-import {hourlyWindow,readHourlyRule} from './b01-pricing.js';
+import {bookingIdentity,hourlyWindow,overnightPreview,readHourlyRule} from './b01-pricing.js';
+import {bookingQuoteVersion} from '../../contracts/src/booking-quote.js';
+import {day as readBusinessDay} from './settlement.js';
 import { insertNightlyPrices, quoteStoredRates } from '../../pricing/src/persistence.js';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
@@ -70,17 +72,33 @@ export async function candidates(tx:PoolClient, scope:Store & {b03Ready?:boolean
 }
 
 export function book(db:Database,scope:Scope,operationId:string,input:Record<string,unknown>,stateReady=false,pricingReady=false) {
-  const range=period(input,scope.b01Ready);
+  // Old APIs reject a missing kind with a definite 422. Keep the two request
+  // forms disjoint and normalize before claiming the original inventory.book key.
+  const requireQuote=Object.hasOwn(input,'quotedKind');
+  if(requireQuote&&(Object.hasOwn(input,'kind')||!scope.activeRole))throw invalid();
+  const range=period(requireQuote?{...input,kind:input.quotedKind}:input,scope.b01Ready);
   const businessDates={begin:input.begin as string,end:input.end as string};
   if(input.expectedPriceCents!==undefined&&(typeof input.expectedPriceCents!=='number'||!Number.isSafeInteger(input.expectedPriceCents)||input.expectedPriceCents<0))throw invalid();
   const expectedHourlyRuleRevision=input.expectedHourlyRuleRevision===undefined?undefined:revision(input.expectedHourlyRuleRevision);
   if(expectedHourlyRuleRevision!==undefined&&(!scope.b01Ready||range.kind!=='hourly'))throw invalid();
-  const data={...range,...(expectedHourlyRuleRevision===undefined?{}:{expectedHourlyRuleRevision}),typeId:uid(input.roomTypeId),roomId:input.roomId==null?null:uid(input.roomId),
+  const quoteVersion=input.quoteVersion;
+  if(quoteVersion!==undefined||requireQuote){
+    if(!scope.b01Ready||!pricingReady||typeof quoteVersion!=='string'||!/^[a-f0-9]{64}$/.test(quoteVersion)||
+       input.expectedPriceCents===undefined||(range.kind==='hourly'&&expectedHourlyRuleRevision===undefined))throw invalid();
+  }
+  // Preserve the exact operation input for previously completed, unversioned bookings.
+  const data={...range,...(quoteVersion===undefined?{}:{quoteVersion}),...(expectedHourlyRuleRevision===undefined?{}:{expectedHourlyRuleRevision}),typeId:uid(input.roomTypeId),roomId:input.roomId==null?null:uid(input.roomId),
     channel:channel(input.channel),channelOrderNo:external(input.channelOrderNo),
     ...(input.expectedPriceCents===undefined?{}:{expectedPriceCents:input.expectedPriceCents as number}),
     ...(stateReady && input.roomLocked !== undefined ? {roomLocked: lockInput(input.roomLocked,input.roomId != null)} : {})};
   if (!stateReady && input.roomLocked !== undefined) throw invalid();
   return runPropertyCommand(db,scope,{name:'inventory.book',roles:bookingRoles,async execute(tx) {
+    // Replay has already returned. Lock the store day before inventory, and
+    // compare the validated Beijing input instead of the UTC timestamp.
+    if(quoteVersion!==undefined){
+      const currentDay=await readBusinessDay(tx,scope,'FOR SHARE');
+      if(businessDates.begin.slice(0,10)<currentDay)throw new InventoryError(409,'STALE_BUSINESS_DAY');
+    }
     await lockRoomType(tx,scope,data.typeId);
     const rule=scope.b01Ready&&data.kind==='hourly'?await readHourlyRule(tx,scope,data.typeId):null;
     const window=rule?hourlyWindow(input.begin,rule):null;
@@ -94,6 +112,15 @@ export function book(db:Database,scope:Scope,operationId:string,input:Record<str
       ? await quoteStoredRates(tx,{tenantId:scope.tenantId,propertyId:scope.propertyId,
           roomTypeId:data.typeId,...businessDates}) : null;
     if(data.expectedPriceCents!==undefined&&(priced?.totalCents??rule?.cents)!==data.expectedPriceCents)throw new InventoryError(409,'RATE_VERSION_CONFLICT');
+    if(quoteVersion!==undefined){
+      const identity=bookingIdentity(scope,input,data.typeId);
+      // Compare the very snapshot that will be inserted. Both type and night
+      // locks remain held through the reservation, immutable prices and receipt.
+      const current=priced?await bookingQuoteVersion({...identity,kind:'overnight',...businessDates,
+        blockedUntil:until,nights:priced.nights,totalCents:priced.totalCents}):
+        rule&&window?await bookingQuoteVersion({...identity,kind:'hourly',...window,rule,totalCents:rule.cents}):null;
+      if(current!==quoteVersion)throw new InventoryError(409,rule?'HOURLY_RULE_VERSION_CONFLICT':'RATE_VERSION_CONFLICT');
+    }
     if(priced) await tx.query("SELECT set_config('pms.pricing_write_version','0009',true)");
     await enableReservationWrites(tx,stateReady);
     await tx.query(`INSERT INTO pms_app.reservations
@@ -171,13 +198,25 @@ export function reservations(db:Database,scope:Scope,id?:string, cursor?:string,
 }
 export function availability(db:Database,scope:Scope,input:Record<string,unknown>,stateReady=false) {
   const range=period(input,scope.b01Ready),typeId=uid(input.roomTypeId);
+  const checkQuote=input.checkQuote==='1';
   return withEmployeeScope(db,scope,async(tx,roles)=>{
     if(!roles.some(role=>bookingRoles.some(allowed=>allowed===role)))throw new InventoryError(403,'INVENTORY_ROLE_REQUIRED');
     const rule=scope.b01Ready&&range.kind==='hourly'?await readHourlyRule(tx,scope,typeId):null;
     const window=rule?hourlyWindow(input.begin,rule):null;
     if(window&&window.end!==range.end)throw new InventoryError(409,'HOURLY_RULE_VERSION_CONFLICT');
-    const rooms=await candidates(tx,scope,typeId,range.begin,window?.blockedUntil??range.until,null,null,stateReady);
-    return {available:rooms.length,rooms};
-  });
+    const blockedUntil=window?.blockedUntil??range.until;
+    const rooms=await candidates(tx,scope,typeId,range.begin,blockedUntil,null,null,stateReady);
+    const identity=bookingIdentity(scope,input,typeId);
+    const times=range.kind==='overnight'?{begin:input.begin,end:input.end}:window??range;
+    const result={...identity,kind:range.kind,...times,blockedUntil,available:rooms.length,rooms};
+    if(!checkQuote)return result;
+    if(!scope.b01Ready)throw invalid();
+    if(rule&&window){
+      const quoteVersion=await bookingQuoteVersion({...identity,kind:'hourly',...window,rule,totalCents:rule.cents});
+      return {...result,quoteVersion,ruleRevision:rule.revision};
+    }
+    const {quoteVersion}=await overnightPreview(tx,scope,{...input,weekdays:undefined},typeId);
+    return {...result,quoteVersion};
+  },checkQuote);
 }
 

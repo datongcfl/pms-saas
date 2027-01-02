@@ -107,3 +107,14 @@ R3 针对 S01–S04 的九条具名合法员工纯读接口，旧基线真实共
 ## 本次不开通
 
 未获得公有云主机、域名/TLS、预算与可访问人群的具体授权，不提供公网测试地址，不接真实客人、真实资金或生产数据。固定入口的真实云网络、实体酒店 Windows、热敏出纸及真实历史生产库迁移仍应另验。会员/直订和本地黄页在后续批次，不随 S06 自动启动。
+
+## 合并主线（`desk` 基线 `dd3628a9`）后的整合更新
+
+- 本分支合并了已包含 [#57](https://github.com/datongcfl/pms-saas/pull/57) 的主线 [`dd3628a9`](https://github.com/datongcfl/pms-saas/commit/dd3628a95d3190e53fdfb3c48e910bf4bb0d0f56)（默认门店工作台 `apps/web/desk`，数据库 `0030`）。原有历史 `0030` 容量与 R6 测量记录保留不变，不可冒充本组合提交的新结果。
+- **CodeQL 高危告警修复**：`ops/staging/browser.mjs` 改用子串 `includes(sha)` 校验页脚提交号，移除 `new RegExp(sha)`。
+- **默认 `desk` 集成**：
+  - `apps/web/desk/main.tsx` 挂载共享 `<StoreMaintenance view={view} role={role}/>`（`0030` 库下接口 404 时静默隐藏；`0031` 下按四岗显示，打印隐藏）。
+  - `ops/staging/lab.mjs` 与 `ops/staging/browser.mjs` 改用 `dist/desk/server/apps/api/src/main.js` 和 `dist/desk/web/`（Worker 与 CLI 仍使用 `dist/server/`），并实点 `desk` 登录、维护状态面板与「门店管理 → 数据恢复」。
+  - `tests/integration-s06/desk-s06.test.mjs` 新增真实双 `desk` API 进程 `0031` 用例（保留原有兼容 `maintenance-browser.test.mjs` / `capacity-browser.test.mjs` 不变），覆盖维护开关、丢响应重放、切岗/切店/退出清理、A11 100 间房与 1 万历史单无主动拉取，以及 `/shifts/orders` 与客房 1/7/30 天 29 个跨日缓冲的补充容量观测。
+  - `.github/workflows/c01-ci.yml` 的 `linux-s06`、`windows-s06` 并入 `linux` 汇总门禁，冻结 `0030` 对照基线更新为 `dd3628a95d3190e53fdfb3c48e910bf4bb0d0f56`。
+- 实际双平台 `Cloud C01` 与 `CodeQL` 结果以本次推送提交上的托管运行为准；本机验证环境不含 PostgreSQL 17 且 Node 版本为 22，不可替代 Node 24 / PG17 托管验收。

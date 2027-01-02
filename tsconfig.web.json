@@ -9,5 +9,5 @@
     "jsx": "react-jsx",
     "noEmit": true
   },
-  "include": ["apps/web/src/**/*.tsx", "packages/contracts/**/*.ts"]
+  "include": ["apps/web/src/**/*.tsx", "apps/web/desk/**/*.tsx", "packages/contracts/**/*.ts"]
 }
