@@ -4,10 +4,10 @@
 
 | 版本 | 可据此确认的范围 |
 |---|---|
-| [主线 88cab89](https://github.com/datongcfl/pms-saas/tree/88cab8986e113c0887ac2a8a4b7d7d1b58cdf84a) | 已合入至 [S05](S05-property-recovery.md)，数据库 0030。[主线检查](https://github.com/datongcfl/pms-saas/actions/runs/52038988797)覆盖默认构建。主线尚无 desk 入口。 |
+| [主线 dd3628a](https://github.com/datongcfl/pms-saas/tree/dd3628a95d3190e53fdfb3c48e910bf4bb0d0f56) | 已合入至 [S05](S05-property-recovery.md)（历史基线 [88cab89](https://github.com/datongcfl/pms-saas/tree/88cab8986e113c0887ac2a8a4b7d7d1b58cdf84a)）与 [#57 门店工作台 001](acceptance-index.md#desk-001-sealed)，数据库 0030，默认入口为 `desk`。主线 [Cloud C01 53266923575](https://github.com/datongcfl/pms-saas/actions/runs/53266923575) 29/29 通过。 |
 | [试用冻结版 e7f9da9](https://github.com/datongcfl/pms-saas/tree/e7f9da9461dedc196d3d46355e88f4c3c8d2d3ba) | `trial-001-clean` 保留试用界面，作为比较及退回参照。仓库不含本机试用记录，标签不能证明本机在运行哪个构建。 |
 | [开发快照 0f221a4](https://github.com/datongcfl/pms-saas/tree/0f221a463624da35538f24b9a45d1ad9e9a08ed5) | 独立构建 `npm run build:desk`。下列“已接”指页面能发起对应请求。“已验”指下方相应的开发用例，整版验收另记。新提交需按新版本复验。 |
-| 基线外分支 | [#55](https://github.com/datongcfl/pms-saas/pull/55) 的 S06 和迁移 0031、[#56](https://github.com/datongcfl/pms-saas/pull/56) 的另一布局均未合入上述版本。接入 S06 时需核对维护状态、旧进程拒写、后台任务和恢复路径。 |
+| 基线外分支 | [#55](https://github.com/datongcfl/pms-saas/pull/55) 的 S06 和迁移 0031 尚未合入上述主线，接入时需基于 `dd3628a` 核对维护状态、旧进程拒写、后台任务、恢复路径及 CodeQL 告警并以 desk 复验。[#56](https://github.com/datongcfl/pms-saas/pull/56) 已按 desk 单一 UI 路线关闭（保留分支 `ui/align-pms1-workbench`）。 |
 
 ## 从页面查到后端
 
@@ -24,7 +24,7 @@
 | 交接班、未结与待退、断网指引 | B05/B09/B10 · `/shifts/overview`、`/shifts/unsettled`、`/shifts/preview`、`/shifts/handover`、`/shifts/seal`、`/operations/:op` | 已验断网隐藏日历、显示空表链接、联网恢复。房态概览最多 100 笔，未结与待退按每页 100 笔另查，待退优先。已验第 101 笔、丢回执查原号、交班与接班。补验空档收款只归集一次。 |
 | 夜审、业务审批 | C08/B01/B07 · `R/night-price`、`R/price-adjustments`、`/approvals`、`/approvals/:id/approve`、`/night-audit/preview`、`/night-audit/run` | 已验提交夜审申请且营业日未变。已验本人审批被拒，值班经理拒绝不执行、批准后只推进本店一天，次日店长直接夜审。补验审批旧预览失效。 |
 | 经营报表、渠道核账、导出 | B06/B08 · `/reports/operating`、`/me/reports/operating`、`/reports/channel`、`/exports/operating`、`/exports/channel` | 补验只合并获授权门店，按合计分子分母重算指标。渠道手工核账，表格只导出单店。 |
-| 问题反馈、打印 | B08/B09/B10 · `/feedback`、`/attachments`、`/feedback/:id/status`，打印由浏览器处理 | [反馈专项](../tests/desk/feedback.test.mjs)核对来源、构建与原号重试。补验主动选图去敏、撤权后下载拒绝、长单分页及真实打印设备。 |
+| 问题反馈、打印 | B08/B09/B10 · `/feedback`、`/attachments`、`/feedback/:id/status`，打印由浏览器处理 | [反馈专项](../tests/desk/feedback.test.mjs)核对来源、构建与原号重试；[连续营业用例](../tests/desk/operations.test.mjs)已验 desk 80mm/58mm/A4 长账单 PDF 分页、纸宽与单据隔离。补验主动选图去敏、撤权后下载拒绝及真实打印设备。 |
 | 服务状态、支持授权、应用授权、门店助手 | S01–S04 · `/subscription`、`/support/grants`、`/integrations/grants`、`/ai/config`、`/ai/ask` | 补验受限时拒新售且原单可履约、撤销支持授权、应用逐笔批准。助手仅模拟指导。 |
 | 数据恢复 | S05 · `/recovery/status`、`/recovery/grants`、`/recovery/backups`、`/recovery/backups/:id/verify`、`/recovery/exit/confirm` | 补验独立授权、离线导出核验与单店恢复演练。退出确认仅到 `retention_pending`，页面无生产覆盖还原或删库能力。 |
 
